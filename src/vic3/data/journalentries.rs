@@ -3,6 +3,7 @@ use crate::context::ScopeContext;
 use crate::data::on_actions::validate_on_action;
 use crate::db::{Db, DbKind};
 use crate::desc::validate_desc;
+use crate::effect::validate_effect;
 use crate::everything::Everything;
 use crate::game::GameFlags;
 use crate::item::{Item, ItemLoader};
@@ -358,5 +359,11 @@ fn validate_effect_desc(block: &Block, data: &Everything, sc: &mut ScopeContext)
     let mut vd = Validator::new(block, data);
 
     vd.field_localization("header", sc);
-    vd.field_effect("effect", Tooltipped::Yes, sc);
+    // The effects are only used to generate the tooltip and never actually run, so it doesn't
+    // matter that they are in no scope. Accept effects for any scope type.
+    vd.field_validated_key_block("effect", |key, block, data| {
+        sc.open_scope(Scopes::all(), key.clone());
+        validate_effect(block, data, sc, Tooltipped::Yes);
+        sc.close();
+    });
 }
