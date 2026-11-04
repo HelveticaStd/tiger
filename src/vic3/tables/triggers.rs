@@ -23,7 +23,7 @@ static TRIGGER_MAP: LazyLock<TigerHashMap<&'static str, (Scopes, Trigger)>> = La
     hash
 });
 
-/// LAST UPDATED VIC3 VERSION 1.15
+/// LAST UPDATED VIC3 VERSION 1.15.0
 /// See `triggers.log` from the game data dumps
 /// A key ends with '(' if it is the version that takes a parenthesized argument in script.
 const TRIGGER: &[(Scopes, &str, Trigger)] = &[
@@ -155,7 +155,7 @@ const TRIGGER: &[(Scopes, &str, Trigger)] = &[
         Removed("1.9", "replaced with world market system"),
     ),
     (Scopes::Country, "can_establish_company", Boolean),
-    (Scopes::Country, "can_form_nation", Item(Item::Country)),
+    (Scopes::Country, "can_form_nation", Item(Item::CountryFormation)),
     (
         Scopes::Country,
         "can_have_as_subject",
@@ -319,6 +319,11 @@ const TRIGGER: &[(Scopes, &str, Trigger)] = &[
         Removed("1.13", "replaced with `country_ship_type_fraction`"),
     ),
     (Scopes::Country, "country_or_subject_owns_entire_state_region", Item(Item::StateRegion)),
+    (
+        Scopes::Country,
+        "country_or_subject_owns_entire_state_region_uncontested",
+        ScopeOrItem(Scopes::StateRegion, Item::StateRegion),
+    ),
     (Scopes::Building, "country_ownership_fraction", CompareValue),
     (Scopes::Country, "country_pm_usage", Removed("1.6", "")),
     (Scopes::Country, "country_rank", CompareValue),
@@ -778,7 +783,7 @@ const TRIGGER: &[(Scopes, &str, Trigger)] = &[
         ScopeOrItem(Scopes::BuildingType, Item::BuildingType),
     ),
     (Scopes::MarketGoods.union(Scopes::StateGoods), "has_potential_supply", Boolean),
-    (Scopes::Country, "has_potential_to_form_country", UncheckedTodo), // No examples in vanilla
+    (Scopes::Country, "has_potential_to_form_country", Item(Item::CountryFormation)),
     (Scopes::Country, "has_power_struggle", Boolean),
     (Scopes::PowerBloc, "has_principle", Scope(Scopes::PowerBlocPrinciple)),
     (Scopes::PowerBloc, "has_principle_group", Scope(Scopes::PowerBlocPrincipleGroup)),
@@ -822,6 +827,7 @@ const TRIGGER: &[(Scopes, &str, Trigger)] = &[
     (Scopes::War, "has_stalled_wargoal_against", Scope(Scopes::Country)),
     (Scopes::War, "has_stalled_wargoal_held_by", Scope(Scopes::Country)),
     (Scopes::Country, "has_state_in_state_region", Item(Item::StateRegion)),
+    (Scopes::Country, "has_state_in_state_region_uncontested", Item(Item::StateRegion)),
     (Scopes::Pop, "has_state_religion", Boolean),
     (Scopes::State, "has_state_trait", Item(Item::StateTrait)),
     (Scopes::Country, "has_strait_toll_exemption_from", Scope(Scopes::Country)),
@@ -975,6 +981,7 @@ const TRIGGER: &[(Scopes, &str, Trigger)] = &[
     (Scopes::MarketGoods, "is_consumed_by_military_buildings", Boolean),
     (Scopes::Country, "is_country_alive", Boolean),
     (Scopes::Country, "is_country_type", Item(Item::CountryType)),
+    (Scopes::PoliticalMovement, "is_culture_seceding_elsewhere", Boolean),
     (Scopes::Ship, "is_damaged", Boolean),
     (Scopes::Character.union(Scopes::Ship), "is_defender_in_battle", Boolean),
     (
@@ -1073,6 +1080,7 @@ const TRIGGER: &[(Scopes, &str, Trigger)] = &[
     ),
     (Scopes::InterestMarker, "is_interest_active", Removed("1.13", "")),
     (Scopes::Character, "is_interest_group_leader", Boolean),
+    (Scopes::Character, "is_interest_group_pool_full", Item(Item::CharacterRole)),
     (
         Scopes::Character.union(Scopes::InterestGroup),
         "is_interest_group_type",
@@ -1234,6 +1242,7 @@ const TRIGGER: &[(Scopes, &str, Trigger)] = &[
     (Scopes::InterestGroup, "is_strongest_ig_in_government", Boolean),
     (Scopes::Country, "is_subject", Boolean),
     (Scopes::Country, "is_subject_of", Scope(Scopes::Country)),
+    (Scopes::Country, "is_subject_of_and_not_being_freed", Scope(Scopes::Country)),
     (Scopes::Country, "is_subject_type", Item(Item::SubjectType)),
     (Scopes::Building, "is_subsidized", Boolean),
     (Scopes::Building, "is_subsistence_building", Boolean),
@@ -2205,7 +2214,7 @@ static TRIGGER_COMPLEX_MAP: LazyLock<TigerHashMap<&'static str, (Scopes, Argumen
         hash
     });
 
-/// LAST UPDATED VIC3 VERSION 1.15
+/// LAST UPDATED VIC3 VERSION 1.15.0
 /// See `triggers.log` from the game data dumps
 /// `(inscopes, trigger name, argtype, outscopes)`
 /// Currently only works with single argument triggers

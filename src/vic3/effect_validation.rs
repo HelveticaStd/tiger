@@ -1,4 +1,4 @@
-use crate::block::{BV, Block};
+use crate::block::{BV, Block, BlockItem, Field};
 use crate::context::{ScopeContext, Temporary};
 use crate::desc::validate_desc;
 use crate::effect::validate_effect_internal;
@@ -520,7 +520,7 @@ pub fn validate_create_country(
 pub fn validate_create_dynamic_country(
     _key: &Token,
     block: &Block,
-    _data: &Everything,
+    data: &Everything,
     sc: &mut ScopeContext,
     mut vd: Validator,
     _tooltipped: Tooltipped,
@@ -544,11 +544,57 @@ pub fn validate_create_dynamic_country(
     vd.field_target("capital", sc, Scopes::State);
     vd.field_item("social_hierarchy", Item::SocialHierarchy);
     vd.field_trigger_rooted("cede_state_trigger", Tooltipped::No, Scopes::State);
-    vd.field_validated("color", validate_possibly_named_color);
+    validate_dynamic_country_color(block, data, &mut vd);
     vd.field_validated("primary_unit_color", validate_possibly_named_color);
     vd.field_validated("secondary_unit_color", validate_possibly_named_color);
     vd.field_validated("tertiary_unit_color", validate_possibly_named_color);
     vd.field_effect_rooted("on_created", Tooltipped::No, Scopes::Country);
+}
+
+/// Validate the `color` of `create_dynamic_country`, which can be a color, `random`, or
+/// `list "color_list_name"`. The parser reads the last form as `color = list` followed by a loose
+/// value, so the loose values in the block are checked here too.
+fn validate_dynamic_country_color(block: &Block, data: &Everything, vd: &mut Validator) {
+    vd.field_validated("color", |bv, data| {
+        if let Some(token) = bv.get_value()
+            && (token.is("random") || token.is("list"))
+        {
+            return;
+        }
+        validate_possibly_named_color(bv, data);
+    });
+
+    // Picks an unused color from this coat of arms color list
+    let mut list_name = None;
+    let mut expect_list_name = None;
+    for item in block.iter_items() {
+        if let Some(name) = expect_list_name.take() {
+            if let BlockItem::Value(token) = item {
+                data.verify_exists(Item::CoaColorList, token);
+                list_name = Some(token);
+                continue;
+            }
+            let msg = "expected the name of a color list after `list`";
+            err(ErrorKey::Validation).msg(msg).loc(name).push();
+        }
+        if let BlockItem::Field(Field(key, _, BV::Value(value))) = item
+            && key.is("color")
+            && value.is("list")
+        {
+            expect_list_name = Some(value);
+        }
+    }
+    if let Some(name) = expect_list_name {
+        let msg = "expected the name of a color list after `list`";
+        err(ErrorKey::Validation).msg(msg).loc(name).push();
+    }
+
+    for token in vd.values() {
+        if list_name.is_none_or(|name| name.loc != token.loc) {
+            let msg = format!("found loose value {token}, expected only `key =`");
+            err(ErrorKey::Structure).msg(msg).loc(token).push();
+        }
+    }
 }
 
 pub fn validate_create_diplomatic_play(

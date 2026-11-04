@@ -1,4 +1,4 @@
-// LAST UPDATED VIC3 VERSION 1.14.5
+// LAST UPDATED VIC3 VERSION 1.15.0
 pub const ON_ACTION_SCOPES: &str = "
         on_monthly_pulse = {
             root = none
@@ -285,8 +285,7 @@ pub const ON_ACTION_SCOPES: &str = "
 
 	on_journal_entry_activated = { root = journal_entry }
 	on_journal_entry_deactivated = { root = journal_entry }
-	on_journal_entry_completed = { root = journal_entry }
-	on_journal_entry_failed = { root = journal_entry }
+	on_journal_entry_concluded = { root = journal_entry }
 
 	on_native_uprising = { root = country }
 
@@ -332,6 +331,7 @@ pub const ON_ACTION_SCOPES: &str = "
 	}
 
 	on_character_recruitment = { root = character }
+	on_character_returned_from_exile = { root = character }
 
         on_impose_law = {
                 root = country
@@ -339,6 +339,10 @@ pub const ON_ACTION_SCOPES: &str = "
                 law = law
         }
 
+	on_power_bloc_formed = {
+		root = country
+		power_bloc = power_bloc
+	}
         on_power_bloc_struggle_started = { root = country }
         on_power_bloc_struggle_ended = {
                 root = power_bloc

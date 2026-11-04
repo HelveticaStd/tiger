@@ -27,7 +27,7 @@ static SCOPE_EFFECT_MAP: LazyLock<TigerHashMap<&'static str, (Scopes, Effect)>> 
         hash
     });
 
-// LAST UPDATED VIC3 VERSION 1.15
+// LAST UPDATED VIC3 VERSION 1.15.0
 // See `effects.log` from the game data dumps
 const SCOPE_EFFECT: &[(Scopes, &str, Effect)] = &[
     (Scopes::InterestGroup, "abandon_revolution", Boolean),
@@ -261,6 +261,7 @@ const SCOPE_EFFECT: &[(Scopes, &str, Effect)] = &[
     (Scopes::None, "else", Control),
     (Scopes::None, "else_if", Control),
     (Scopes::Country, "enable_temporary_hostilities", Vb(validate_temporary_hostilities)),
+    (Scopes::Country, "enact_law", Scope(Scopes::LawType)),
     (Scopes::Country, "end_national_awakening", Scope(Scopes::Culture)),
     (Scopes::DiplomaticPlay, "end_play", Boolean),
     (Scopes::Country, "end_truce", Scope(Scopes::Country)),
@@ -325,7 +326,7 @@ const SCOPE_EFFECT: &[(Scopes, &str, Effect)] = &[
     (Scopes::Culture, "remove_cultural_taboo", Item(Item::Goods)),
     (Scopes::Country.union(Scopes::State), "remove_decree", Item(Item::Decree)),
     (Scopes::Country, "remove_diplomatic_pact", Vb(validate_diplomatic_pact)),
-    (Scopes::Country, "remove_enactment_modifier", UncheckedTodo), // No examples in vanilla
+    (Scopes::Country, "remove_enactment_modifier", Item(Item::Modifier)),
     (Scopes::StateGoods, "remove_exports", ScriptValue),
     (Scopes::None, "remove_from_global_variable_map", Vb(validate_variable_map)),
     (Scopes::all_but_none(), "remove_from_list", Vv(validate_remove_from_list)),

@@ -409,6 +409,7 @@ pub enum Vic3Datatype {
     MapListStatePanel,
     MapListStrategicRegionOption,
     MapListStrategicRegionsPanel,
+    MapListTreatyArticleOption,
     MapMode,
     MapModeList,
     MapNotification,

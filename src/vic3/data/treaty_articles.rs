@@ -5,7 +5,7 @@ use crate::everything::Everything;
 use crate::game::GameFlags;
 use crate::item::{Item, ItemLoader};
 use crate::modif::validate_modifs;
-use crate::report::{ErrorKey, err};
+use crate::report::{ErrorKey, err, warn};
 use crate::scopes::Scopes;
 use crate::token::Token;
 use crate::tooltipped::Tooltipped;
@@ -81,6 +81,8 @@ impl DbKind for TreatyArticle {
             "friendly",
             "giftable",
             "hostile",
+            "show_in_lens",
+            "is_one_time",
             // undocumented
             "target_subjects_as_input",
             "ai_consider_threaten_naval_hostilities",
@@ -120,6 +122,23 @@ impl DbKind for TreatyArticle {
 
         let required_inputs = block.get_field_list("required_inputs");
         let required_inputs = required_inputs.as_ref().map_or(&[][..], Vec::as_slice);
+
+        // Lists the article in the Treaty Articles tab of the diplomatic lens.
+        // The optional trigger is evaluated on the country viewing the lens.
+        let show_in_lens = block
+            .get_field_list("flags")
+            .and_then(|flags| flags.into_iter().find(|flag| flag.is("show_in_lens")));
+        if let Some(flag) = &show_in_lens
+            && !required_inputs.is_empty()
+        {
+            let msg = "`show_in_lens` is ignored on articles with required inputs";
+            warn(ErrorKey::Logic).msg(msg).loc(flag).push();
+        }
+        if show_in_lens.is_some() {
+            vd.field_trigger_rooted("show_in_lens", Tooltipped::No, Scopes::Country);
+        } else {
+            vd.ban_field("show_in_lens", || "articles with `flags = { show_in_lens }`");
+        }
         for input in required_inputs {
             if input.is("quantity") {
                 fn build_quantity_sc(key: &Token, is_directed: bool) -> ScopeContext {
@@ -214,6 +233,11 @@ impl DbKind for TreatyArticle {
                 let mut sc = ScopeContext::new(Scopes::None, key);
                 sc.define_name("treaty_options", Scopes::TreatyOptions, key);
                 sc.define_name("article_options", Scopes::TreatyArticleOptions, key);
+                if active == &"on_entry_into_force" {
+                    // Set when a renegotiated treaty enters into force, so the effect can skip
+                    // whatever must only happen when the article is first formed.
+                    sc.define_name("is_renegotiation", Scopes::Bool, key);
+                }
                 sc
             });
         }
