@@ -318,6 +318,7 @@ pub enum WidgetProperty {
     modify_texture,
     movable,
     multiline,
+    multiplicative_zoom,
     name,
     next,
     noprogresstexture,
@@ -764,6 +765,7 @@ impl GuiValidation {
             modify_texture => ComplexProperty,
             movable => Boolean,
             multiline => Boolean,
+            multiplicative_zoom => Boolean,
             name => UncheckedValue,
             next => UncheckedValue, // TODO: choices are states in the same widget
             noprogresstexture => Item(Item::File),

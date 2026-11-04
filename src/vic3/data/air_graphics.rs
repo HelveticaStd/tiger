@@ -21,6 +21,8 @@ impl AirGraphics {
     }
 }
 
+const SEASONS: &[&str] = &["spring", "summer", "autumn", "winter"];
+
 impl DbKind for AirGraphics {
     fn validate(&self, _key: &Token, block: &Block, data: &Everything) {
         let mut vd = Validator::new(block, data);
@@ -40,5 +42,13 @@ impl DbKind for AirGraphics {
         vd.field_numeric("speed");
         vd.field_integer("max_count");
         vd.field_numeric("height");
+
+        // Seasonal migration, used by bird flocks
+        vd.field_list_numeric_exactly("breeding_latitude", 2);
+        vd.field_list_numeric_exactly("wintering_latitude", 2);
+        vd.field_list_items("breeding_regions", Item::StrategicRegion);
+        vd.field_list_items("wintering_regions", Item::StrategicRegion);
+        vd.field_list_choice("depart_in", SEASONS);
+        vd.field_list_choice("return_in", SEASONS);
     }
 }

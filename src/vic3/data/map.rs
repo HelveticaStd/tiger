@@ -108,7 +108,7 @@ const MAP_PAINTING_MODES: &[&str] = &[
     "interests",
 ];
 
-// LAST UPDATED VIC3 VERSION 1.7.1
+// LAST UPDATED VIC3 VERSION 1.15
 // Taken from gfx/map/map_modes/map_modes.txt
 const MAP_NAMES: &[&str] = &[
     "countries",
@@ -121,6 +121,7 @@ const MAP_NAMES: &[&str] = &[
     "strategic_regions",
     "theaters",
     "player",
+    "none",
 ];
 
 impl MapMode {
@@ -153,6 +154,7 @@ impl DbKind for MapMode {
         vd.field_bool("has_fog_of_war");
         vd.field_bool("show_occupation");
         vd.field_bool("show_formation_movement_arrows");
+        vd.field_bool("show_supply_route_arrows");
         vd.field_bool("is_visible");
         vd.field_bool("is_visible_to_countryless_observer");
         vd.field_item("gradient_border_settings", Item::GradientBorderSettings);

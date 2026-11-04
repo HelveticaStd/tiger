@@ -61,6 +61,11 @@ impl DbKind for ShipType {
         });
 
         vd.field_item("ship_group", Item::ShipGroup);
+        // Every ship type must belong to exactly one AI ship category
+        vd.req_field("ai_ship_category");
+        vd.field_item("ai_ship_category", Item::AiShipCategory);
+        // The most target vulnerability this ship type can exploit against a side lacking screening
+        vd.field_numeric("vulnerability_exploitation");
 
         vd.field_validated_block("construction_goods", |block, data| {
             let vd = Validator::new(block, data);

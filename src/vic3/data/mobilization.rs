@@ -99,7 +99,8 @@ impl DbKind for MobilizationOptionGroup {
         let loca = format!("{key}_desc");
         data.verify_exists_implied(Item::Localization, &loca, key);
 
-        vd.field_item("icon", Item::File);
+        vd.field_item("background", Item::File);
+        vd.replaced_field("icon", "`background` in 1.15");
         vd.field_numeric("weight");
     }
 }

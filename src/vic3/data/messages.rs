@@ -40,6 +40,7 @@ impl DbKind for Message {
         vd.field_item("group", Item::Localization);
         vd.field_item("texture", Item::File);
         vd.field_choice("notification_type", &["none", "feed", "toast", "popup"]);
+        vd.field_bool("feed_grouping"); // undocumented
 
         vd.field_integer("days");
 

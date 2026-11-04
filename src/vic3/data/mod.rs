@@ -1,5 +1,6 @@
 pub mod acceptance;
 pub mod ai_regional_objectives;
+pub mod ai_ship_categories;
 pub mod ai_stances;
 pub mod ai_strategies;
 pub mod air_graphics;
@@ -63,6 +64,7 @@ pub mod principles;
 pub mod production_methods;
 pub mod proposals;
 pub mod provinces;
+pub mod regional_exile_pools;
 pub mod religions;
 pub mod scripted_buttons;
 pub mod scripted_progress_bars;

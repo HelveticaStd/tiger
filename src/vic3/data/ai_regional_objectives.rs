@@ -44,6 +44,14 @@ impl DbKind for AiRegionalObjectiveType {
         vd.req_field("complete");
         vd.field_trigger("complete", Tooltipped::No, &mut sc_builder());
         vd.field_trigger("invalid", Tooltipped::No, &mut sc_builder());
+
+        let mut sc = sc_builder();
+        sc.define_name("target_country", Scopes::Country, key);
+        vd.field_trigger("country_target", Tooltipped::No, &mut sc);
+        let mut sc = sc_builder();
+        sc.define_name("target_state", Scopes::State, key);
+        vd.field_trigger("state_target", Tooltipped::No, &mut sc);
+
         vd.field_effect("on_create", Tooltipped::No, &mut sc_builder());
         vd.field_effect("on_complete", Tooltipped::No, &mut sc_builder());
         vd.field_effect("on_invalid", Tooltipped::No, &mut sc_builder());

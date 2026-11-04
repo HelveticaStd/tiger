@@ -40,7 +40,7 @@ static ITERATOR_MAP: LazyLock<TigerHashMap<&'static str, (Scopes, Scopes)>> = La
     hash
 });
 
-/// LAST UPDATED VIC3 VERSION 1.14.5
+/// LAST UPDATED VIC3 VERSION 1.15
 /// See `effects.log` from the game data dumps
 /// These are the list iterators. Every entry represents
 /// a every_, ordered_, random_, and any_ version.
@@ -118,7 +118,11 @@ const ITERATOR: &[(Scopes, &str, Scopes)] = &[
     (Scopes::Country, "potential_party", Scopes::Party),
     (Scopes::None, "power_bloc", Scopes::PowerBloc),
     (Scopes::PowerBloc, "power_bloc_member", Scopes::Country),
-    (Scopes::InterestGroup, "preferred_law", Scopes::Law),
+    (
+        Scopes::Character.union(Scopes::InterestGroup).union(Scopes::PoliticalMovement),
+        "preferred_law",
+        Scopes::Law,
+    ),
     (Scopes::Country.union(Scopes::CountryDefinition), "primary_culture", Scopes::Culture),
     // TODO: verify. The docs have State and Province reversed.
     (Scopes::State, "province", Scopes::Province),

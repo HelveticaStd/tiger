@@ -146,6 +146,11 @@ impl Music {
 
             vd.field_bool("trigger_prio_override");
             vd.field_trigger("is_valid", Tooltipped::No, &mut sc);
+            // How likely this mood track is to be picked relative to the other valid tracks
+            #[cfg(feature = "vic3")]
+            if Game::is_vic3() {
+                vd.field_script_value("weight", &mut sc);
+            }
 
             vd.field_list_numeric_exactly("subsequent_playback_chance", 3);
         }

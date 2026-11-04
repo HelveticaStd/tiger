@@ -403,6 +403,18 @@ pub fn validate_iterator_fields(
         }
     }
 
+    #[cfg(feature = "vic3")]
+    if Game::is_vic3() {
+        if list_type == ListType::Any {
+            // undocumented, they control how the tooltip lists the scopes
+            vd.field_bool("list_scopes");
+            vd.field_bool("show_trigger_per_scope");
+        } else {
+            vd.ban_field("list_scopes", || "`any_` lists");
+            vd.ban_field("show_trigger_per_scope", || "`any_` lists");
+        }
+    }
+
     #[cfg(feature = "jomini")]
     if list_type == ListType::Ordered {
         #[cfg(feature = "jomini")]

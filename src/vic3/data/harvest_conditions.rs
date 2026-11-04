@@ -82,5 +82,11 @@ impl DbKind for HarvestConditionType {
 
         vd.field_list_items("incompatible_terrain", Item::Terrain);
         vd.field_item("map_texture", Item::File);
+        // Sea conditions only. The naval battle condition whose weather VFX is shown on the epicenter sea node
+        if block.field_value_is("area_type", "sea") {
+            vd.field_item("naval_battle_condition", Item::NavalBattleCondition);
+        } else {
+            vd.ban_field("naval_battle_condition", || "area_type = sea");
+        }
     }
 }

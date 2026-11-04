@@ -175,14 +175,14 @@ impl DbKind for AiStrategy {
         vd.field_script_value_rooted("wanted_num_supply_ships", Scopes::Country);
         vd.field_script_value_rooted("ship_construction_output_multiplier", Scopes::Country);
 
-        vd.field_validated_block("ship_group_weights", |block, data| {
+        vd.field_validated_block("ai_ship_category_weights", |block, data| {
             let mut vd = Validator::new(block, data);
             vd.unknown_fields(|key, bv| {
-                let mut sc = ScopeContext::new(Scopes::Country, key);
-                data.verify_exists(Item::ShipGroup, key);
-                validate_script_value(bv, data, &mut sc);
+                data.verify_exists(Item::AiShipCategory, key);
+                validate_script_value(bv, data, &mut ScopeContext::new(Scopes::Country, key));
             });
         });
+        vd.replaced_field("ship_group_weights", "`ai_ship_category_weights`");
         vd.field_script_value_rooted("max_ship_design_complexity", Scopes::Country);
         vd.field_script_value_rooted("wanted_naval_fortification_levels", Scopes::Country);
 
@@ -217,6 +217,7 @@ impl DbKind for AiStrategy {
         vd.field_validated_key_block("wargoal_scores", validate_wargoal_scores);
         vd.field_validated_key_block("wargoal_weights", validate_wargoal_weights);
         vd.field_validated_key_block("strait_scores", validate_strait_scores);
+        vd.field_validated_key_block("cossack_host_scores", validate_cossack_host_scores);
         vd.field_validated_key_block("fleet_compositions", validate_fleet_compositions);
 
         vd.field_trigger_rooted("possible", Tooltipped::No, Scopes::Country); // TODO scope type
@@ -324,6 +325,18 @@ fn validate_wargoal_weights(_key: &Token, block: &Block, data: &Everything) {
     });
 }
 
+/// Whether the AI wants a Cossack Host in a state. The highest score wins.
+fn validate_cossack_host_scores(_key: &Token, block: &Block, data: &Everything) {
+    let mut vd = Validator::new(block, data);
+    let sc_builder = |key: &Token| {
+        let mut sc = ScopeContext::new(Scopes::Country, key);
+        sc.define_name("target_state", Scopes::State, key);
+        sc
+    };
+    vd.field_script_value_no_breakdown_builder("establish_cossack_host", sc_builder);
+    vd.field_script_value_no_breakdown_builder("disband_cossack_host", sc_builder);
+}
+
 fn validate_strait_scores(_key: &Token, block: &Block, data: &Everything) {
     let mut vd = Validator::new(block, data);
     let sc_builder = |key: &Token| {
@@ -358,16 +371,23 @@ fn validate_strait_scores(_key: &Token, block: &Block, data: &Everything) {
 
 fn validate_fleet_compositions(_key: &Token, block: &Block, data: &Everything) {
     let mut vd = Validator::new(block, data);
-    for field in &["main_battle_fleet", "secondary_fleet", "raid_fleet"] {
+    for field in &[
+        "main_battle_fleet",
+        "secondary_fleet",
+        "light_ship_fleet",
+        "submarine_raiding_fleet",
+        "coastal_defense_fleet",
+    ] {
         vd.field_validated_block(field, |block, data| {
             let mut vd = Validator::new(block, data);
-            vd.field_validated_block("ship_group_weights", |block, data| {
+            vd.field_validated_block("ai_ship_category_weights", |block, data| {
                 let mut vd = Validator::new(block, data);
                 vd.unknown_fields(|key, bv| {
-                    data.verify_exists(Item::ShipGroup, key);
+                    data.verify_exists(Item::AiShipCategory, key);
                     validate_script_value(bv, data, &mut ScopeContext::new(Scopes::Country, key));
                 });
             });
+            vd.replaced_field("ship_group_weights", "`ai_ship_category_weights`");
             vd.field_validated_block("mission_type_weights", |block, data| {
                 let mut vd = Validator::new(block, data);
                 vd.field_script_value_no_breakdown_rooted("intercept", Scopes::Country);

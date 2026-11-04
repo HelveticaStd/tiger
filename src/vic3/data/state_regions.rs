@@ -3,6 +3,7 @@ use crate::db::{Db, DbKind};
 use crate::everything::Everything;
 use crate::game::GameFlags;
 use crate::item::{Item, ItemLoader};
+use crate::report::{ErrorKey, err};
 use crate::token::Token;
 use crate::validator::Validator;
 
@@ -44,6 +45,18 @@ impl DbKind for StateRegion {
         }
 
         vd.field_integer("arable_land");
+
+        // How much the region suffers from cold, in the middle of summer and winter for its hemisphere
+        vd.field_numeric_range("min_cold_effect", 0.0..=1.0);
+        vd.field_numeric_range("max_cold_effect", 0.0..=1.0);
+        if let Some(min) = block.get_field_value("min_cold_effect").and_then(Token::get_number)
+            && let Some(max_token) = block.get_field_value("max_cold_effect")
+            && let Some(max) = max_token.get_number()
+            && max < min
+        {
+            let msg = "`max_cold_effect` must be at least `min_cold_effect`";
+            err(ErrorKey::Range).msg(msg).loc(max_token).push();
+        }
         vd.field_list_items("arable_resources", Item::BuildingType);
         vd.field_validated_block("capped_resources", |block, data| {
             let mut vd = Validator::new(block, data);

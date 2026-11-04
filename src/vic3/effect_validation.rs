@@ -1,17 +1,21 @@
 use crate::block::{BV, Block};
 use crate::context::{ScopeContext, Temporary};
 use crate::desc::validate_desc;
+use crate::effect::validate_effect_internal;
 use crate::everything::Everything;
 use crate::helpers::TigerHashSet;
 use crate::item::Item;
+use crate::lowercase::Lowercase;
 use crate::report::{ErrorKey, ErrorLoc, Severity, err, warn};
 use crate::scopes::Scopes;
 use crate::script_value::validate_script_value;
+use crate::special_tokens::SpecialTokens;
 use crate::token::Token;
 use crate::tooltipped::Tooltipped;
 use crate::trigger::validate_target;
 use crate::validate::{
-    validate_color, validate_identifier, validate_optional_duration, validate_possibly_named_color,
+    ListType, validate_color, validate_identifier, validate_optional_duration,
+    validate_possibly_named_color,
 };
 use crate::validator::{Validator, ValueValidator};
 use crate::vic3::data::buildings::BuildingType;
@@ -356,6 +360,7 @@ pub fn validate_create_ship(
     vd.field_target("type", sc, Scopes::ShipType);
     vd.field_target("fleet", sc, Scopes::MilitaryFormation);
     vd.field_item("name", Item::Localization);
+    vd.field_item("graphics", Item::FleetEntity);
     if let Some(name) = vd.field_identifier("save_scope_as", "scope name") {
         sc.define_name_token(name.as_str(), Scopes::Ship, name, Temporary::No);
     }
@@ -393,7 +398,7 @@ pub fn validate_create_character(
         if !data.item_exists(Item::CharacterRole, role.as_str())
             && !data.item_exists(Item::CharacterArchetype, role.as_str())
         {
-            let msg = "`{role}` not found as character role or character archetype";
+            let msg = format!("`{role}` not found as character role or character archetype");
             err(ErrorKey::MissingItem).msg(msg).loc(role).push();
         }
     }
@@ -625,7 +630,8 @@ pub fn validate_create_military_formation(
     vd.field_choice("type", &["army", "fleet"]);
     let is_fleet = block.field_value_is("type", "fleet");
     vd.field_target("hq_region", sc, Scopes::StrategicRegion);
-    vd.field_target("supply_hub", sc, Scopes::State);
+    // Optional, overrides the automatic supply hub selection
+    vd.field_target("supply_hub", sc, Scopes::StateRegion);
     vd.multi_field_validated_block("combat_unit", |block, data| {
         let mut vd = Validator::new(block, data);
         vd.field_target("type", sc, Scopes::CombatUnitType);
@@ -1333,7 +1339,7 @@ pub fn validate_career_length(
         if !data.item_exists(Item::CharacterRole, role.as_str())
             && !data.item_exists(Item::CharacterArchetype, role.as_str())
         {
-            let msg = "`{role}` not found as character role or character archetype";
+            let msg = format!("`{role}` not found as character role or character archetype");
             err(ErrorKey::MissingItem).msg(msg).loc(role).push();
         }
     }
@@ -1352,7 +1358,7 @@ pub fn validate_add_character_role(
     if !vvd.data().item_exists(Item::CharacterRole, role.as_str())
         && !vvd.data().item_exists(Item::CharacterArchetype, role.as_str())
     {
-        let msg = "`{role}` not found as character role or character archetype";
+        let msg = format!("`{role}` not found as character role or character archetype");
         err(ErrorKey::MissingItem).msg(msg).loc(role).push();
     }
     vvd.accept();
@@ -1387,7 +1393,7 @@ pub fn validate_replace_character_roles(
             if !data.item_exists(Item::CharacterRole, role.as_str())
                 && !data.item_exists(Item::CharacterArchetype, role.as_str())
             {
-                let msg = "`{role}` not found as character role or character archetype";
+                let msg = format!("`{role}` not found as character role or character archetype");
                 err(ErrorKey::MissingItem).msg(msg).loc(role).push();
             }
         });
@@ -1407,4 +1413,81 @@ pub fn validate_start_harvest_condition(
     vd.field_item("type", Item::HarvestConditionType);
     vd.field_script_value("intensity", sc);
     vd.field_script_value("duration", sc);
+}
+
+pub fn validate_replace_decree(
+    _key: &Token,
+    _block: &Block,
+    _data: &Everything,
+    _sc: &mut ScopeContext,
+    mut vd: Validator,
+    _tooltipped: Tooltipped,
+) {
+    vd.req_field("from");
+    vd.req_field("to");
+    vd.field_item("from", Item::Decree);
+    vd.field_item("to", Item::Decree);
+}
+
+pub fn validate_exile_character(
+    _key: &Token,
+    bv: &BV,
+    data: &Everything,
+    _sc: &mut ScopeContext,
+    _tooltipped: Tooltipped,
+) {
+    match bv {
+        BV::Value(value) => {
+            // exile_character = yes
+            let mut vd = ValueValidator::new(value, data);
+            vd.bool();
+        }
+        BV::Block(block) => {
+            // exile_character = { exile_pool = siberian_exile_pool years = 5 }
+            let mut vd = Validator::new(block, data);
+            vd.field_item("exile_pool", Item::RegionalExilePool);
+            vd.field_integer("months");
+            vd.field_integer("years");
+            if !block.has_key("exile_pool") {
+                for key in ["months", "years"] {
+                    if let Some(token) = block.get_key(key) {
+                        let msg = format!("`{key}` only works together with `exile_pool`");
+                        warn(ErrorKey::Validation).msg(msg).loc(token).push();
+                    }
+                }
+            }
+            vd.field_bool("value");
+        }
+    }
+}
+
+pub fn validate_send_interface_message(
+    key: &Token,
+    block: &Block,
+    data: &Everything,
+    sc: &mut ScopeContext,
+    mut vd: Validator,
+    tooltipped: Tooltipped,
+    special_tokens: &mut SpecialTokens,
+) -> bool {
+    vd.req_field("title");
+    // Mark these as known fields. This exempts them from the unknown-fields loop in `validate_effect_internal`.
+    // They must be validated after that loop, because the effects may have set named scopes for them to use.
+    vd.field("title");
+    vd.field("desc");
+    vd.field_item("icon", Item::File);
+    let caller = Lowercase::new(key.as_str());
+    let has_tooltip = validate_effect_internal(
+        &caller,
+        ListType::None,
+        block,
+        data,
+        sc,
+        &mut vd,
+        tooltipped,
+        special_tokens,
+    );
+    vd.field_localization("title", sc);
+    vd.field_localization("desc", sc);
+    has_tooltip
 }

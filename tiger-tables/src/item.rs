@@ -444,6 +444,7 @@ pub enum Item {
     // Items specific to vic3
     #[cfg(feature = "vic3")] AcceptanceStatus,
     #[cfg(feature = "vic3")] AiRegionalObjectiveType,
+    #[cfg(feature = "vic3")] AiShipCategory,
     #[cfg(feature = "vic3")] AiStrategicRegionStanceType,
     #[cfg(feature = "vic3")] AirGraphics,
     #[cfg(feature = "vic3")] Alert,
@@ -535,6 +536,7 @@ pub enum Item {
     #[cfg(feature = "vic3")] PrincipleGroup,
     #[cfg(feature = "vic3")] ProductionMethodGroup,
     #[cfg(feature = "vic3")] ProposalType,
+    #[cfg(feature = "vic3")] RegionalExilePool,
     #[cfg(feature = "vic3")] RelationsThreshold,
     #[cfg(feature = "vic3")] ScriptedButton,
     #[cfg(feature = "vic3")] ScriptedProgressBar,
@@ -1667,6 +1669,8 @@ impl Item {
             #[cfg(feature = "vic3")]
             Item::AiRegionalObjectiveType => "common/ai_regional_objectives/",
             #[cfg(feature = "vic3")]
+            Item::AiShipCategory => "common/ai_ship_categories/",
+            #[cfg(feature = "vic3")]
             Item::AiStrategicRegionStanceType => "common/ai_strategic_region_stance_types",
             #[cfg(feature = "vic3")]
             Item::AirGraphics => "gfx/map/air_graphics/",
@@ -1849,6 +1853,8 @@ impl Item {
             Item::ProductionMethodGroup => "common/production_method_groups/",
             #[cfg(feature = "vic3")]
             Item::ProposalType => "common/proposal_types/",
+            #[cfg(feature = "vic3")]
+            Item::RegionalExilePool => "common/regional_exile_pools/",
             #[cfg(feature = "vic3")]
             Item::RelationsThreshold => "",
             #[cfg(feature = "vic3")]

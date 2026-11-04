@@ -204,6 +204,10 @@ impl DbKind for TreatyArticle {
         vd.field_trigger_builder("can_ratify", Tooltipped::Yes, |key| {
             build_article_treaty_sc(key, is_directed)
         });
+        // Like can_ratify, but only checked on the full treaty when it is proposed or answered
+        vd.field_trigger_builder("can_propose", Tooltipped::Yes, |key| {
+            build_article_treaty_sc(key, is_directed)
+        });
 
         for active in &["on_entry_into_force", "on_enforced"] {
             vd.field_effect_builder(active, Tooltipped::Yes, |key| {

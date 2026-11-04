@@ -17,7 +17,7 @@ static SCOPE_TO_SCOPE_MAP: LazyLock<TigerHashMap<&'static str, (Scopes, Scopes)>
         hash
     });
 
-/// LAST UPDATED VIC3 VERSION 1.14.5
+/// LAST UPDATED VIC3 VERSION 1.15
 /// See `event_targets.log` from the game data dumps
 /// These are scope transitions that can be chained like `root.joined_faction.faction_leader`
 const SCOPE_TO_SCOPE: &[(Scopes, &str, Scopes)] = &[
@@ -49,6 +49,18 @@ const SCOPE_TO_SCOPE: &[(Scopes, &str, Scopes)] = &[
     (Scopes::PoliticalMovement, "civil_war", Scopes::CivilWar),
     (Scopes::Country, "civil_war_origin_country", Scopes::Country),
     (Scopes::Country, "colonial_growth_per_colony", Scopes::Value),
+    (
+        Scopes::Country
+            .union(Scopes::CountryDefinition)
+            .union(Scopes::Culture)
+            .union(Scopes::InterestGroup)
+            .union(Scopes::Party)
+            .union(Scopes::PowerBloc)
+            .union(Scopes::Religion)
+            .union(Scopes::StrategicRegion),
+        "color",
+        Scopes::Color,
+    ),
     (Scopes::Province, "combat_width", Scopes::Value),
     (Scopes::Character, "command_limit_num_units", Scopes::Value),
     (Scopes::MilitaryFormation, "commander", Scopes::Character),
@@ -107,6 +119,7 @@ const SCOPE_TO_SCOPE: &[(Scopes, &str, Scopes)] = &[
         "gdp",
         Scopes::Value,
     ),
+    (Scopes::None, "global_average_gdp_per_capita", Scopes::Value),
     (Scopes::None, "global_gdp", Scopes::Value),
     (Scopes::JournalEntry, "goal_value", Scopes::Value),
     (Scopes::MarketGoods.union(Scopes::StateGoods), "goods", Scopes::Goods),
@@ -115,6 +128,7 @@ const SCOPE_TO_SCOPE: &[(Scopes, &str, Scopes)] = &[
     (Scopes::Country, "heir", Scopes::Character),
     (Scopes::Character.union(Scopes::Pop), "home_country", Scopes::Country),
     (Scopes::MilitaryFormation, "home_hq", Scopes::Hq),
+    (Scopes::Character, "home_state", Scopes::State),
     (Scopes::PowerBloc, "identity", Scopes::PowerBlocIdentity),
     (Scopes::Character, "ideology", Scopes::Ideology),
     (Scopes::Country, "imposed_law", Scopes::Law),
@@ -180,6 +194,7 @@ const SCOPE_TO_SCOPE: &[(Scopes, &str, Scopes)] = &[
     (Scopes::Country.union(Scopes::State), "migration_pull", Scopes::Value),
     (Scopes::Country, "military_expenses", Scopes::Value),
     (Scopes::Country, "military_expenses_share", Scopes::Value),
+    (Scopes::NewCombatUnit, "military_formation", Scopes::MilitaryFormation),
     (Scopes::NewCombatUnit, "mobilization", Scopes::Value),
     (Scopes::Party, "momentum", Scopes::Value),
     (Scopes::NewCombatUnit, "morale", Scopes::Value),
@@ -343,6 +358,7 @@ const SCOPE_TO_SCOPE: &[(Scopes, &str, Scopes)] = &[
         Scopes::Country
             .union(Scopes::Character)
             .union(Scopes::CountryDefinition)
+            .union(Scopes::Culture)
             .union(Scopes::PoliticalMovement)
             .union(Scopes::Pop),
         "religion",
@@ -440,6 +456,7 @@ const SCOPE_TO_SCOPE: &[(Scopes, &str, Scopes)] = &[
     (Scopes::Company, "weekly_prosperity_change", Scopes::Value),
     (Scopes::Pop, "workplace", Scopes::Building),
     (Scopes::State, "world_market_hub", Scopes::State),
+    (Scopes::Country, "worst_piracy_grievance", Scopes::Value),
     (Scopes::Country, "worst_strait_access_grievance", Scopes::Value),
     (Scopes::Country, "worst_strait_toll_grievance", Scopes::Value),
     (Scopes::None, "yes", Scopes::Bool),
@@ -460,7 +477,7 @@ static SCOPE_PREFIX_MAP: LazyLock<TigerHashMap<&'static str, (Scopes, Scopes, Ar
         hash
     });
 
-/// LAST UPDATED VIC3 VERSION 1.14.5
+/// LAST UPDATED VIC3 VERSION 1.15
 /// See `event_targets.log` from the game data dumps
 /// These are absolute scopes (like character:100000) and scope transitions that require
 /// a key (like `root.cp:councillor_steward`)
@@ -479,6 +496,24 @@ const SCOPE_PREFIX: &[(Scopes, &str, Scopes, ArgumentValue)] = {
             "ai_regional_objective_type",
             Scopes::AiRegionalObjectiveType,
             Item(Item::AiRegionalObjectiveType),
+        ),
+        (
+            Scopes::Treaty.union(Scopes::TreatyOptions),
+            "ai_ship_purchase_rejected_share",
+            Scopes::Value,
+            Scope(Scopes::Ship),
+        ),
+        (
+            Scopes::Treaty.union(Scopes::TreatyOptions),
+            "ai_ship_purchase_value_multiplier",
+            Scopes::Value,
+            Scope(Scopes::Ship),
+        ),
+        (
+            Scopes::Treaty.union(Scopes::TreatyOptions),
+            "ai_ship_sale_remaining_share",
+            Scopes::Value,
+            Scope(Scopes::Ship),
         ),
         (Scopes::State, "ai_state_value", Scopes::Value, Scope(Scopes::Country)),
         (
@@ -588,6 +623,12 @@ const SCOPE_PREFIX: &[(Scopes, &str, Scopes, ArgumentValue)] = {
         (Scopes::Strait, "military_dependence_for", Scopes::Value, Scope(Scopes::Country)),
         (Scopes::Strait, "military_fallout_for", Scopes::Value, Scope(Scopes::Country)),
         (
+            Scopes::Country,
+            "military_reach",
+            Scopes::Value,
+            Scope(Scopes::State.union(Scopes::Country)),
+        ),
+        (
             Scopes::None,
             "mobilization_option",
             Scopes::MobilizationOption,
@@ -600,6 +641,7 @@ const SCOPE_PREFIX: &[(Scopes, &str, Scopes, ArgumentValue)] = {
                 .union(Scopes::Character)
                 .union(Scopes::InterestGroup)
                 .union(Scopes::Market)
+                .union(Scopes::NavalBattle)
                 .union(Scopes::PowerBloc)
                 .union(Scopes::State),
             "modifier",
@@ -661,6 +703,7 @@ const SCOPE_PREFIX: &[(Scopes, &str, Scopes, ArgumentValue)] = {
         (Scopes::Province, "num_units_not_in_battle", Scopes::Value, Scope(Scopes::Country)),
         (Scopes::Strait, "only_allies_fallout_for", Scopes::Value, Scope(Scopes::Country)),
         (Scopes::None, "p", Scopes::Province, Item(Item::Province)),
+        (Scopes::Country, "piracy_grievance_against", Scopes::Value, Scope(Scopes::Country)),
         (Scopes::Country, "pirated_trade_value_by", Scopes::Value, Scope(Scopes::Country)),
         (Scopes::None, "play_type", Scopes::DiplomaticPlayType, Item(Item::DiplomaticPlay)),
         (Scopes::None, "pop_type", Scopes::PopType, Item(Item::PopType)),
@@ -683,6 +726,7 @@ const SCOPE_PREFIX: &[(Scopes, &str, Scopes, ArgumentValue)] = {
         (Scopes::State, "sg", Scopes::StateGoods, Item(Item::Goods)),
         (Scopes::None, "ship_group", Scopes::ShipGroup, Item(Item::ShipGroup)),
         (Scopes::None, "ship_type", Scopes::ShipType, Item(Item::ShipType)),
+        (Scopes::Country, "shippable_army_strength_against", Scopes::Value, Scope(Scopes::Country)),
         (Scopes::None, "sr", Scopes::StrategicRegion, Item(Item::StrategicRegion)),
         (
             Scopes::None,

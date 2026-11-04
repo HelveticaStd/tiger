@@ -5,10 +5,11 @@ use crate::desc::validate_desc;
 use crate::everything::Everything;
 use crate::game::GameFlags;
 use crate::item::{Item, ItemLoader};
+use crate::report::Severity;
 use crate::scopes::Scopes;
 use crate::token::Token;
 use crate::tooltipped::Tooltipped;
-use crate::validate::validate_duration;
+use crate::validate::{validate_duration, validate_identifier};
 use crate::validator::Validator;
 
 #[derive(Clone, Debug)]
@@ -37,6 +38,16 @@ impl DbKind for ScriptedButton {
         vd.req_field("name");
         vd.field_validated_sc("name", &mut sc, validate_desc);
         vd.field_validated_sc("desc", &mut sc, validate_desc);
+        vd.field_validated_sc("short_desc", &mut sc, validate_desc);
+        vd.field_item("icon", Item::File);
+        // Display only; any actual cost must be handled in `possible` and `effect`
+        vd.field_script_value("cost", &mut sc);
+        // Free-form flags for the UI, such as unlocked_by_ruler
+        vd.field_validated_list("tags", |token, _| {
+            validate_identifier(token, "tag", Severity::Error);
+        });
+        // The effect runs on its own once visible and possible, instead of on click
+        vd.field_bool("autocomplete");
 
         vd.field_validated_block_sc("cooldown", &mut sc, validate_duration);
 

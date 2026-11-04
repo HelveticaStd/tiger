@@ -27,7 +27,11 @@ impl DbKind for FleetEntity {
     fn validate(&self, key: &Token, block: &Block, data: &Everything) {
         let mut vd = Validator::new(block, data);
 
-        data.verify_exists(Item::ShipType, key);
+        // The key is a ship type, unless the entity is a graphics type for a ship type
+        // that is chosen with `create_ship = { graphics = ... }`.
+        if !block.has_key("ship_type") {
+            data.verify_exists(Item::ShipType, key);
+        }
         vd.field_item("ship_type", Item::ShipType);
 
         vd.field_bool("default");
@@ -38,6 +42,7 @@ impl DbKind for FleetEntity {
 
         vd.field_choice("hull_type", &["wood", "steel"]);
         vd.field_numeric("motion_intensity");
+        vd.field_numeric("max_wind_lean");
 
         vd.field_numeric("length");
 

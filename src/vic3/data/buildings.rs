@@ -125,6 +125,9 @@ impl DbKind for BuildingType {
         vd.replaced_field("texture", "icon");
         vd.field_item("icon", Item::File);
 
+        // undocumented
+        vd.field_list_items("valid_pop_culture_traits", Item::DiscriminationTrait);
+
         vd.field_bool("buildable");
         vd.field_bool("expandable");
         vd.field_bool("downsizeable");
@@ -266,6 +269,7 @@ impl DbKind for BuildingGroup {
         vd.field_bool("company_headquarter"); // undocumented
         vd.field_bool("regional_company_headquarter"); // undocumented
         vd.field_bool("builds_ships"); // undocumented
+        vd.field_bool("reserves_arable_land"); // undocumented
 
         // TODO: are category and land_usage really both valid?
         vd.field_choice("category", &["urban", "rural", "development"]);

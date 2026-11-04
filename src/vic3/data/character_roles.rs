@@ -33,6 +33,7 @@ impl DbKind for CharacterRole {
         vd.field_choice("type", CHARACTER_ARCHETYPES);
         vd.field_numeric("priority");
         vd.field_bool("auto_assigned");
+        vd.field_bool("can_be_interest_group_leader");
         vd.field_list_numeric_exactly("career_length", 2);
         vd.field_effect_rooted("on_career_end", Tooltipped::No, Scopes::Character);
         vd.field_bool("should_use_title_in_name");
@@ -69,7 +70,17 @@ impl DbKind for CharacterRole {
             validate_modifs(block, data, ModifKinds::Character, vd);
         });
 
+        // The background behind the character in the character panel.
+        // The first entry whose trigger passes is used; an entry without a trigger always passes.
+        vd.multi_field_validated_block("character_background", |block, data| {
+            let mut vd = Validator::new(block, data);
+            vd.field_trigger_rooted("trigger", Tooltipped::No, Scopes::Character);
+            vd.req_field("texture");
+            vd.field_item("texture", Item::File);
+        });
+
         // undocumented
+        vd.field_numeric("law_enactment_ideology_effect");
         vd.field_validated_block("holding_scores", |block, data| {
             let mut vd = Validator::new(block, data);
             vd.unknown_block_fields(|_, block| {

@@ -30,6 +30,7 @@ impl DbKind for Objective {
         data.verify_exists_implied(Item::Localization, &loca, key);
 
         vd.field_item("icon", Item::File);
+        vd.field_item("illustration", Item::File); // undocumented
         vd.replaced_field("background", "enabled_background and disabled_background");
         vd.field_item("enabled_background", Item::File);
         vd.field_item("disabled_background", Item::File);
@@ -38,6 +39,8 @@ impl DbKind for Objective {
         vd.field_bool("available_for_all_countries");
         vd.field_list_items("recommended_game_rules", Item::GameRuleSetting); // undocumented
         vd.field_list_items("objective_subgoals", Item::ObjectiveSubgoal);
+        // Journal entries shown to the player as part of the objective
+        vd.field_list_items("associated_journal_entries", Item::JournalEntry);
         // TODO: check if it's in the list above?
         vd.field_item("final_subgoal", Item::ObjectiveSubgoal); // undocumented
 

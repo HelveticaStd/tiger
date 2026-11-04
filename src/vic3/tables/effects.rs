@@ -27,7 +27,7 @@ static SCOPE_EFFECT_MAP: LazyLock<TigerHashMap<&'static str, (Scopes, Effect)>> 
         hash
     });
 
-// LAST UPDATED VIC3 VERSION 1.14.5
+// LAST UPDATED VIC3 VERSION 1.15
 // See `effects.log` from the game data dumps
 const SCOPE_EFFECT: &[(Scopes, &str, Effect)] = &[
     (Scopes::InterestGroup, "abandon_revolution", Boolean),
@@ -63,6 +63,7 @@ const SCOPE_EFFECT: &[(Scopes, &str, Effect)] = &[
     (Scopes::Country, "add_culture_acceptance_modifier", Vb(validate_add_culture_modifier)),
     (Scopes::State, "add_culture_standard_of_living_modifier", Vb(validate_add_culture_modifier)),
     (Scopes::Country, "add_declared_interest", Removed("1.13", "replaced with `add_involvement`")),
+    (Scopes::Country.union(Scopes::State), "add_decree", Item(Item::Decree)),
     (Scopes::StateRegion.union(Scopes::State), "add_devastation", ScriptValue),
     (
         Scopes::DiplomaticPlay,
@@ -118,6 +119,7 @@ const SCOPE_EFFECT: &[(Scopes, &str, Effect)] = &[
     (Scopes::Company, "add_owned_country", Scope(Scopes::Country)),
     (Scopes::StateRegion, "add_pollution", ScriptValue),
     (Scopes::Pop, "add_pop_wealth", Vb(validate_pop_wealth)),
+    (Scopes::PowerBloc, "add_power_bloc_mandate", ScriptValue),
     (Scopes::Country, "add_primary_culture", Scope(Scopes::Culture)),
     (Scopes::PowerBloc, "add_principle", Item(Item::Principle)),
     (Scopes::JournalEntry, "add_progress", Vb(validate_progress)),
@@ -149,11 +151,7 @@ const SCOPE_EFFECT: &[(Scopes, &str, Effect)] = &[
     (Scopes::Culture, "add_tradition_trait", Item(Item::TraditionTrait)),
     (Scopes::Character, "add_trait", Item(Item::CharacterTrait)),
     (Scopes::Country, "add_treasury", ScriptValue),
-    (
-        Scopes::War,
-        "add_war_exhaustion",
-        Removed("1.14", "replaced with `add_war_support_change`"),
-    ),
+    (Scopes::War, "add_war_exhaustion", Removed("1.14", "replaced with `add_war_support_change`")),
     (Scopes::DiplomaticPlay, "add_war_goal", Vb(validate_add_war_goal)),
     (Scopes::War, "add_war_support_change", TargetValue("target", Scopes::Country, "value")),
     (Scopes::War, "add_war_war_support", TargetValue("target", Scopes::Country, "value")),
@@ -181,6 +179,7 @@ const SCOPE_EFFECT: &[(Scopes, &str, Effect)] = &[
     (Scopes::Pop, "change_pop_culture", TargetValue("target", Scopes::Culture, "value")),
     (Scopes::Pop, "change_pop_religion", TargetValue("target", Scopes::Religion, "value")),
     (Scopes::Pop, "change_poptype", Scope(Scopes::PopType)),
+    (Scopes::PowerBloc, "change_power_bloc_name", Item(Item::Localization)),
     (Scopes::Country, "change_relations", Vb(validate_country_value)),
     (
         Scopes::State.union(Scopes::StateRegion),
@@ -254,6 +253,7 @@ const SCOPE_EFFECT: &[(Scopes, &str, Effect)] = &[
     (Scopes::Character, "demobilize", Removed("1.6", "")),
     (Scopes::MilitaryFormation, "deploy_to_front", Vbv(validate_teleport_to_front)),
     (Scopes::Container, "destroy_container", Yes),
+    (Scopes::PowerBloc, "destroy_power_bloc", Yes),
     (Scopes::Country, "disable_temporary_hostilities", Vb(validate_temporary_hostilities)),
     (Scopes::Party, "disband_party", Yes),
     (Scopes::PoliticalLobby, "disband_political_lobby", Yes),
@@ -265,8 +265,9 @@ const SCOPE_EFFECT: &[(Scopes, &str, Effect)] = &[
     (Scopes::DiplomaticPlay, "end_play", Boolean),
     (Scopes::Country, "end_truce", Scope(Scopes::Country)),
     (Scopes::None, "error_log", UncheckedTodo),
+    (Scopes::State, "establish_cossack_host", Yes),
     (Scopes::None, "execute_event_option", Vb(validate_execute_event_option)),
-    (Scopes::Character, "exile_character", Yes),
+    (Scopes::Character, "exile_character", Vbv(validate_exile_character)),
     (Scopes::StateRegion, "finish_harvest_condition", Item(Item::HarvestConditionType)),
     // docs say boolean
     (Scopes::InterestGroup, "finish_negotiation", Item(Item::Localization)),
@@ -289,6 +290,8 @@ const SCOPE_EFFECT: &[(Scopes, &str, Effect)] = &[
     (Scopes::Country, "kill_population_percent", Vb(validate_kill_population)),
     (Scopes::State, "kill_population_percent_in_state", Vb(validate_kill_population)),
     (Scopes::Ship, "kill_ship", Boolean),
+    (Scopes::Country, "leave_plays_supporting", Scope(Scopes::Country)),
+    (Scopes::Country, "leave_power_bloc", Yes),
     (Scopes::Country.union(Scopes::State), "liberate_slaves", Yes),
     (Scopes::Country, "liberate_slaves_in_incorporated_states", Yes),
     (Scopes::Country, "liberate_slaves_in_unincorporated_states", Yes),
@@ -299,6 +302,7 @@ const SCOPE_EFFECT: &[(Scopes, &str, Effect)] = &[
     (Scopes::Pop, "move_pop", Scope(Scopes::State)),
     (Scopes::Character, "place_character_in_void", ScriptValue),
     (Scopes::Country, "play_as", Scope(Scopes::Country)),
+    (Scopes::Country, "play_music_cue", Item(Item::Music)),
     (Scopes::None, "post_audio_event", Vb(validate_audio_event)),
     (Scopes::None, "post_notification", Vv(validate_post_notification)),
     (Scopes::None, "post_proposal", Item(Item::ProposalType)),
@@ -316,8 +320,10 @@ const SCOPE_EFFECT: &[(Scopes, &str, Effect)] = &[
     (Scopes::Character, "remove_character_role", Vv(validate_add_character_role)),
     (Scopes::StateRegion, "remove_claim", Scope(Scopes::Country)),
     (Scopes::Country, "remove_company", Scope(Scopes::CompanyType)),
+    (Scopes::State, "remove_cossack_host", Yes),
     (Scopes::Culture, "remove_cultural_obsession", Item(Item::Goods)),
     (Scopes::Culture, "remove_cultural_taboo", Item(Item::Goods)),
+    (Scopes::Country.union(Scopes::State), "remove_decree", Item(Item::Decree)),
     (Scopes::Country, "remove_diplomatic_pact", Vb(validate_diplomatic_pact)),
     (Scopes::Country, "remove_enactment_modifier", UncheckedTodo), // No examples in vanilla
     (Scopes::StateGoods, "remove_exports", ScriptValue),
@@ -370,6 +376,7 @@ const SCOPE_EFFECT: &[(Scopes, &str, Effect)] = &[
     (Scopes::DiplomaticPlay, "remove_war_goal", Vb(validate_remove_war_goal)),
     (Scopes::Country, "renege_treaty_ports_with", Scope(Scopes::Country)),
     (Scopes::Character, "replace_character_roles", Vb(validate_replace_character_roles)),
+    (Scopes::Country.union(Scopes::State), "replace_decree", Vb(validate_replace_decree)),
     (Scopes::State, "reset_hub_names", Yes),
     (Scopes::State, "reset_state_name", Yes),
     (Scopes::DiplomaticPlay, "resolve_play_for", Scope(Scopes::Country)),
@@ -383,6 +390,7 @@ const SCOPE_EFFECT: &[(Scopes, &str, Effect)] = &[
     (Scopes::all_but_none(), "save_temporary_scope_as", Vv(validate_save_scope)),
     (Scopes::None, "save_temporary_scope_value_as", Vb(validate_save_scope_value)),
     (Scopes::Country, "seize_investment_pool", Boolean),
+    (Scopes::None, "send_interface_message", Vbc(validate_send_interface_message)),
     (Scopes::Character, "set_as_adult", Yes),
     (Scopes::Ship, "set_as_flagship", Boolean),
     (Scopes::Character, "set_as_interest_group_leader", Boolean),

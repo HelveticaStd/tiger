@@ -1215,6 +1215,22 @@ fn match_trigger_bv(
                 {
                     data.verify_exists(Item::Technology, value);
                 }
+            } else if name.is("is_in_regional_exile_pool") {
+                #[cfg(feature = "vic3")]
+                match bv {
+                    BV::Value(value) => {
+                        if !value.is("yes") && !value.is("no") {
+                            let msg = "expected yes or no";
+                            err(ErrorKey::Validation).msg(msg).loc(value).push();
+                        }
+                    }
+                    BV::Block(block) => {
+                        let mut vd = Validator::new(block, data);
+                        vd.req_field("exile_pool");
+                        vd.field_item("exile_pool", Item::RegionalExilePool);
+                        vd.field_bool("value");
+                    }
+                }
             } else if name.is("has_tags") {
                 #[cfg(feature = "vic3")]
                 if let Some(block) = bv.expect_block() {

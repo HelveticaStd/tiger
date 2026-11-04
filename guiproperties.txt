@@ -139,6 +139,7 @@
     modality = all
     movable = no
     multiline = no
+    multiplicative_zoom = no
     name = tiger_widget
     next = no
     noprogresstexture = "gfx/interface/progressbars/progress_black.dds"

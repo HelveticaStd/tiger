@@ -21,6 +21,17 @@ use crate::validate::{
 };
 use crate::validator::Validator;
 
+/// Where a script value block is being validated.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Context {
+    /// An ordinary script value
+    Normal,
+    /// The progress of a vic3 scripted progress bar, which can use `progress_condition`
+    ProgressBar,
+    /// The inside of a `progress_condition` or of its chained `else`
+    ProgressCondition,
+}
+
 /// Validate a block that's part of a script value.
 /// * `have_value`: indicates whether this script value has had some sort of value set already.
 ///   It's used to emit warnings when overwriting this value, or when assuming there is a value
@@ -37,6 +48,7 @@ fn validate_inner(
     sc: &mut ScopeContext,
     mut have_value: TriBool,
     check_desc: bool,
+    ctx: Context,
 ) -> bool {
     if check_desc {
         vd.field_item("desc", Item::Localization);
@@ -46,12 +58,27 @@ fn validate_inner(
         vd.field_value("format");
     }
 
+    // Blocks nested in this one are ordinary script value code again, though they can still
+    // contain `progress_condition` in a progress bar.
+    let nested = if ctx == Context::Normal { ctx } else { Context::ProgressBar };
+
     // Whether this script value has done something useful yet
     let mut made_changes = false;
     // Whether the script value's current value has been saved as a scope
     let mut saved_value = false;
 
-    validate_ifelse_sequence(block, "if", "else_if", "else");
+    if ctx == Context::ProgressCondition {
+        // The list in the journal entry panel styles a failing branch by overriding `format`,
+        // and a `format` on the factor itself wins over that.
+        if let Some(key) = block.get_key("format") {
+            let msg = "do not use `format` inside a `progress_condition`";
+            let info = "it hides the empty box that shows the condition does not hold";
+            warn(ErrorKey::Logic).msg(msg).info(info).loc(key).push();
+        }
+        // Here `else` belongs to the `progress_condition`, not to an `if`
+    } else {
+        validate_ifelse_sequence(block, "if", "else_if", "else");
+    }
     vd.set_allow_questionmark_equals(true);
     vd.unknown_fields_cmp(|token, cmp, bv| {
         if token.is("save_temporary_scope_as") {
@@ -73,12 +100,12 @@ fn validate_inner(
             }
             have_value = TriBool::True;
             saved_value = false;
-            validate_bv(bv, data, sc, check_desc);
+            validate_bv_ctx(bv, data, sc, check_desc, nested);
             made_changes = true;
         } else if token.is("add") || token.is("subtract") || token.is("min") || token.is("max") {
             have_value = TriBool::True;
             saved_value = false;
-            validate_bv(bv, data, sc, check_desc);
+            validate_bv_ctx(bv, data, sc, check_desc, nested);
             made_changes = true;
         } else if token.is("multiply")
             || token.is("divide")
@@ -89,7 +116,7 @@ fn validate_inner(
                 let msg = format!("nothing to {token} yet");
                 warn(ErrorKey::Logic).msg(msg).loc(token).push();
             }
-            validate_bv(bv, data, sc, check_desc);
+            validate_bv_ctx(bv, data, sc, check_desc, nested);
             made_changes = true;
             saved_value = false;
         } else if token.is("round") || token.is("ceiling") || token.is("floor") || token.is("abs") {
@@ -132,13 +159,25 @@ fn validate_inner(
             have_value = TriBool::True;
         } else if token.is("if") || token.is("else_if") {
             if let Some(block) = bv.expect_block() {
-                validate_if(token, block, data, sc, check_desc);
+                validate_if(token, block, data, sc, check_desc, nested);
+                made_changes = true;
+            }
+            have_value = TriBool::Maybe;
+        } else if token.is("else") && ctx == Context::ProgressCondition {
+            if let Some(block) = bv.expect_block() {
+                validate_progress_condition(token, block, data, sc, check_desc, false);
                 made_changes = true;
             }
             have_value = TriBool::Maybe;
         } else if token.is("else") {
             if let Some(block) = bv.expect_block() {
-                validate_else(token, block, data, sc, check_desc);
+                validate_else(token, block, data, sc, check_desc, nested);
+                made_changes = true;
+            }
+            have_value = TriBool::Maybe;
+        } else if token.is("progress_condition") && ctx != Context::Normal {
+            if let Some(block) = bv.expect_block() {
+                validate_progress_condition(token, block, data, sc, check_desc, true);
                 made_changes = true;
             }
             have_value = TriBool::Maybe;
@@ -163,7 +202,8 @@ fn validate_inner(
                             );
                         }
                         let vd = Validator::new(block, data);
-                        made_changes |= validate_inner(vd, block, data, sc, have_value, check_desc);
+                        made_changes |=
+                            validate_inner(vd, block, data, sc, have_value, check_desc, nested);
                     });
                     have_value = TriBool::Maybe;
                 }
@@ -181,7 +221,7 @@ fn validate_inner(
                     if let Some(block) = bv.expect_block() {
                         precheck_iterator_fields(ltype, it_name.as_str(), block, data, sc);
                         sc.open_scope(outscope, token.clone());
-                        validate_iterator(ltype, &it_name, block, data, sc, check_desc);
+                        validate_iterator(ltype, &it_name, block, data, sc, check_desc, nested);
                         made_changes = true;
                         sc.close();
                         have_value = TriBool::Maybe;
@@ -197,7 +237,7 @@ fn validate_inner(
             {
                 sc.finalize_builder();
                 let vd = Validator::new(block, data);
-                made_changes |= validate_inner(vd, block, data, sc, have_value, check_desc);
+                made_changes |= validate_inner(vd, block, data, sc, have_value, check_desc, nested);
                 have_value = TriBool::Maybe;
             }
             sc.close();
@@ -215,6 +255,7 @@ fn validate_iterator(
     data: &Everything,
     sc: &mut ScopeContext,
     check_desc: bool,
+    ctx: Context,
 ) {
     let mut side_effects = false;
     let mut vd = Validator::new(block, data);
@@ -235,7 +276,7 @@ fn validate_iterator(
         Tooltipped::No,
     );
 
-    side_effects |= validate_inner(vd, block, data, sc, TriBool::Maybe, check_desc);
+    side_effects |= validate_inner(vd, block, data, sc, TriBool::Maybe, check_desc, ctx);
     if !side_effects {
         let msg = "this iterator does not change the script value";
         let info = "it should be either removed, or changed to do something useful";
@@ -270,6 +311,7 @@ fn validate_if(
     data: &Everything,
     sc: &mut ScopeContext,
     check_desc: bool,
+    ctx: Context,
 ) {
     let mut side_effects = false;
     let mut vd = Validator::new(block, data);
@@ -277,7 +319,7 @@ fn validate_if(
     vd.field_validated_block("limit", |block, data| {
         side_effects |= validate_trigger(block, data, sc, Tooltipped::No);
     });
-    side_effects |= validate_inner(vd, block, data, sc, TriBool::Maybe, check_desc);
+    side_effects |= validate_inner(vd, block, data, sc, TriBool::Maybe, check_desc, ctx);
 
     if !side_effects {
         let msg = format!("this `{key}` does not change the script value");
@@ -295,6 +337,7 @@ fn validate_else(
     data: &Everything,
     sc: &mut ScopeContext,
     check_desc: bool,
+    ctx: Context,
 ) {
     let mut side_effects = false;
     let mut vd = Validator::new(block, data);
@@ -304,7 +347,7 @@ fn validate_else(
         tips(ErrorKey::IfElse).msg(msg).info(info).loc(key).push();
         side_effects |= validate_trigger(block, data, sc, Tooltipped::No);
     });
-    side_effects |= validate_inner(vd, block, data, sc, TriBool::Maybe, check_desc);
+    side_effects |= validate_inner(vd, block, data, sc, TriBool::Maybe, check_desc, ctx);
 
     if !side_effects {
         let msg = format!("this `{key}` does not change the script value");
@@ -314,11 +357,48 @@ fn validate_else(
     }
 }
 
+/// Validate a `progress_condition` block, or the `else` chained inside one, in the progress of a
+/// vic3 scripted progress bar. It works like `if`, but the journal entry panel lists it even while
+/// its `limit` fails.
+fn validate_progress_condition(
+    key: &Token,
+    block: &Block,
+    data: &Everything,
+    sc: &mut ScopeContext,
+    check_desc: bool,
+    needs_limit: bool,
+) {
+    let mut side_effects = false;
+    let mut vd = Validator::new(block, data);
+    if needs_limit {
+        vd.req_field("limit");
+    }
+    vd.field_validated_block("limit", |block, data| {
+        side_effects |= validate_trigger(block, data, sc, Tooltipped::No);
+    });
+    side_effects |=
+        validate_inner(vd, block, data, sc, TriBool::Maybe, check_desc, Context::ProgressCondition);
+    if !side_effects {
+        let msg = format!("this `{key}` does not change the progress");
+        err(ErrorKey::Logic).weak().msg(msg).loc(key).push();
+    }
+}
+
 /// Validate a script value. It can be a block or a value.
 /// As a value, it may be an integer or boolean literal, or a target scope sequence, or a named script value.
 /// As a block, it may be a { min max } range, or a calculation block which is validated with `validate_inner`.
 /// (Boolean script values are rare but valid. They can't have calculation blocks.)
 pub(crate) fn validate_bv(bv: &BV, data: &Everything, sc: &mut ScopeContext, check_desc: bool) {
+    validate_bv_ctx(bv, data, sc, check_desc, Context::Normal);
+}
+
+fn validate_bv_ctx(
+    bv: &BV,
+    data: &Everything,
+    sc: &mut ScopeContext,
+    check_desc: bool,
+    ctx: Context,
+) {
     // Using validate_target_ok_this here because when chaining script values to each other, you often do `value = this`
     match bv {
         BV::Value(t) => {
@@ -337,10 +417,17 @@ pub(crate) fn validate_bv(bv: &BV, data: &Everything, sc: &mut ScopeContext, che
                     warn(ErrorKey::Validation).msg("invalid script value range").loc(b).push();
                 }
             } else {
-                validate_inner(vd, b, data, sc, TriBool::False, check_desc);
+                validate_inner(vd, b, data, sc, TriBool::False, check_desc, ctx);
             }
         }
     }
+}
+
+/// Validate the weekly, monthly or yearly progress of a vic3 scripted progress bar.
+/// It is a script value that can also use `progress_condition` blocks.
+#[cfg(feature = "vic3")]
+pub fn validate_progress_bar_value(bv: &BV, data: &Everything, sc: &mut ScopeContext) {
+    validate_bv_ctx(bv, data, sc, true, Context::ProgressBar);
 }
 
 pub fn validate_script_value(bv: &BV, data: &Everything, sc: &mut ScopeContext) {

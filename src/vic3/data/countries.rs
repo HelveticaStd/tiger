@@ -3,13 +3,15 @@ use crate::context::ScopeContext;
 use crate::db::{Db, DbKind};
 use crate::everything::Everything;
 use crate::game::GameFlags;
+use crate::helpers::TigerHashMap;
 use crate::item::{Item, ItemLoader};
 use crate::modif::validate_modifs;
+use crate::report::{ErrorKey, err};
 use crate::scopes::Scopes;
 use crate::token::Token;
 use crate::tooltipped::Tooltipped;
 use crate::validate::validate_possibly_named_color;
-use crate::validator::Validator;
+use crate::validator::{Validator, ValueValidator};
 use crate::vic3::modif::ModifKinds;
 use crate::vic3::tables::modifs::maybe_warn_modifiable_capitalization;
 
@@ -44,6 +46,26 @@ impl DbKind for Country {
         vd.field_bool("is_named_from_capital");
         vd.field_bool("dynamic_country_definition");
 
+        // The regnal number that the next ruler of each first name is given
+        vd.field_validated_block("regnal_numbers", |block, data| {
+            let mut vd = Validator::new(block, data);
+            let mut seen = TigerHashMap::default();
+            vd.unknown_value_fields(|name, value| {
+                data.verify_exists(Item::Localization, name);
+                if let Some(other) = seen.insert(name.as_str(), name.clone()) {
+                    let msg = format!("`{name}` is listed more than once");
+                    let info = "the first entry wins";
+                    err(ErrorKey::DuplicateField)
+                        .msg(msg)
+                        .info(info)
+                        .loc(name)
+                        .loc_msg(other, "first entry")
+                        .push();
+                }
+                ValueValidator::new(value, data).integer_range(1..);
+            });
+        });
+
         vd.field_validated("primary_unit_color", validate_possibly_named_color);
         vd.field_validated("secondary_unit_color", validate_possibly_named_color);
         vd.field_validated("tertiary_unit_color", validate_possibly_named_color);
@@ -75,6 +97,8 @@ impl DbKind for CountryType {
         let mut vd = Validator::new(block, data);
 
         vd.field_bool("is_colonizable");
+        // Whether military buildings can hire pops without the qualifications for the job
+        vd.field_bool("ignores_military_qualifications");
         vd.field_bool("is_unrecognized");
         vd.field_bool("uses_prestige");
         vd.field_bool("has_events");

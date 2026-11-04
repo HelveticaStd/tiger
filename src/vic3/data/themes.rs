@@ -110,6 +110,10 @@ impl DbKind for Skin {
         if let Some(folder) = block.get_field_value("folder") {
             for entry in data.fileset.get_files_under(&PathBuf::from(folder.as_str())) {
                 let path = entry.path().to_string_lossy();
+                // Source art files are shipped alongside the textures but are not used by the game
+                if path.ends_with(".psd") {
+                    continue;
+                }
                 // This slice should never fail, because of how get_files_under() works
                 let base_path = format!("gfx/interface{}", &path[folder.as_str().len()..]);
                 if !data.item_exists(Item::File, &base_path) {

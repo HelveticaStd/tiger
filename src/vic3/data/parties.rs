@@ -40,7 +40,10 @@ impl DbKind for Party {
             Scopes::InterestGroup,
         );
 
+        // The number of IGs that would join this party before the root IG
         ig_sc.define_name("number", Scopes::Value, key);
+        // Whether the root IG would be founding this party rather than joining an existing one
+        ig_sc.define_name("founding_party", Scopes::Bool, key);
         vd.field_script_value("join_weight", &mut ig_sc);
 
         // TODO: what else is allowed here?
