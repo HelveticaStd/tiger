@@ -1,4 +1,4 @@
-// LAST UPDATED VIC3 VERSION 1.12.2
+// LAST UPDATED VIC3 VERSION 1.14.5
 pub const ON_ACTION_SCOPES: &str = "
         on_monthly_pulse = {
             root = none
@@ -13,6 +13,7 @@ pub const ON_ACTION_SCOPES: &str = "
 	on_five_year_pulse_country = on_monthly_pulse_country
 	on_decade_pulse_country = on_monthly_pulse_country
         on_monthly_pulse_country_elections = on_monthly_pulse_country
+        on_yearly_pulse_country_elections = on_monthly_pulse_country
         on_half_yearly_pulse_country_elections = on_monthly_pulse_country
         on_five_year_pulse_country_elections = on_monthly_pulse_country
         on_decade_pulse_country_elections = on_monthly_pulse_country
@@ -49,6 +50,7 @@ pub const ON_ACTION_SCOPES: &str = "
 		root = building
 	}
 	on_start_expanding_building = on_building_built
+	on_building_expanded = on_building_built
 
 	on_merge_markets = {
 		root = market
@@ -158,6 +160,16 @@ pub const ON_ACTION_SCOPES: &str = "
 	}
 	on_demobilized_general = on_mobilized_general
 
+	on_mobilized_army = {
+		root = military_formation
+	}
+	on_demobilized_army = on_mobilized_army
+
+	on_commander_promoted = {
+		root = character
+		count = value
+	}
+
 	on_diplo_play_start = {
 		root = diplomatic_play
 	}
@@ -175,11 +187,23 @@ pub const ON_ACTION_SCOPES: &str = "
 		previous = country
 	}
 	on_diplo_play_declare_neutrality = on_diplo_play_start
+	on_diplo_play_overlord_protects_subject = on_diplo_play_start
+	on_diplo_play_subject_backstab_overlord = {
+		root = diplomatic_play
+		actor = country
+		overlord = country
+	}
 	on_sway_offer = { root = diplomatic_play }
-	on_sway_offer_owe_obligation = { root = diplomatic_play }
 	on_sway_offer_accepted = { root = diplomatic_play }
 	on_country_swayed = { root = diplomatic_play }
 	on_sway_offer_rejected = { root = diplomatic_play }
+	on_reverse_sway_offer = { root = diplomatic_play }
+	on_reverse_sway_offer_accepted = { root = diplomatic_play }
+	on_reverse_sway_offer_rejected = { root = diplomatic_play }
+
+	on_diplomatic_demand = { root = diplomatic_demand }
+	on_diplomatic_demand_accepted = { root = diplomatic_demand }
+	on_diplomatic_demand_rejected = { root = diplomatic_demand }
 
 	on_production_method_changed = { root = building }
 
@@ -210,11 +234,23 @@ pub const ON_ACTION_SCOPES: &str = "
 	on_political_movement_supported_law_cancelled = { root = political_movement }
 
 	on_wargoal_enforced = {
-                root = country
-                target = country
-                diplomatic_play = diplomatic_play
-                wargoal_impact = value
-        }
+		root = country
+		actor = country
+		target = country
+		diplomatic_play = diplomatic_play
+		wargoal_impact = value
+		war_goal_enforced = war_goal
+	}
+	on_wargoal_enforced_by_timer = on_wargoal_enforced
+
+	on_won_war = {
+		root = country
+		war = war
+		diplomatic_play = diplomatic_play
+		enemy_country = country
+	}
+	on_lost_war = on_won_war
+	on_inconclusive_war = on_won_war
 
 	on_ig_resigned_government = { root = interest_group }
 
@@ -310,13 +346,6 @@ pub const ON_ACTION_SCOPES: &str = "
                 failed_contender = country
         }
 
-	on_naval_invasion = {
-		root = country
-		actor = country
-		admiral = character
-		general = character
-		state = state
-	}
 
 	on_company_established = {
 		root = country
@@ -415,6 +444,11 @@ pub const ON_ACTION_SCOPES: &str = "
 		root = country
 		amendment = amendment
 	}
+	on_amendment_timeout = {
+		root = country
+		amendment = amendment
+		law = law
+	}
 	on_ruler_selected = {
 		root = character
 		previous = character
@@ -483,6 +517,16 @@ pub const ON_ACTION_SCOPES: &str = "
 		root = country
 		invasion = invasion
 		target_state = state
+		target_country = country
+	}
+
+	on_country_formed = { root = country }
+
+	on_investment_increased = { root = institution }
+	on_investment_decreased = on_investment_increased
+
+	on_treaty_ports_inherited = {
+		root = country
 		target_country = country
 	}
 

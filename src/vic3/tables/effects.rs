@@ -27,7 +27,7 @@ static SCOPE_EFFECT_MAP: LazyLock<TigerHashMap<&'static str, (Scopes, Effect)>> 
         hash
     });
 
-// LAST UPDATED VIC3 VERSION 1.12.2
+// LAST UPDATED VIC3 VERSION 1.14.5
 // See `effects.log` from the game data dumps
 const SCOPE_EFFECT: &[(Scopes, &str, Effect)] = &[
     (Scopes::InterestGroup, "abandon_revolution", Boolean),
@@ -38,6 +38,7 @@ const SCOPE_EFFECT: &[(Scopes, &str, Effect)] = &[
         "activate_production_method",
         Vb(validate_activate_production_method),
     ),
+    // The docs say `culture`, but vanilla uses `target`
     (Scopes::State, "add_acceptance", TargetValue("target", Scopes::Culture, "value")),
     (Scopes::Law, "add_amendment", Vb(validate_add_amendment)),
     (Scopes::StateRegion, "add_arable_land", ScriptValue),
@@ -148,8 +149,13 @@ const SCOPE_EFFECT: &[(Scopes, &str, Effect)] = &[
     (Scopes::Culture, "add_tradition_trait", Item(Item::TraditionTrait)),
     (Scopes::Character, "add_trait", Item(Item::CharacterTrait)),
     (Scopes::Country, "add_treasury", ScriptValue),
-    (Scopes::War, "add_war_exhaustion", TargetValue("target", Scopes::Country, "value")),
+    (
+        Scopes::War,
+        "add_war_exhaustion",
+        Removed("1.14", "replaced with `add_war_support_change`"),
+    ),
     (Scopes::DiplomaticPlay, "add_war_goal", Vb(validate_add_war_goal)),
+    (Scopes::War, "add_war_support_change", TargetValue("target", Scopes::Country, "value")),
     (Scopes::War, "add_war_war_support", TargetValue("target", Scopes::Country, "value")),
     (Scopes::Country, "annex", Scope(Scopes::Country)),
     (Scopes::Country, "annex_as_civil_war", Scope(Scopes::Country)),
@@ -165,7 +171,7 @@ const SCOPE_EFFECT: &[(Scopes, &str, Effect)] = &[
     (Scopes::Character, "change_character_culture", Scope(Scopes::Culture)),
     (Scopes::Character, "change_character_religion", Scope(Scopes::Religion)),
     (Scopes::None, "change_global_variable", Vb(validate_change_variable)),
-    (Scopes::None, "change_infamy", ScriptValue),
+    (Scopes::Country, "change_infamy", ScriptValue),
     (
         Scopes::Country,
         "change_institution_investment_level",
@@ -362,6 +368,7 @@ const SCOPE_EFFECT: &[(Scopes, &str, Effect)] = &[
     (Scopes::Character, "remove_trait", Item(Item::CharacterTrait)),
     (Scopes::None, "remove_variable", Identifier("variable name")),
     (Scopes::DiplomaticPlay, "remove_war_goal", Vb(validate_remove_war_goal)),
+    (Scopes::Country, "renege_treaty_ports_with", Scope(Scopes::Country)),
     (Scopes::Character, "replace_character_roles", Vb(validate_replace_character_roles)),
     (Scopes::State, "reset_hub_names", Yes),
     (Scopes::State, "reset_state_name", Yes),
@@ -443,6 +450,7 @@ const SCOPE_EFFECT: &[(Scopes, &str, Effect)] = &[
     (Scopes::None, "set_local_variable", Vbv(validate_set_variable)),
     (Scopes::Country, "set_market_capital", Item(Item::StateRegion)),
     (Scopes::Country, "set_military_wage_level", Item(Item::Level)),
+    (Scopes::PoliticalMovement, "set_movement_defeated", Boolean),
     (Scopes::Country, "set_mutual_secret_goal", Vb(validate_set_secret_goal)),
     (Scopes::Container, "set_name", Vv(validate_set_name)),
     (Scopes::Culture, "set_name_format", Choice(&["first_last", "last_first"])),

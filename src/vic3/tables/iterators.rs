@@ -40,7 +40,7 @@ static ITERATOR_MAP: LazyLock<TigerHashMap<&'static str, (Scopes, Scopes)>> = La
     hash
 });
 
-/// LAST UPDATED VIC3 VERSION 1.12.0
+/// LAST UPDATED VIC3 VERSION 1.14.5
 /// See `effects.log` from the game data dumps
 /// These are the list iterators. Every entry represents
 /// a every_, ordered_, random_, and any_ version.
@@ -80,7 +80,7 @@ const ITERATOR: &[(Scopes, &str, Scopes)] = &[
             .union(Scopes::StateRegion)
             .union(Scopes::StrategicRegion),
         "harvest_condition",
-        Scopes::HarvestConditionType,
+        Scopes::HarvestCondition,
     ),
     (Scopes::None, "in_global_list", Scopes::all_but_none()),
     (Scopes::Country, "in_hierarchy", Scopes::Country),
@@ -122,6 +122,7 @@ const ITERATOR: &[(Scopes, &str, Scopes)] = &[
     (Scopes::Country.union(Scopes::CountryDefinition), "primary_culture", Scopes::Culture),
     // TODO: verify. The docs have State and Province reversed.
     (Scopes::State, "province", Scopes::Province),
+    (Scopes::Country, "releasable_state", Scopes::State),
     (Scopes::Country, "rival_country", Scopes::Country),
     (Scopes::Country, "rivaling_country", Scopes::Country),
     // TODO: Scopes::Front is in the docs but doesn't make sense for admirals
@@ -196,11 +197,17 @@ const ITERATOR: &[(Scopes, &str, Scopes)] = &[
         Scopes::Pop,
     ),
     (Scopes::Company, "scope_regional_hqs", Scopes::Building),
+    (
+        Scopes::Country.union(Scopes::StrategicRegion),
+        "scope_regional_objective",
+        Scopes::AiRegionalObjective,
+    ),
     (Scopes::Country.union(Scopes::MilitaryFormation), "scope_ship", Scopes::Ship),
     (
         Scopes::Country
             .union(Scopes::Front)
             .union(Scopes::StateRegion)
+            .union(Scopes::Strait)
             .union(Scopes::StrategicRegion)
             .union(Scopes::Theater),
         "scope_state",

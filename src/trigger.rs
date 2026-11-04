@@ -1215,6 +1215,14 @@ fn match_trigger_bv(
                 {
                     data.verify_exists(Item::Technology, value);
                 }
+            } else if name.is("has_tags") {
+                #[cfg(feature = "vic3")]
+                if let Some(block) = bv.expect_block() {
+                    let mut vd = Validator::new(block, data);
+                    for tag in vd.values() {
+                        validate_identifier(tag, "tag", Severity::Error);
+                    }
+                }
             }
             // TODO: time_of_year
         }
