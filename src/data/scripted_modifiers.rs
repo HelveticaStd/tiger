@@ -4,7 +4,9 @@ use crate::block::Block;
 use crate::context::ScopeContext;
 use crate::everything::Everything;
 use crate::fileset::{FileEntry, FileHandler};
-use crate::helpers::{BANNED_NAMES, TigerHashMap, limited_item_prefix_should_insert};
+use crate::helpers::{
+    BANNED_NAMES, TigerHashMap, identical_override_untidy, limited_item_prefix_should_insert,
+};
 use crate::item::Item;
 use crate::macros::{MACRO_MAP, MacroCache};
 use crate::parse::ParserMemory;
@@ -35,6 +37,10 @@ impl ScriptedModifiers {
         {
             if block.source.is_some() {
                 MACRO_MAP.insert_or_get_loc(name.loc);
+            }
+            if let Some(other) = self.scripted_modifiers.get(name.as_str()) {
+                let identical = other.block.equivalent(&block);
+                identical_override_untidy(&name, &other.key, identical, "scripted modifier");
             }
             self.scripted_modifiers.insert(name.as_str(), ScriptedModifier::new(name, block));
         }

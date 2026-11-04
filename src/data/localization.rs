@@ -34,7 +34,7 @@ use crate::fileset::{FileEntry, FileHandler, FileKind};
 use crate::game::Game;
 #[cfg(any(feature = "ck3", feature = "vic3", feature = "imperator"))]
 use crate::helpers::TigerHashMapExt;
-use crate::helpers::{TigerHashMap, dup_error, stringify_list};
+use crate::helpers::{TigerHashMap, dup_error, identical_override_untidy, stringify_list};
 #[cfg(feature = "hoi4")]
 use crate::hoi4::tables::localization::BUILTIN_MACROS_HOI4;
 #[cfg(feature = "imperator")]
@@ -847,6 +847,12 @@ impl FileHandler<(Language, Vec<LocaEntry>)> for Localization {
             match hash.entry(loca.key.as_str()) {
                 Entry::Occupied(mut occupied_entry) => {
                     let other = occupied_entry.get();
+                    // Files are handled in path order, so either one may be the vanilla entry
+                    let identical = other.orig.is_some()
+                        && other.orig.as_ref().map(Token::as_str)
+                            == loca.orig.as_ref().map(Token::as_str);
+                    identical_override_untidy(&loca.key, &other.key, identical, "localization");
+                    identical_override_untidy(&other.key, &loca.key, identical, "localization");
                     // other.key and loca.key are in the other order than usual here,
                     // because in loca the older definition overrides the later one.
                     if is_replace_path(entry.path()) {

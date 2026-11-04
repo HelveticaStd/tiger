@@ -6,7 +6,8 @@ use crate::context::ScopeContext;
 use crate::everything::Everything;
 use crate::fileset::{FileEntry, FileHandler};
 use crate::helpers::{
-    BANNED_NAMES, PrefixShould, TigerHashMap, dup_error, exact_dup_error, item_prefix_should,
+    BANNED_NAMES, PrefixShould, TigerHashMap, dup_error, exact_dup_error,
+    identical_override_untidy, item_prefix_should,
 };
 use crate::item::Item;
 use crate::parse::ParserMemory;
@@ -42,6 +43,10 @@ impl ScriptValues {
                 self.script_values.get(key).map(|entry| &entry.key)
             }) {
                 PrefixShould::Insert(name) => {
+                    if let Some(other) = self.script_values.get(name.as_str()) {
+                        let identical = other.bv.equivalent(bv);
+                        identical_override_untidy(&name, &other.key, identical, "script value");
+                    }
                     let scope_override = self.scope_overrides.get(name.as_str()).copied();
                     self.script_values
                         .insert(name.as_str(), ScriptValue::new(name, bv.clone(), scope_override));

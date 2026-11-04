@@ -6,7 +6,9 @@ use crate::everything::Everything;
 use crate::fileset::{FileEntry, FileHandler};
 #[cfg(feature = "hoi4")]
 use crate::game::Game;
-use crate::helpers::{BANNED_NAMES, TigerHashMap, limited_item_prefix_should_insert};
+use crate::helpers::{
+    BANNED_NAMES, TigerHashMap, identical_override_untidy, limited_item_prefix_should_insert,
+};
 use crate::item::Item;
 use crate::lowercase::Lowercase;
 use crate::macros::{MACRO_MAP, MacroCache};
@@ -44,6 +46,10 @@ impl Triggers {
                 .or_else(|| builtin_scope_overrides(&name));
             if block.source.is_some() {
                 MACRO_MAP.insert_or_get_loc(name.loc);
+            }
+            if let Some(other) = self.triggers.get(name.as_str()) {
+                let identical = other.block.equivalent(&block);
+                identical_override_untidy(&name, &other.key, identical, "scripted trigger");
             }
             self.triggers.insert(name.as_str(), Trigger::new(name, block, scope_override));
         }

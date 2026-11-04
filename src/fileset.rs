@@ -15,7 +15,7 @@ use walkdir::WalkDir;
 use crate::block::Block;
 use crate::everything::{Everything, FilesError};
 use crate::game::Game;
-use crate::helpers::TigerHashSet;
+use crate::helpers::{TigerHashMap, TigerHashSet};
 use crate::item::{Item, ItemExt};
 #[cfg(any(feature = "vic3", feature = "eu5"))]
 use crate::mod_metadata::ModMetadata;
@@ -24,7 +24,7 @@ use crate::modfile::ModFile;
 use crate::parse::ParserMemory;
 use crate::pathtable::{PathTable, PathTableIndex};
 use crate::report::{
-    ErrorKey, Severity, add_loaded_dlc_root, add_loaded_mod_root, err, fatal, report,
+    ErrorKey, Severity, add_loaded_dlc_root, add_loaded_mod_root, err, fatal, report, untidy,
 };
 use crate::token::Token;
 use crate::util::fix_slashes_for_target_platform;
@@ -288,6 +288,9 @@ pub struct Fileset {
 
     /// Filenames that have been looked up during validation. Used to filter the --unused output.
     used: RwLock<TigerHashSet<String>>,
+
+    /// Mod files that replace a vanilla file, mapped to the full path of the vanilla file they replace.
+    shadowed_vanilla: TigerHashMap<PathBuf, PathBuf>,
 }
 
 impl Fileset {
@@ -318,6 +321,7 @@ impl Fileset {
             filenames: TigerHashSet::default(),
             directories: RwLock::new(TigerHashSet::default()),
             used: RwLock::new(TigerHashSet::default()),
+            shadowed_vanilla: TigerHashMap::default(),
         }
     }
 
@@ -546,6 +550,11 @@ impl Fileset {
         for entry in self.files.drain(..) {
             if let Some(prev) = self.ordered_files.last_mut() {
                 if entry.path == prev.path {
+                    if prev.kind.counts_as_vanilla() && !entry.kind.counts_as_vanilla() {
+                        self.shadowed_vanilla.insert(entry.path.clone(), prev.fullpath.clone());
+                    } else {
+                        self.shadowed_vanilla.remove(&entry.path);
+                    }
                     *prev = entry;
                 } else {
                     self.ordered_files.push(entry);
@@ -679,6 +688,22 @@ impl Fileset {
     }
 
     pub fn validate(&self, _data: &Everything) {
+        // Check for mod files that replace a vanilla file with an identical copy
+        for entry in &self.ordered_files {
+            if let Some(vanilla) = self.shadowed_vanilla.get(&entry.path)
+                && let (Ok(ours), Ok(theirs)) =
+                    (std::fs::read(&entry.fullpath), std::fs::read(vanilla))
+                && ours == theirs
+            {
+                let msg = "file is identical to the vanilla file it overrides";
+                untidy(ErrorKey::ExactDuplicateItem)
+                    .msg(msg)
+                    .info("it can be removed")
+                    .loc(entry)
+                    .push();
+            }
+        }
+
         let common_dirs = match Game::game() {
             #[cfg(feature = "ck3")]
             Game::Ck3 => crate::ck3::tables::misc::COMMON_DIRS,

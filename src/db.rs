@@ -15,7 +15,10 @@ use crate::block::Block;
 use crate::context::ScopeContext;
 use crate::everything::Everything;
 use crate::game::Game;
-use crate::helpers::{TigerHashMap, TigerHashSet, dup_error, exact_dup_advice, exact_dup_error};
+use crate::helpers::{
+    TigerHashMap, TigerHashSet, dup_error, exact_dup_advice, exact_dup_error,
+    identical_override_untidy,
+};
 use crate::item::Item;
 #[cfg(any(feature = "vic3", feature = "eu5"))]
 use crate::item::ItemExt;
@@ -96,7 +99,14 @@ impl Db {
                         }
                     }
                     "REPLACE" => {
-                        if self.database[item as usize].contains_key(name.as_str()) {
+                        if let Some(other) = self.database[item as usize].get(name.as_str()) {
+                            let identical = other.block.equivalent(&block);
+                            identical_override_untidy(
+                                &key,
+                                &other.key,
+                                identical,
+                                &item.to_string(),
+                            );
                             self.add_inner2(item, name, block, kind);
                         } else {
                             let msg = "replacing a non-existing item";
@@ -109,11 +119,27 @@ impl Db {
                         }
                     }
                     "TRY_REPLACE" => {
-                        if self.database[item as usize].contains_key(name.as_str()) {
+                        if let Some(other) = self.database[item as usize].get(name.as_str()) {
+                            let identical = other.block.equivalent(&block);
+                            identical_override_untidy(
+                                &key,
+                                &other.key,
+                                identical,
+                                &item.to_string(),
+                            );
                             self.add_inner2(item, name, block, kind);
                         }
                     }
                     "REPLACE_OR_CREATE" => {
+                        if let Some(other) = self.database[item as usize].get(name.as_str()) {
+                            let identical = other.block.equivalent(&block);
+                            identical_override_untidy(
+                                &key,
+                                &other.key,
+                                identical,
+                                &item.to_string(),
+                            );
+                        }
                         self.add_inner2(item, name, block, kind);
                     }
                     "INJECT_OR_CREATE" => {
@@ -143,6 +169,10 @@ impl Db {
                         self.add_inner2(item, key, block, kind);
                     }
                 } else {
+                    if let Some(other) = self.database[item as usize].get(key.as_str()) {
+                        let identical = other.block.equivalent(&block);
+                        identical_override_untidy(&key, &other.key, identical, &item.to_string());
+                    }
                     self.add_inner2(item, key, block, kind);
                 }
             }
@@ -159,6 +189,9 @@ impl Db {
                 } else {
                     dup_error(&key, &other.key, &item.to_string());
                 }
+            } else if let Some(other) = self.database[item as usize].get(key.as_str()) {
+                let identical = other.block.equivalent(&block);
+                identical_override_untidy(&key, &other.key, identical, &item.to_string());
             }
             self.add_inner2(item, key, block, kind);
         }

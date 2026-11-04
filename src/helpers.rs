@@ -9,7 +9,7 @@ use crate::game::Game;
 use crate::item::Item;
 #[cfg(any(feature = "vic3", feature = "eu5"))]
 use crate::report::err;
-use crate::report::{ErrorKey, tips, warn};
+use crate::report::{ErrorKey, tips, untidy, warn};
 #[cfg(feature = "hoi4")]
 use crate::scopes::Scopes;
 use crate::token::Token;
@@ -49,6 +49,24 @@ pub fn exact_dup_error(key: &Token, other: &Token, id: &str) {
         .loc(other)
         .loc_msg(key, format!("the other {id} is here"))
         .push();
+}
+
+/// Returns whether `key` is a mod's override of the vanilla definition `other`.
+pub fn overrides_vanilla(key: &Token, other: &Token) -> bool {
+    other.loc.kind.counts_as_vanilla() && !key.loc.kind.counts_as_vanilla()
+}
+
+/// Reports that a mod overrides a vanilla item with an identical one, if `key` overrides
+/// vanilla `other` and `identical` is true.
+pub fn identical_override_untidy(key: &Token, other: &Token, identical: bool, id: &str) {
+    if identical && overrides_vanilla(key, other) {
+        untidy(ErrorKey::ExactDuplicateItem)
+            .msg(format!("{id} is identical to the vanilla {id} it overrides"))
+            .info("it can be removed")
+            .loc(key)
+            .loc_msg(other, format!("the vanilla {id} is here"))
+            .push();
+    }
 }
 
 /// Warns about a redefinition of a database item, but only at "advice" level
