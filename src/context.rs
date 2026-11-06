@@ -1067,10 +1067,23 @@ impl ScopeContext {
     }
 
     #[cfg(feature = "vic3")]
+    /// Create a `ScopeContext` for the `multiplier` of `add_modifier`, which the game evaluates
+    /// with `this` set to `root` (probably a bug). The saved scopes and local variables of the
+    /// surrounding context are still available there.
     pub fn get_multiplier_context(&self, key: &Token) -> Self {
+        let mut sc = self.clone();
+        // Named scopes that referred to root keep their old reason for being that scope type.
+        for named in &mut sc.named {
+            if matches!(named, ScopeEntry::Rootref) {
+                *named = sc.root.clone();
+            }
+        }
         let scopes = self.resolve_root().0;
-        let mut sc = ScopeContext::new(scopes, key);
         sc.root = ScopeEntry::Scope(scopes, Reason::MultiplierBug(key.clone()));
+        sc.scope_stack = vec![ScopeEntry::Rootref];
+        sc.is_builder = false;
+        sc.is_unrooted = false;
+        sc.prev_levels = 0;
         sc
     }
 
