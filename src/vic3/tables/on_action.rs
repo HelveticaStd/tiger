@@ -1,4 +1,4 @@
-// LAST UPDATED VIC3 VERSION 1.15.0
+// LAST UPDATED VIC3 VERSION 1.15.1
 pub const ON_ACTION_SCOPES: &str = "
         on_monthly_pulse = {
             root = none

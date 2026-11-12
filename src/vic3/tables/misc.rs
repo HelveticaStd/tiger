@@ -252,6 +252,7 @@ pub const COMMON_DIRS: &[&str] = &[
     "common/legitimacy_levels",
     "common/liberty_desire_levels",
     "common/map_interaction_types",
+    "common/map_mode_defaults",
     "common/map_notification_types",
     "common/messages",
     "common/military_formation_flags",

@@ -47,6 +47,7 @@ pub mod journalentries;
 pub mod laws;
 pub mod lobbies;
 pub mod map;
+pub mod map_mode_defaults;
 pub mod media_aliases;
 pub mod messages;
 pub mod mobilization;

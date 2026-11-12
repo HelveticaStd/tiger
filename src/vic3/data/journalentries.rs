@@ -13,6 +13,7 @@ use crate::token::Token;
 use crate::tooltipped::Tooltipped;
 use crate::validate::{validate_ifelse_sequence, validate_possibly_named_color};
 use crate::validator::Validator;
+use crate::vic3::validate::validate_dlc_or_list;
 
 #[derive(Clone, Debug)]
 pub struct JournalEntry {}
@@ -61,7 +62,7 @@ impl DbKind for JournalEntry {
 
         vd.field_item("group", Item::JournalEntryGroup);
         vd.field_choice("context", &["none", "country"]);
-        vd.field_item("dlc", Item::Dlc);
+        vd.field_validated("dlc", validate_dlc_or_list);
 
         vd.field_item("icon", Item::File);
 

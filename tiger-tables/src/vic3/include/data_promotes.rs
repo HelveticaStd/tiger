@@ -1198,6 +1198,7 @@
     ("GetSelectedState", Vic3(FoodSecurityFilter), Args::Args(&[]), Vic3(State)),
     ("GetSelectedTag", Vic3(GameSetup), Args::Args(&[]), Vic3(CountryDefinition)),
     ("GetSelectedUnitTypeForGroup", Vic3(MilitaryFormation), Args::Args(&[DType(Vic3(CombatUnitGroup))]), Vic3(CombatUnitType)),
+    ("GetSelectedWorldMarketHub", Vic3(MarketPanel), Args::Args(&[]), Vic3(State)),
     ("GetSelectionDate", Vic3(PowerBlocPrincipleData), Args::Args(&[]), Date),
     ("GetSender", Vic3(DiplomaticDemand), Args::Args(&[]), Vic3(Country)),
     ("GetServerInfo", Vic3(LobbyView), Args::Args(&[]), Vic3(ServerInformation)),

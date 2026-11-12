@@ -23,7 +23,7 @@ static TRIGGER_MAP: LazyLock<TigerHashMap<&'static str, (Scopes, Trigger)>> = La
     hash
 });
 
-/// LAST UPDATED VIC3 VERSION 1.15.0
+/// LAST UPDATED VIC3 VERSION 1.15.1
 /// See `triggers.log` from the game data dumps
 /// A key ends with '(' if it is the version that takes a parenthesized argument in script.
 const TRIGGER: &[(Scopes, &str, Trigger)] = &[
@@ -1558,6 +1558,14 @@ const TRIGGER: &[(Scopes, &str, Trigger)] = &[
     (Scopes::None, "not", Control),
     (
         Scopes::Building,
+        "num_building_assets_of_group",
+        Block(&[
+            ("type", ScopeOrItem(Scopes::BuildingGroup, Item::BuildingGroup)),
+            ("value", CompareValue),
+        ]),
+    ),
+    (
+        Scopes::Building,
         "num_building_assets_of_type",
         Block(&[
             ("type", ScopeOrItem(Scopes::BuildingType, Item::BuildingType)),
@@ -2214,7 +2222,7 @@ static TRIGGER_COMPLEX_MAP: LazyLock<TigerHashMap<&'static str, (Scopes, Argumen
         hash
     });
 
-/// LAST UPDATED VIC3 VERSION 1.15.0
+/// LAST UPDATED VIC3 VERSION 1.15.1
 /// See `triggers.log` from the game data dumps
 /// `(inscopes, trigger name, argtype, outscopes)`
 /// Currently only works with single argument triggers

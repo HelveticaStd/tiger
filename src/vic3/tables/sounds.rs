@@ -12,7 +12,7 @@ pub static SOUNDS_SET: LazyLock<TigerHashSet<Lowercase<'static>>> = LazyLock::ne
     set
 });
 
-// LAST UPDATED VIC3 VERSION 1.15.0
+// LAST UPDATED VIC3 VERSION 1.15.1
 // Decoded from the string table (STDT chunk) of sound/banks/Master Bank.strings.bank
 const SOUNDS: &[&str] = &[
     "event:/MUSIC/DLC/EP2/Main/01_Main_Theme_Koto_03_Rokudan_No_Shirabe_Nidan",
@@ -34,6 +34,7 @@ const SOUNDS: &[&str] = &[
     "event:/MUSIC/DLC/IP5/Mood/07_Fantaisie",
     "event:/MUSIC/DLC/IP5/Mood/08_Une_Larme",
     "event:/MUSIC/DLC/MP1/Main/01_Main_Theme_The_People",
+    "event:/MUSIC/DLC/MP1/Mood/01_The_People_MOODVERSION",
     "event:/MUSIC/DLC/MP1/Mood/02_Dreaming_Of_The_Future",
     "event:/MUSIC/DLC/MP1/Mood/03_Andante_For_The_Common_People",
     "event:/MUSIC/DLC/MP1/Mood/04_A Farmer_s_Tale",
@@ -773,10 +774,6 @@ const SOUNDS: &[&str] = &[
     "event:/SFX/Events/africa/soldiers_breaking_protest",
     "event:/SFX/Events/asia/buddhism",
     "event:/SFX/Events/asia/central_asian_city",
-    "event:/SFX/Events/asia/chinese_cityscape",
-    "event:/SFX/Events/asia/chinese_opera",
-    "event:/SFX/Events/asia/chinese_revolutionaries",
-    "event:/SFX/Events/asia/chinese_soldiers_receiving_rifles",
     "event:/SFX/Events/asia/confucianism_shinto",
     "event:/SFX/Events/asia/cross_cultural_festival",
     "event:/SFX/Events/asia/dead_cattle_poor_harvest",
@@ -784,7 +781,6 @@ const SOUNDS: &[&str] = &[
     "event:/SFX/Events/asia/factory_accident",
     "event:/SFX/Events/asia/farmers_market",
     "event:/SFX/Events/asia/hinduism_sikhism",
-    "event:/SFX/Events/asia/imperial_courtroom",
     "event:/SFX/Events/asia/india_countryside",
     "event:/SFX/Events/asia/india_factory_floor",
     "event:/SFX/Events/asia/india_protest",
@@ -949,7 +945,6 @@ const SOUNDS: &[&str] = &[
     "event:/SFX/UI/BuildingOwnership/building_registry",
     "event:/SFX/UI/BuildingOwnership/company_building_disband",
     "event:/SFX/UI/BuildingOwnership/company_building_establish",
-    "event:/SFX/UI/Cabinet/cabinet_collapse",
     "event:/SFX/UI/CompanyCharters/company_charter_grant",
     "event:/SFX/UI/CompanyCharters/company_charter_revoke",
     "event:/SFX/UI/CompanyCharters/company_panel_open",

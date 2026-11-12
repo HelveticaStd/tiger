@@ -135,6 +135,11 @@ impl DbKind for PoliticalMovement {
                     sc.define_name("clout", Scopes::Value, key);
                     validate_script_value(bv, data, &mut sc);
                 });
+                if *field == "secession" {
+                    vd.field_bool("can_secede_during_revolution");
+                } else {
+                    vd.ban_field("can_secede_during_revolution", || "secession");
+                }
                 vd.field_validated_key("target_fraction_of_states", |key, bv, data| {
                     let mut sc = ScopeContext::new(Scopes::PoliticalMovement, key);
                     sc.define_name("clout", Scopes::Value, key);

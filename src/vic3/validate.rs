@@ -1,6 +1,6 @@
 //! Validation functions that are useful for more than one data module in vic3.
 
-use crate::block::Block;
+use crate::block::{BV, Block};
 use crate::context::ScopeContext;
 use crate::everything::Everything;
 use crate::item::Item;
@@ -60,4 +60,17 @@ pub fn validate_locators(vd: &mut Validator) -> Vec<&'static str> {
         vd.field_list_precise_numeric_exactly("bezier", 4);
     });
     locator_names.into_iter().map(|n| n.as_str()).collect()
+}
+
+/// Validate a `dlc` field that takes either a single dlc or a list of them.
+pub fn validate_dlc_or_list(bv: &BV, data: &Everything) {
+    match bv {
+        BV::Value(token) => data.verify_exists(Item::Dlc, token),
+        BV::Block(block) => {
+            let mut vd = Validator::new(block, data);
+            for token in vd.values() {
+                data.verify_exists(Item::Dlc, token);
+            }
+        }
+    }
 }

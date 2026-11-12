@@ -17,7 +17,7 @@ static SCOPE_TO_SCOPE_MAP: LazyLock<TigerHashMap<&'static str, (Scopes, Scopes)>
         hash
     });
 
-/// LAST UPDATED VIC3 VERSION 1.15.0
+/// LAST UPDATED VIC3 VERSION 1.15.1
 /// See `event_targets.log` from the game data dumps
 /// These are scope transitions that can be chained like `root.joined_faction.faction_leader`
 const SCOPE_TO_SCOPE: &[(Scopes, &str, Scopes)] = &[
@@ -477,7 +477,7 @@ static SCOPE_PREFIX_MAP: LazyLock<TigerHashMap<&'static str, (Scopes, Scopes, Ar
         hash
     });
 
-/// LAST UPDATED VIC3 VERSION 1.15.0
+/// LAST UPDATED VIC3 VERSION 1.15.1
 /// See `event_targets.log` from the game data dumps
 /// These are absolute scopes (like character:100000) and scope transitions that require
 /// a key (like `root.cp:councillor_steward`)
@@ -685,6 +685,12 @@ const SCOPE_PREFIX: &[(Scopes, &str, Scopes, ArgumentValue)] = {
             "num_non_destroyed_ships_not_in_battle",
             Scopes::Value,
             Scope(Scopes::Country),
+        ),
+        (
+            Scopes::Building,
+            "num_building_assets_of_group",
+            Scopes::Value,
+            ScopeOrItem(Scopes::BuildingGroup, Item::BuildingGroup),
         ),
         (Scopes::Province, "num_ships", Scopes::Value, Scope(Scopes::Country)),
         (Scopes::Province, "num_ships_in_battle", Scopes::Value, Scope(Scopes::Country)),

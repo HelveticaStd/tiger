@@ -16,6 +16,7 @@ use crate::validate::{
 };
 use crate::validator::Validator;
 use crate::vic3::tables::misc::EVENT_CATEGORIES;
+use crate::vic3::validate::validate_dlc_or_list;
 
 const EVENT_TYPES: &[&str] = &["character_event", "country_event", "state_event"];
 
@@ -55,7 +56,7 @@ pub fn validate_event(event: &Event, data: &Everything, sc: &mut ScopeContext) {
         tooltipped = Tooltipped::No;
     }
 
-    vd.field_item("dlc", Item::Dlc);
+    vd.field_validated("dlc", validate_dlc_or_list);
 
     vd.field_trigger("trigger", Tooltipped::No, sc);
     vd.field_validated_block_sc("weight_multiplier", sc, validate_modifiers_with_base);
