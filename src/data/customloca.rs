@@ -3,7 +3,7 @@ use crate::context::ScopeContext;
 use crate::data::localization::Language;
 use crate::db::{Db, DbKind};
 use crate::everything::Everything;
-use crate::game::GameFlags;
+use crate::game::{Game, GameFlags};
 use crate::item::{Item, ItemLoader};
 use crate::report::{ErrorKey, warn};
 use crate::scopes::Scopes;
@@ -45,8 +45,13 @@ impl DbKind for CustomLocalization {
         } else {
             sc = ScopeContext::new(Scopes::all(), key);
         }
-        // TODO: Scopes depend on the scopes available in the loca where Custom or Custom2 is called.
-        sc.set_strict_scopes(false);
+        // In vic3, `<datacontext>.GetCustom` produces the custom loc from a non-scope datacontext,
+        // so it never inherits named scopes from the loca it's called from.
+        // Elsewhere, `SCOPE.Custom` produces it from a scope and does inherit that scope's named
+        // scopes, so they depend on the loca where `Custom` or `Custom2` is called.
+        if !Game::is_vic3() {
+            sc.set_strict_scopes(false);
+        }
         vd.field_bool("log_loc_errors");
         vd.field_bool("random_valid");
 
