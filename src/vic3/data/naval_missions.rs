@@ -1,7 +1,6 @@
 use crate::block::Block;
 use crate::db::{Db, DbKind};
 use crate::everything::Everything;
-use crate::game::GameFlags;
 use crate::item::{Item, ItemLoader};
 use crate::modif::validate_modifs;
 use crate::scopes::Scopes;
@@ -14,7 +13,7 @@ use crate::vic3::modif::ModifKinds;
 pub struct NavalMissionType {}
 
 inventory::submit! {
-    ItemLoader::Normal(GameFlags::Vic3, Item::NavalMissionType, NavalMissionType::add)
+    ItemLoader::Normal(Item::NavalMissionType, NavalMissionType::add)
 }
 
 impl NavalMissionType {

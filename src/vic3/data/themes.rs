@@ -4,7 +4,6 @@ use crate::block::Block;
 use crate::context::ScopeContext;
 use crate::db::{Db, DbKind};
 use crate::everything::Everything;
-use crate::game::GameFlags;
 use crate::item::{Item, ItemLoader, LoadAsFile, Recursive};
 use crate::pdxfile::PdxEncoding;
 use crate::report::{ErrorKey, warn};
@@ -17,7 +16,7 @@ use crate::validator::Validator;
 pub struct Theme {}
 
 inventory::submit! {
-    ItemLoader::Normal(GameFlags::Vic3, Item::Theme, Theme::add)
+    ItemLoader::Normal(Item::Theme, Theme::add)
 }
 
 impl Theme {
@@ -86,7 +85,7 @@ impl DbKind for Theme {
 pub struct Skin {}
 
 inventory::submit! {
-    ItemLoader::Full(GameFlags::Vic3, Item::Skin, PdxEncoding::Utf8Bom, ".skin", LoadAsFile::Yes, Recursive::No, Skin::add)
+    ItemLoader::Full(Item::Skin, PdxEncoding::Utf8Bom, ".skin", LoadAsFile::Yes, Recursive::No, Skin::add)
 }
 
 impl Skin {

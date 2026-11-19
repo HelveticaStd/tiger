@@ -2,7 +2,6 @@ use crate::block::Block;
 use crate::context::ScopeContext;
 use crate::db::{Db, DbKind};
 use crate::everything::Everything;
-use crate::game::GameFlags;
 use crate::item::{Item, ItemLoader};
 use crate::scopes::Scopes;
 use crate::script_value::validate_script_value;
@@ -15,7 +14,7 @@ use crate::vic3::tables::modifs::maybe_warn_modifiable_capitalization;
 pub struct PoliticalMovement {}
 
 inventory::submit! {
-    ItemLoader::Normal(GameFlags::Vic3, Item::PoliticalMovement, PoliticalMovement::add)
+    ItemLoader::Normal(Item::PoliticalMovement, PoliticalMovement::add)
 }
 
 impl PoliticalMovement {
@@ -173,7 +172,7 @@ impl DbKind for PoliticalMovement {
 pub struct PoliticalMovementCategory {}
 
 inventory::submit! {
-    ItemLoader::Normal(GameFlags::Vic3, Item::PoliticalMovementCategory, PoliticalMovementCategory::add)
+    ItemLoader::Normal(Item::PoliticalMovementCategory, PoliticalMovementCategory::add)
 }
 
 impl PoliticalMovementCategory {
@@ -206,7 +205,7 @@ impl DbKind for PoliticalMovementCategory {
 pub struct PoliticalMovementPopSupport {}
 
 inventory::submit! {
-    ItemLoader::Normal(GameFlags::Vic3, Item::PoliticalMovementPopSupport, PoliticalMovementPopSupport::add)
+    ItemLoader::Normal(Item::PoliticalMovementPopSupport, PoliticalMovementPopSupport::add)
 }
 
 impl PoliticalMovementPopSupport {

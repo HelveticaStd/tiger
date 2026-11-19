@@ -5,28 +5,13 @@ use std::io::{BufReader, Read};
 use std::path::{Path, PathBuf};
 
 use anyhow::Result;
-use clap::{Parser, ValueEnum};
+use clap::Parser;
 use encoding_rs::UTF_8;
 use encoding_rs_rw::DecodingReader;
-use strum_macros::Display;
-
-#[derive(Debug, Copy, Clone, PartialEq, Eq, ValueEnum, Display)]
-enum Game {
-    /// Crusader Kings 3
-    Ck3,
-    /// Victoria 3
-    Vic3,
-    /// Europa Universalis 5
-    Eu5,
-}
 
 #[derive(Debug, Parser)]
 struct Cli {
-    /// Which game the logs are for
-    #[arg(long)]
-    game: Game,
-
-    /// The game directory of that game
+    /// The Victoria 3 game directory
     #[arg(long)]
     gamefiles: PathBuf,
 
@@ -39,31 +24,12 @@ struct Cli {
     out: PathBuf,
 }
 
-// TODO EU5: fill in any patterns EU5 has
-
-const TRIGGER_PATTERNS: &[(Game, &str, &str, &str, Option<&str>)] = &[
-    (Game::Ck3, "", "common/dynasty_legacies", "_perks", None),
-    (Game::Ck3, "", "common/lifestyles", "_perk_points", None),
-    (Game::Ck3, "", "common/lifestyles", "_perks", None),
-    (Game::Ck3, "", "common/lifestyles", "_unlockable_perks", None),
-    (Game::Ck3, "", "common/lifestyles", "_xp", None),
-    (Game::Ck3, "perks_in_", "common/lifestyles", "", None),
-    (Game::Ck3, "num_of_relation_", "common/scripted_relations", "", None),
-    (Game::Ck3, "has_relation_", "common/scripted_relations", "", None),
-    (Game::Ck3, "has_secret_relation_", "common/scripted_relations", "", None),
-];
-const EFFECT_PATTERNS: &[(Game, &str, &str, &str, Option<&str>)] = &[
-    (Game::Ck3, "add_", "common/lifestyles", "_perk_points", None),
-    (Game::Ck3, "add_", "common/lifestyles", "_xp", None),
-    (Game::Ck3, "set_relation_", "common/scripted_relations", "", None),
-    (Game::Ck3, "remove_relation_", "common/scripted_relations", "", None),
-];
-const ITERATOR_PATTERNS: &[(Game, &str, &str, &str, Option<&str>)] = &[
-    (Game::Vic3, "country_in_", "common/geographic_regions", "", Some("short_key")),
-    (Game::Vic3, "province_in_", "common/geographic_regions", "", Some("short_key")),
-    (Game::Vic3, "state_in_", "common/geographic_regions", "", Some("short_key")),
-    (Game::Vic3, "state_region_in_", "common/geographic_regions", "", Some("short_key")),
-    (Game::Vic3, "strategic_region_in_", "common/geographic_regions", "", Some("short_key")),
+const ITERATOR_PATTERNS: &[(&str, &str, &str, Option<&str>)] = &[
+    ("country_in_", "common/geographic_regions", "", Some("short_key")),
+    ("province_in_", "common/geographic_regions", "", Some("short_key")),
+    ("state_in_", "common/geographic_regions", "", Some("short_key")),
+    ("state_region_in_", "common/geographic_regions", "", Some("short_key")),
+    ("strategic_region_in_", "common/geographic_regions", "", Some("short_key")),
 ];
 
 const TRIGGERS_TABLE_START: &str = "const TRIGGER: ";
@@ -186,39 +152,18 @@ fn from_snake_case(s: &str) -> String {
 }
 
 /// Parse the script docs file and return a vec of pairs: the trigger or effect names and a vec of their input scopes.
-fn extract_new_entries(game: Game, log: &str) -> Vec<(&str, Vec<String>)> {
+fn extract_new_entries(log: &str) -> Vec<(&str, Vec<String>)> {
     let mut result = Vec::new();
     let mut in_entry = None;
-    if game == Game::Ck3 {
-        for line in log.lines() {
-            if line == "--------------------" {
-                if let Some(name) = in_entry {
-                    eprintln!("Entry without input scopes: {name}");
-                }
-                in_entry = None;
-            } else if let Some(name) = in_entry {
-                if line.starts_with("Supported Scopes: ") {
-                    let scopes =
-                        line.split(": ").nth(1).unwrap().split(", ").map(from_snake_case).collect();
-                    result.push((name, scopes));
-                    in_entry = None;
-                }
-            } else if line.contains(" - ") {
-                let name = line.split(" - ").next().unwrap();
-                in_entry = Some(name);
-            }
-        }
-    } else if game == Game::Vic3 || game == Game::Eu5 {
-        for line in log.lines() {
-            if let Some(name) = line.strip_prefix("## ") {
-                in_entry = Some(name);
-            } else if let Some(name) = in_entry
-                && line.starts_with("**Supported Scopes**: ")
-            {
-                let scopes =
-                    line.split(": ").nth(1).unwrap().split(", ").map(from_snake_case).collect();
-                result.push((name, scopes));
-            }
+    for line in log.lines() {
+        if let Some(name) = line.strip_prefix("## ") {
+            in_entry = Some(name);
+        } else if let Some(name) = in_entry
+            && line.starts_with("**Supported Scopes**: ")
+        {
+            let scopes =
+                line.split(": ").nth(1).unwrap().split(", ").map(from_snake_case).collect();
+            result.push((name, scopes));
         }
     }
     result
@@ -295,31 +240,28 @@ fn extract_item_fields<'a>(file: &'a str, field: &str) -> Vec<&'a str> {
 }
 
 fn generate_patterns(
-    game: Game,
     path: &Path,
-    patterns: &[(Game, &str, &str, &str, Option<&str>)],
+    patterns: &[(&str, &str, &str, Option<&str>)],
 ) -> Result<HashSet<String>> {
     let mut result = HashSet::new();
 
-    for (for_game, prefix, dir, suffix, field) in patterns {
-        if *for_game == game {
-            for entry in read_dir(path.join(dir))? {
-                let entry = entry?;
-                if !entry.file_type()?.is_file()
-                    || !entry.file_name().to_string_lossy().ends_with(".txt")
-                {
-                    continue;
-                }
-                let file = read_to_string(entry.path())?;
-                let items = if let Some(field) = field {
-                    extract_item_fields(&file, field)
-                } else {
-                    extract_toplevel_items(&file)
-                };
-                for item in items {
-                    let name = [*prefix, item, *suffix].join("");
-                    result.insert(name);
-                }
+    for (prefix, dir, suffix, field) in patterns {
+        for entry in read_dir(path.join(dir))? {
+            let entry = entry?;
+            if !entry.file_type()?.is_file()
+                || !entry.file_name().to_string_lossy().ends_with(".txt")
+            {
+                continue;
+            }
+            let file = read_to_string(entry.path())?;
+            let items = if let Some(field) = field {
+                extract_item_fields(&file, field)
+            } else {
+                extract_toplevel_items(&file)
+            };
+            for item in items {
+                let name = [*prefix, item, *suffix].join("");
+                result.insert(name);
             }
         }
     }
@@ -358,15 +300,13 @@ fn main() -> Result<()> {
     let old_effect_names = extract_old_entries(&effects_lines);
     let old_iterator_names = extract_old_entries(&iterators_lines);
 
-    let generated_triggers = generate_patterns(args.game, &args.gamefiles, TRIGGER_PATTERNS)?;
-    let generated_effects = generate_patterns(args.game, &args.gamefiles, EFFECT_PATTERNS)?;
-    let generated_iterators = generate_patterns(args.game, &args.gamefiles, ITERATOR_PATTERNS)?;
+    let generated_iterators = generate_patterns(&args.gamefiles, ITERATOR_PATTERNS)?;
 
     let triggers_logfile = read_log(&args.logs.join("triggers.log"))?;
     let effects_logfile = read_log(&args.logs.join("effects.log"))?;
 
-    let mut new_triggers = extract_new_entries(args.game, &triggers_logfile);
-    let mut new_effects = extract_new_entries(args.game, &effects_logfile);
+    let mut new_triggers = extract_new_entries(&triggers_logfile);
+    let mut new_effects = extract_new_entries(&effects_logfile);
     let new_iterators = extract_new_iterators(&mut new_triggers, &mut new_effects);
 
     let new_trigger_names: HashSet<&str> = new_triggers.iter().map(|(name, _)| *name).collect();
@@ -375,12 +315,12 @@ fn main() -> Result<()> {
         new_iterators.iter().map(|(name, _)| name.clone()).collect();
 
     for (name, scopes) in &new_triggers {
-        if !old_trigger_names.contains(&name[..]) && !generated_triggers.contains(&name[..]) {
+        if !old_trigger_names.contains(&name[..]) {
             insert_new_entry(&mut triggers_lines, name, scopes);
         }
     }
     for (name, scopes) in &new_effects {
-        if !old_effect_names.contains(&name[..]) && !generated_effects.contains(&name[..]) {
+        if !old_effect_names.contains(&name[..]) {
             insert_new_entry(&mut effects_lines, name, scopes);
         }
     }

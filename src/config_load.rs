@@ -1,7 +1,7 @@
 //! Loading and interpreting the config file.
 //!
 //! The config file is located at the top level of the mod and is named after the validator, for
-//! example `ck3-tiger.conf`.
+//! example `vic3-tiger.conf`.
 
 use std::path::PathBuf;
 

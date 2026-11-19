@@ -1,7 +1,6 @@
 use crate::block::Block;
 use crate::db::{Db, DbKind};
 use crate::everything::Everything;
-use crate::game::GameFlags;
 use crate::item::{Item, ItemLoader};
 use crate::report::{ErrorKey, untidy};
 use crate::token::Token;
@@ -11,7 +10,7 @@ use crate::validator::Validator;
 pub struct MapLayer {}
 
 inventory::submit! {
-    ItemLoader::Normal(GameFlags::Vic3, Item::MapLayer, MapLayer::add)
+    ItemLoader::Normal(Item::MapLayer, MapLayer::add)
 }
 
 impl MapLayer {
@@ -20,7 +19,7 @@ impl MapLayer {
         // they will be warned about by their users.
         if key.is("layer") {
             if let Some(name) = block.get_field_value("name") {
-                db.add_exact_dup_ok(Item::MapLayer, name.clone(), block, Box::new(Self {}));
+                db.add(Item::MapLayer, name.clone(), block, Box::new(Self {}));
             } else {
                 untidy(ErrorKey::FieldMissing).msg("unnamed map layer").loc(key).push();
             }
@@ -50,7 +49,7 @@ impl DbKind for MapLayer {
 pub struct MapMode {}
 
 inventory::submit! {
-    ItemLoader::Normal(GameFlags::Vic3, Item::MapMode, MapMode::add)
+    ItemLoader::Normal(Item::MapMode, MapMode::add)
 }
 
 // LAST UPDATED VIC3 VERSION 1.8.1
@@ -192,7 +191,7 @@ impl DbKind for MapMode {
 pub struct MapInteractionType {}
 
 inventory::submit! {
-    ItemLoader::Normal(GameFlags::Vic3, Item::MapInteractionType, MapInteractionType::add)
+    ItemLoader::Normal(Item::MapInteractionType, MapInteractionType::add)
 }
 
 impl MapInteractionType {
@@ -216,7 +215,7 @@ impl DbKind for MapInteractionType {
 pub struct GradientBorderSettings {}
 
 inventory::submit! {
-    ItemLoader::Normal(GameFlags::Vic3, Item::GradientBorderSettings, GradientBorderSettings::add)
+    ItemLoader::Normal(Item::GradientBorderSettings, GradientBorderSettings::add)
 }
 
 impl GradientBorderSettings {
@@ -252,7 +251,7 @@ impl DbKind for GradientBorderSettings {
 pub struct MapNotificationType {}
 
 inventory::submit! {
-    ItemLoader::Normal(GameFlags::Vic3, Item::MapNotificationType, MapNotificationType::add)
+    ItemLoader::Normal(Item::MapNotificationType, MapNotificationType::add)
 }
 
 impl MapNotificationType {

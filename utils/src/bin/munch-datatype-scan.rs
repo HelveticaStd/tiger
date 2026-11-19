@@ -6,16 +6,12 @@ use anyhow::Result;
 use clap::Parser;
 
 use utils::datatypes::{
-    Game, Global, NonGlobal, add_game_wrapper, load_globals, load_nonglobals, write_globals,
+    Global, NonGlobal, add_game_wrapper, load_globals, load_nonglobals, write_globals,
     write_nonglobals,
 };
 
 #[derive(Debug, Parser)]
 struct Cli {
-    /// Which game the scan is from
-    #[arg(long)]
-    game: Game,
-
     /// The file with the scan output
     #[arg(long)]
     input: PathBuf,
@@ -25,7 +21,7 @@ struct Cli {
     out: PathBuf,
 }
 
-fn scan_global(args: &mut HashMap<(String, usize), String>, line: &str, game: Game) -> Result<()> {
+fn scan_global(args: &mut HashMap<(String, usize), String>, line: &str) -> Result<()> {
     let split: Vec<&str> = line.split(' ').collect();
     let name = split[0].to_owned();
     let arg = split[2].parse::<usize>()?;
@@ -36,16 +32,12 @@ fn scan_global(args: &mut HashMap<(String, usize), String>, line: &str, game: Ga
         }
         return Ok(());
     }
-    let dtype = format!("DType({})", add_game_wrapper(dtype, game));
+    let dtype = format!("DType({})", add_game_wrapper(dtype));
     args.insert((name, arg), dtype);
     Ok(())
 }
 
-fn scan_nonglobal(
-    args: &mut HashMap<(String, String, usize), String>,
-    line: &str,
-    game: Game,
-) -> Result<()> {
+fn scan_nonglobal(args: &mut HashMap<(String, String, usize), String>, line: &str) -> Result<()> {
     let split: Vec<&str> = line.split(' ').collect();
     let name = split[0].to_owned();
     let parent_type = split[1].to_owned();
@@ -57,7 +49,7 @@ fn scan_nonglobal(
         }
         return Ok(());
     }
-    let dtype = format!("DType({})", add_game_wrapper(dtype, game));
+    let dtype = format!("DType({})", add_game_wrapper(dtype));
     args.insert((name, parent_type, arg), dtype);
     Ok(())
 }
@@ -91,10 +83,10 @@ fn apply_nonglobal(
 fn main() -> Result<()> {
     let args = Cli::parse();
 
-    let mut global_promotes = load_globals(&args.out.join("data_global_promotes.rs"), args.game)?;
-    let mut global_functions = load_globals(&args.out.join("data_global_functions.rs"), args.game)?;
-    let mut promotes = load_nonglobals(&args.out.join("data_promotes.rs"), args.game)?;
-    let mut functions = load_nonglobals(&args.out.join("data_functions.rs"), args.game)?;
+    let mut global_promotes = load_globals(&args.out.join("data_global_promotes.rs"))?;
+    let mut global_functions = load_globals(&args.out.join("data_global_functions.rs"))?;
+    let mut promotes = load_nonglobals(&args.out.join("data_promotes.rs"))?;
+    let mut functions = load_nonglobals(&args.out.join("data_functions.rs"))?;
 
     let mut global_promote_args = HashMap::new();
     let mut global_function_args = HashMap::new();
@@ -103,13 +95,13 @@ fn main() -> Result<()> {
 
     for line in read_to_string(args.input)?.lines() {
         if let Some(line) = line.strip_prefix("global promote ") {
-            scan_global(&mut global_promote_args, line, args.game)?;
+            scan_global(&mut global_promote_args, line)?;
         } else if let Some(line) = line.strip_prefix("global function ") {
-            scan_global(&mut global_function_args, line, args.game)?;
+            scan_global(&mut global_function_args, line)?;
         } else if let Some(line) = line.strip_prefix("promote ") {
-            scan_nonglobal(&mut promote_args, line, args.game)?;
+            scan_nonglobal(&mut promote_args, line)?;
         } else if let Some(line) = line.strip_prefix("function ") {
-            scan_nonglobal(&mut function_args, line, args.game)?;
+            scan_nonglobal(&mut function_args, line)?;
         }
     }
 

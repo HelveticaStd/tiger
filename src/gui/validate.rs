@@ -4,9 +4,6 @@ use crate::data::localization::LocaValue;
 use crate::datacontext::DataContext;
 use crate::datatype::{CodeArg, Datatype, validate_datatypes};
 use crate::everything::Everything;
-#[cfg(feature = "ck3")]
-use crate::game::Game;
-use crate::game::GameFlags;
 use crate::gui::properties::{ALIGN, BLENDMODES};
 use crate::gui::{GuiCategories, GuiValidation, PropertyContainer, WidgetProperty};
 use crate::helpers::stringify_choices;
@@ -25,16 +22,9 @@ pub fn validate_property(
     data: &Everything,
     dc: &mut DataContext,
 ) {
-    let game = GameFlags::game();
-    let gameflags = property.to_game_flags();
-    if !gameflags.contains(game) {
-        if property == WidgetProperty::tooltip_enabled {
-            let msg = "tooltip_enabled has been renamed to tooltip_visible";
-            err(ErrorKey::Removed).msg(msg).loc(key).push();
-        } else {
-            let msg = format!("{key} is only for {gameflags}");
-            err(ErrorKey::WrongGame).weak().msg(msg).loc(key).push();
-        }
+    if !property.valid_in_vic3() {
+        let msg = format!("{key} is not used in Victoria 3");
+        err(ErrorKey::WrongGame).weak().msg(msg).loc(key).push();
         return;
     }
     if let Some(container) = container {
@@ -342,9 +332,6 @@ pub fn validate_property(
                 }
             }
         }
-        GuiValidation::ActionTooltip => {
-            bv.expect_block();
-        }
         GuiValidation::ComplexProperty => {
             // Complex properties have their own item type, where they get a GuiBlock input
             // rather than a BV.
@@ -434,17 +421,6 @@ fn validate_gui_loca(key: &Token, loca_value: LocaValue, data: &Everything) {
             }
         }
         LocaValue::Code(chain, format) => {
-            // |E is the formatting used for game concepts in ck3
-            #[cfg(feature = "ck3")]
-            if Game::is_ck3()
-                && let Some(ref format) = format
-                && (format.as_str().contains('E') || format.as_str().contains('e'))
-                && let Some(concept) = chain.as_gameconcept()
-            {
-                data.verify_exists(Item::GameConcept, concept);
-                return;
-            }
-
             let mut sc = ScopeContext::new(Scopes::None, key);
             validate_datatypes(
                 &chain,
@@ -461,8 +437,6 @@ fn validate_gui_loca(key: &Token, loca_value: LocaValue, data: &Everything) {
             data.verify_exists(Item::TextIcon, &token);
         }
         LocaValue::Flag(token) => {
-            #[cfg(feature = "hoi4")]
-            data.verify_exists(Item::CountryTag, &token);
             let pathname = format!("gfx/flags/{token}.tga");
             data.verify_exists_implied(Item::File, &pathname, &token);
         }

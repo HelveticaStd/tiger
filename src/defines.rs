@@ -10,7 +10,6 @@ use crate::validator::Validator;
 
 /// The expected value of a define in `common/defines`.
 #[derive(Debug, Clone, Copy)]
-#[allow(dead_code)]
 pub enum DefineType {
     Boolean,
     Integer,

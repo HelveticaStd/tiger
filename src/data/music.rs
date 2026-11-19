@@ -5,7 +5,6 @@ use crate::context::ScopeContext;
 use crate::db::{Db, DbKind};
 use crate::everything::Everything;
 use crate::fileset::{FileEntry, FileHandler};
-use crate::game::{Game, GameFlags};
 use crate::helpers::{TigerHashMap, dup_error};
 use crate::item::{Item, ItemExt, ItemLoader};
 use crate::parse::ParserMemory;
@@ -40,18 +39,7 @@ impl Musics {
     }
 
     pub fn exists(&self, key: &str) -> bool {
-        let dlc_music = match Game::game() {
-            #[cfg(feature = "ck3")]
-            Game::Ck3 => crate::ck3::tables::misc::DLC_MUSIC,
-            #[cfg(feature = "vic3")]
-            Game::Vic3 => crate::vic3::tables::misc::DLC_MUSIC,
-            #[cfg(feature = "imperator")]
-            Game::Imperator => crate::imperator::tables::misc::DLC_MUSIC,
-            #[cfg(feature = "eu5")]
-            Game::Eu5 => crate::eu5::tables::misc::DLC_MUSIC,
-            #[cfg(feature = "hoi4")]
-            Game::Hoi4 => crate::hoi4::tables::misc::DLC_MUSIC,
-        };
+        let dlc_music = crate::vic3::tables::misc::DLC_MUSIC;
         self.musics.contains_key(key) || dlc_music.contains(&key)
     }
 
@@ -115,22 +103,8 @@ impl Music {
     pub fn validate(&self, data: &Everything) {
         let mut vd = Validator::new(&self.block, data);
 
-        if Game::is_eu5() {
-            vd.field_integer("priority");
-            vd.field("culture_tag");
-        } else {
-            let scope = match Game::game() {
-                #[cfg(feature = "ck3")]
-                Game::Ck3 => Scopes::Character,
-                #[cfg(feature = "vic3")]
-                Game::Vic3 => Scopes::Country,
-                #[cfg(feature = "imperator")]
-                Game::Imperator => Scopes::Country,
-                #[cfg(feature = "eu5")]
-                Game::Eu5 => Scopes::Country,
-                #[cfg(feature = "hoi4")]
-                Game::Hoi4 => Scopes::Country,
-            };
+        {
+            let scope = Scopes::Country;
             let mut sc = ScopeContext::new(scope, &self.key);
             vd.field_localization("name", &mut sc);
             vd.field_item("music", Item::Sound);
@@ -147,10 +121,7 @@ impl Music {
             vd.field_bool("trigger_prio_override");
             vd.field_trigger("is_valid", Tooltipped::No, &mut sc);
             // How likely this mood track is to be picked relative to the other valid tracks
-            #[cfg(feature = "vic3")]
-            if Game::is_vic3() {
-                vd.field_script_value("weight", &mut sc);
-            }
+            vd.field_script_value("weight", &mut sc);
 
             vd.field_list_numeric_exactly("subsequent_playback_chance", 3);
         }
@@ -161,7 +132,7 @@ impl Music {
 pub struct MusicPlayerCategory {}
 
 inventory::submit! {
-    ItemLoader::Normal(GameFlags::all(), Item::MusicPlayerCategory, MusicPlayerCategory::add)
+    ItemLoader::Normal(Item::MusicPlayerCategory, MusicPlayerCategory::add)
 }
 
 impl MusicPlayerCategory {

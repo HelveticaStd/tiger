@@ -1,6 +1,5 @@
 use std::sync::Arc;
 
-use crate::Game;
 use crate::block::{BV, Block, BlockItem, Comparator, Eq::Single, Field};
 use crate::data::gui::{GuiTemplate, GuiType};
 use crate::datacontext::DataContext;
@@ -20,8 +19,6 @@ enum GuiItem {
     /// A contained widget.
     Widget(Arc<GuiBlock>),
     /// A set of specific properties for action tooltips.
-    #[allow(dead_code)]
-    ActionTooltip(Arc<GuiBlock>),
     /// A property which contains other properties. It can have `Subst` blocks too.
     ComplexProperty(Arc<GuiBlock>),
     /// A property which contains a widget. It can have Subst blocks too.
@@ -189,22 +186,12 @@ impl GuiBlock {
                                         ));
                                     }
                                 }
-                            } else if validation == GuiValidation::ActionTooltip {
-                                if !Game::is_eu5() {
-                                    let msg = "action tooltip is only for EU5";
-                                    err(ErrorKey::WrongGame).msg(msg).loc(bv).push();
-                                }
-                                bv.expect_block();
-                                gui.items.push(GuiItem::Property(prop, key.clone(), bv.clone()));
                             } else {
                                 gui.items.push(GuiItem::Property(prop, key.clone(), bv.clone()));
                             }
-                        } else if let Ok(builtin) = BuiltinWidget::try_from(&key_lc) {
-                            // If we got here, then it must be a builtin but not for the current game
-                            let msg = format!(
-                                "builtin widget `{key}` is only for {}",
-                                builtin.to_game_flags()
-                            );
+                        } else if BuiltinWidget::try_from(&key_lc).is_ok() {
+                            // If we got here, then it must be a builtin but not for Victoria 3
+                            let msg = format!("builtin widget `{key}` is not used in Victoria 3");
                             err(ErrorKey::WrongGame).weak().msg(msg).loc(key).push();
                         } else {
                             let msg = format!("unknown gui field `{key}`");
@@ -296,8 +283,7 @@ impl GuiBlock {
                 GuiItem::Property(_, _, _) | GuiItem::Override(_, _) => (),
                 GuiItem::Widget(gui)
                 | GuiItem::ComplexProperty(gui)
-                | GuiItem::WidgetProperty(gui)
-                | GuiItem::ActionTooltip(gui) => {
+                | GuiItem::WidgetProperty(gui) => {
                     *gui = Self::apply_override_arc(gui, name, overrideblock);
                 }
                 GuiItem::Subst(substname, gui) => {
@@ -352,33 +338,7 @@ impl GuiBlock {
                 | GuiItem::WidgetProperty(gui_block) => {
                     gui_block.validate(None, data, dc);
                 }
-                GuiItem::ActionTooltip(gui_block) => {
-                    gui_block.validate_action_tooltip(None, data, dc);
-                }
                 GuiItem::Override(_, _) => (),
-            }
-        }
-    }
-
-    pub fn validate_action_tooltip(
-        &self,
-        container: Option<PropertyContainer>,
-        data: &Everything,
-        dc: &mut DataContext,
-    ) {
-        for item in &self.items {
-            match item {
-                GuiItem::Property(prop, key, bv) => {
-                    validate_property(*prop, container, key, bv, data, dc);
-                }
-                GuiItem::Subst(_, gui_block) => {
-                    gui_block.validate(container, data, dc);
-                }
-                GuiItem::Widget(_)
-                | GuiItem::ComplexProperty(_)
-                | GuiItem::WidgetProperty(_)
-                | GuiItem::ActionTooltip(_)
-                | GuiItem::Override(_, _) => (),
             }
         }
     }

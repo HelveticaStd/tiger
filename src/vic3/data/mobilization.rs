@@ -2,7 +2,6 @@ use crate::block::Block;
 use crate::context::ScopeContext;
 use crate::db::{Db, DbKind};
 use crate::everything::Everything;
-use crate::game::GameFlags;
 use crate::item::{Item, ItemLoader};
 use crate::modif::validate_modifs;
 use crate::scopes::Scopes;
@@ -15,7 +14,7 @@ use crate::vic3::modif::ModifKinds;
 pub struct MobilizationOption {}
 
 inventory::submit! {
-    ItemLoader::Normal(GameFlags::Vic3, Item::MobilizationOption, MobilizationOption::add)
+    ItemLoader::Normal(Item::MobilizationOption, MobilizationOption::add)
 }
 
 impl MobilizationOption {
@@ -82,7 +81,7 @@ impl DbKind for MobilizationOption {
 pub struct MobilizationOptionGroup {}
 
 inventory::submit! {
-    ItemLoader::Normal(GameFlags::Vic3, Item::MobilizationOptionGroup, MobilizationOptionGroup::add)
+    ItemLoader::Normal(Item::MobilizationOptionGroup, MobilizationOptionGroup::add)
 }
 
 impl MobilizationOptionGroup {

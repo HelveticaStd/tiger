@@ -51,7 +51,6 @@ impl ScriptValues {
                     self.script_values
                         .insert(name.as_str(), ScriptValue::new(name, bv.clone(), scope_override));
                 }
-                #[cfg(any(feature = "vic3", feature = "eu5"))]
                 PrefixShould::Inject(name) => match bv {
                     BV::Value(value) => {
                         let msg = "cannot inject a simple value";

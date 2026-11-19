@@ -1,6 +1,5 @@
 //! Track all the files (vanilla and mods) that are relevant to the current validation.
 
-use std::borrow::ToOwned;
 use std::cmp::Ordering;
 use std::ffi::OsStr;
 use std::fmt::{Display, Formatter};
@@ -14,13 +13,9 @@ use walkdir::WalkDir;
 
 use crate::block::Block;
 use crate::everything::{Everything, FilesError};
-use crate::game::Game;
 use crate::helpers::{TigerHashMap, TigerHashSet};
 use crate::item::{Item, ItemExt};
-#[cfg(any(feature = "vic3", feature = "eu5"))]
 use crate::mod_metadata::ModMetadata;
-#[cfg(any(feature = "ck3", feature = "imperator", feature = "hoi4"))]
-use crate::modfile::ModFile;
 use crate::parse::ParserMemory;
 use crate::pathtable::{PathTable, PathTableIndex};
 use crate::report::{
@@ -59,48 +54,11 @@ impl FileKind {
     }
 }
 
-/// The top level directories used by EU5.
-/// The other games only have the `NoStage` stage, which doesn't correspond to a directory prefix.
-///
-/// Note that ordering of these enum values matters for the same reason as [`FileKind`].
-#[derive(Debug, Clone, Copy, PartialOrd, Ord, PartialEq, Eq, Hash)]
-pub enum FileStage {
-    #[cfg(feature = "eu5")]
-    LoadingScreen,
-    #[cfg(feature = "eu5")]
-    MainMenu,
-    #[cfg(feature = "eu5")]
-    InGame,
-    NoStage,
-}
-
-impl FileStage {
-    fn with_dir(self, path: &Path) -> PathBuf {
-        let toplevel: Option<&'static str> = match self {
-            #[cfg(feature = "eu5")]
-            FileStage::LoadingScreen => Some("loading_screen"),
-            #[cfg(feature = "eu5")]
-            FileStage::MainMenu => Some("main_menu"),
-            #[cfg(feature = "eu5")]
-            FileStage::InGame => Some("in_game"),
-            FileStage::NoStage => None,
-        };
-        // TODO: could try using Cow here. Might be that the caller has to clone anyway though.
-        let mut p = path.to_owned();
-        if let Some(toplevel) = toplevel {
-            p.push(toplevel);
-        }
-        p
-    }
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FileEntry {
     /// Pathname components below the mod directory or the vanilla game dir
     /// Must not be empty.
     path: PathBuf,
-    /// The top-level directories use by EU5. This prefix is not included in `path`.
-    stage: FileStage,
     /// Whether it's a vanilla or mod file
     kind: FileKind,
     /// Index into the `PathTable`. Used to initialize `Loc`, which doesn't carry a copy of the pathbuf.
@@ -112,13 +70,9 @@ pub struct FileEntry {
 }
 
 impl FileEntry {
-    pub fn new(path: PathBuf, stage: FileStage, kind: FileKind, fullpath: PathBuf) -> Self {
+    pub fn new(path: PathBuf, kind: FileKind, fullpath: PathBuf) -> Self {
         assert!(path.file_name().is_some());
-        Self { path, stage, kind, idx: None, fullpath }
-    }
-
-    pub fn stage(&self) -> FileStage {
-        self.stage
+        Self { path, kind, idx: None, fullpath }
     }
 
     pub fn kind(&self) -> FileKind {
@@ -173,10 +127,6 @@ impl Ord for FileEntry {
             self.path.cmp(&other.path)
         };
 
-        // EU5 support: [`FileStage`] takes precedence over [`FileKind`]
-        // For the other games, this should compile down to nothing.
-        let ord = if ord == Ordering::Equal { self.stage.cmp(&other.stage) } else { ord };
-
         // For same paths, the later [`FileKind`] wins.
         if ord == Ordering::Equal { self.kind.cmp(&other.kind) } else { ord }
     }
@@ -184,7 +134,7 @@ impl Ord for FileEntry {
 
 /// A trait for a submodule that can process files.
 pub trait FileHandler<T: Send>: Sync + Send {
-    /// The `FileHandler` can read settings it needs from the ck3-tiger config.
+    /// The `FileHandler` can read settings it needs from the vic3-tiger config.
     fn config(&mut self, _config: &Block) {}
 
     /// Which files this handler is interested in.
@@ -199,7 +149,7 @@ pub trait FileHandler<T: Send>: Sync + Send {
     fn load_file(&self, entry: &FileEntry, parser: &ParserMemory) -> Option<T>;
 
     /// This is called for each matching file in turn, in lexical order.
-    /// That's the order in which the CK3 game engine loads them too.
+    /// That's the order in which the game engine loads them too.
     fn handle_file(&mut self, entry: &FileEntry, loaded: T);
 
     /// This is called after all files have been handled.
@@ -212,10 +162,6 @@ pub struct LoadedMod {
     /// The `FileKind` to use for file entries from this mod.
     kind: FileKind,
 
-    /// The tag used for this mod in error messages.
-    #[allow(dead_code)]
-    label: String,
-
     /// The location of this mod in the filesystem.
     root: PathBuf,
 
@@ -225,11 +171,11 @@ pub struct LoadedMod {
 
 impl LoadedMod {
     fn new_main_mod(root: PathBuf, replace_paths: Vec<PathBuf>) -> Self {
-        Self { kind: FileKind::Mod, label: "MOD".to_string(), root, replace_paths }
+        Self { kind: FileKind::Mod, root, replace_paths }
     }
 
-    fn new(kind: FileKind, label: String, root: PathBuf, replace_paths: Vec<PathBuf>) -> Self {
-        Self { kind, label, root, replace_paths }
+    fn new(kind: FileKind, root: PathBuf, replace_paths: Vec<PathBuf>) -> Self {
+        Self { kind, root, replace_paths }
     }
 
     pub fn root(&self) -> &Path {
@@ -247,15 +193,13 @@ impl LoadedMod {
 
 #[derive(Debug)]
 pub struct Fileset {
-    /// The CK3 game directory.
+    /// The vanilla `game` directory.
     vanilla_root: Option<PathBuf>,
 
-    /// Extra CK3 directory loaded before vanilla.
-    #[cfg(feature = "jomini")]
+    /// The `clausewitz` directory, loaded before vanilla.
     clausewitz_root: Option<PathBuf>,
 
-    /// Extra CK3 directory loaded before vanilla.
-    #[cfg(feature = "jomini")]
+    /// The `jomini` directory, loaded before vanilla.
     jomini_root: Option<PathBuf>,
 
     /// The mod being analyzed.
@@ -267,13 +211,13 @@ pub struct Fileset {
     /// DLC directories to be loaded after vanilla, in order.
     loaded_dlcs: Vec<LoadedMod>,
 
-    /// The ck3-tiger config.
+    /// The vic3-tiger config.
     config: Option<Block>,
 
-    /// The CK3 and mod files in arbitrary order (will be empty after `finalize`).
+    /// The vanilla and mod files in arbitrary order (will be empty after `finalize`).
     files: Vec<FileEntry>,
 
-    /// The CK3 and mod files in the order the game would load them.
+    /// The vanilla and mod files in the order the game would load them.
     ordered_files: Vec<FileEntry>,
 
     /// Filename Tokens for the files in `ordered_files`.
@@ -295,21 +239,13 @@ pub struct Fileset {
 
 impl Fileset {
     pub fn new(vanilla_dir: Option<&Path>, mod_root: PathBuf, replace_paths: Vec<PathBuf>) -> Self {
-        let vanilla_root = if Game::is_jomini() {
-            vanilla_dir.map(|dir| dir.join("game"))
-        } else {
-            vanilla_dir.map(ToOwned::to_owned)
-        };
-        #[cfg(feature = "jomini")]
+        let vanilla_root = vanilla_dir.map(|dir| dir.join("game"));
         let clausewitz_root = vanilla_dir.map(|dir| dir.join("clausewitz"));
-        #[cfg(feature = "jomini")]
         let jomini_root = vanilla_dir.map(|dir| dir.join("jomini"));
 
         Fileset {
             vanilla_root,
-            #[cfg(feature = "jomini")]
             clausewitz_root,
-            #[cfg(feature = "jomini")]
             jomini_root,
             the_mod: LoadedMod::new_main_mod(mod_root, replace_paths),
             loaded_mods: Vec::new(),
@@ -325,12 +261,7 @@ impl Fileset {
         }
     }
 
-    pub fn config(
-        &mut self,
-        config: Block,
-        #[allow(unused_variables)] workshop_dir: Option<&Path>,
-        #[allow(unused_variables)] paradox_dir: Option<&Path>,
-    ) -> Result<()> {
+    pub fn config(&mut self, config: Block, workshop_dir: Option<&Path>) -> Result<()> {
         let config_path = config.loc.fullpath();
         for block in config.get_field_blocks("load_mod") {
             let mod_idx;
@@ -344,66 +275,33 @@ impl Fileset {
             let label =
                 block.get_field_value("label").map_or_else(default_label, ToString::to_string);
 
-            if Game::is_ck3() || Game::is_imperator() || Game::is_hoi4() {
-                #[cfg(any(feature = "ck3", feature = "imperator", feature = "hoi4"))]
-                if let Some(path) = get_modfile(&label, config_path, block, paradox_dir) {
-                    let modfile = ModFile::read(&path)?;
-                    eprintln!(
-                        "Loading secondary mod {label} from: {}{}",
-                        modfile.modpath().display(),
-                        modfile
-                            .display_name()
-                            .map_or_else(String::new, |name| format!(" \"{name}\"")),
-                    );
-                    let kind = FileKind::LoadedMod(mod_idx);
-                    let loaded_mod = LoadedMod::new(
-                        kind,
-                        label.clone(),
-                        modfile.modpath().clone(),
-                        modfile.replace_paths(),
-                    );
-                    add_loaded_mod_root(label);
-                    self.loaded_mods.push(loaded_mod);
-                } else {
-                    bail!(
-                        "could not load secondary mod from config; missing valid `modfile` or `workshop_id` field"
-                    );
-                }
-            } else if Game::is_vic3() || Game::is_eu5() {
-                #[cfg(any(feature = "vic3", feature = "eu5"))]
-                if let Some(pathdir) = get_mod(&label, config_path, block, workshop_dir) {
-                    match ModMetadata::read(&pathdir) {
-                        Ok(metadata) => {
-                            eprintln!(
-                                "Loading secondary mod {label} from: {}{}",
-                                pathdir.display(),
-                                metadata
-                                    .display_name()
-                                    .map_or_else(String::new, |name| format!(" \"{name}\"")),
-                            );
-                            let kind = FileKind::LoadedMod(mod_idx);
-                            let loaded_mod = LoadedMod::new(
-                                kind,
-                                label.clone(),
-                                pathdir,
-                                metadata.replace_paths(),
-                            );
-                            add_loaded_mod_root(label);
-                            self.loaded_mods.push(loaded_mod);
-                        }
-                        Err(e) => {
-                            eprintln!(
-                                "could not load secondary mod {label} from: {}",
-                                pathdir.display()
-                            );
-                            eprintln!("  because: {e}");
-                        }
+            if let Some(pathdir) = get_mod(&label, config_path, block, workshop_dir) {
+                match ModMetadata::read(&pathdir) {
+                    Ok(metadata) => {
+                        eprintln!(
+                            "Loading secondary mod {label} from: {}{}",
+                            pathdir.display(),
+                            metadata
+                                .display_name()
+                                .map_or_else(String::new, |name| format!(" \"{name}\"")),
+                        );
+                        let kind = FileKind::LoadedMod(mod_idx);
+                        let loaded_mod = LoadedMod::new(kind, pathdir, metadata.replace_paths());
+                        add_loaded_mod_root(label);
+                        self.loaded_mods.push(loaded_mod);
                     }
-                } else {
-                    bail!(
-                        "could not load secondary mod from config; missing valid `mod` or `workshop_id` field"
-                    );
+                    Err(e) => {
+                        eprintln!(
+                            "could not load secondary mod {label} from: {}",
+                            pathdir.display()
+                        );
+                        eprintln!("  because: {e}");
+                    }
                 }
+            } else {
+                bail!(
+                    "could not load secondary mod from config; missing valid `mod` or `workshop_id` field"
+                );
             }
         }
         self.config = Some(config);
@@ -425,12 +323,7 @@ impl Fileset {
         false
     }
 
-    fn scan(
-        &mut self,
-        path: &Path,
-        stage: FileStage,
-        kind: FileKind,
-    ) -> Result<(), walkdir::Error> {
+    fn scan(&mut self, path: &Path, kind: FileKind) -> Result<(), walkdir::Error> {
         for entry in WalkDir::new(path) {
             let entry = entry?;
             if entry.depth() == 0 || !entry.file_type().is_file() {
@@ -447,7 +340,6 @@ impl Fileset {
             }
             self.files.push(FileEntry::new(
                 inner_path.to_path_buf(),
-                stage,
                 kind,
                 entry.path().to_path_buf(),
             ));
@@ -455,66 +347,29 @@ impl Fileset {
         Ok(())
     }
 
-    #[allow(clippy::nonminimal_bool)] // The expressions as written are clearer
-    fn scan_stage(&mut self, stage: FileStage) -> Result<(), FilesError> {
-        #[cfg(feature = "jomini")]
-        if let Some(path) = &self.clausewitz_root {
-            let path = stage.with_dir(path);
-            if !(Game::is_eu5() && !path.exists()) {
-                self.scan(&path, stage, FileKind::Clausewitz)
-                    .map_err(|e| FilesError::VanillaUnreadable { path: path.clone(), source: e })?;
-            }
+    pub fn scan_all(&mut self) -> Result<(), FilesError> {
+        if let Some(path) = self.clausewitz_root.clone() {
+            self.scan(&path, FileKind::Clausewitz)
+                .map_err(|e| FilesError::VanillaUnreadable { path: path.clone(), source: e })?;
         }
-        #[cfg(feature = "jomini")]
-        if let Some(path) = &self.jomini_root {
-            let path = stage.with_dir(path);
-            if !(Game::is_eu5() && !path.exists()) {
-                self.scan(&path, stage, FileKind::Jomini)
-                    .map_err(|e| FilesError::VanillaUnreadable { path: path.clone(), source: e })?;
-            }
+        if let Some(path) = self.jomini_root.clone() {
+            self.scan(&path, FileKind::Jomini)
+                .map_err(|e| FilesError::VanillaUnreadable { path: path.clone(), source: e })?;
         }
-        if let Some(path) = &self.vanilla_root {
-            let path = stage.with_dir(path);
-            if !(Game::is_eu5() && !path.exists()) {
-                self.scan(&path, stage, FileKind::Vanilla)
-                    .map_err(|e| FilesError::VanillaUnreadable { path: path.clone(), source: e })?;
-            }
-            #[cfg(feature = "hoi4")]
-            if Game::is_hoi4() {
-                self.load_dlcs(&path.join("integrated_dlc"))?;
-            }
-            // We don't know yet how EU5 will do DLCs
-            if !Game::is_eu5() {
-                self.load_dlcs(&path.join("dlc"))?;
-            }
+        if let Some(path) = self.vanilla_root.clone() {
+            self.scan(&path, FileKind::Vanilla)
+                .map_err(|e| FilesError::VanillaUnreadable { path: path.clone(), source: e })?;
+            self.load_dlcs(&path.join("dlc"))?;
         }
         // loaded_mods is cloned here for the borrow checker
         for loaded_mod in &self.loaded_mods.clone() {
-            let path = stage.with_dir(loaded_mod.root());
-            if !(Game::is_eu5() && !path.exists()) {
-                self.scan(&path, stage, loaded_mod.kind())
-                    .map_err(|e| FilesError::ModUnreadable { path: path.clone(), source: e })?;
-            }
+            let path = loaded_mod.root();
+            self.scan(path, loaded_mod.kind())
+                .map_err(|e| FilesError::ModUnreadable { path: path.to_path_buf(), source: e })?;
         }
-        let path = stage.with_dir(self.the_mod.root());
-        if !(Game::is_eu5() && !path.exists()) {
-            self.scan(&path, stage, FileKind::Mod)
-                .map_err(|e| FilesError::ModUnreadable { path: path.clone(), source: e })?;
-        }
-        Ok(())
-    }
-
-    pub fn scan_all(&mut self) -> Result<(), FilesError> {
-        if Game::is_eu5() {
-            #[cfg(feature = "eu5")]
-            self.scan_stage(FileStage::LoadingScreen)?;
-            #[cfg(feature = "eu5")]
-            self.scan_stage(FileStage::MainMenu)?;
-            #[cfg(feature = "eu5")]
-            self.scan_stage(FileStage::InGame)?;
-        } else {
-            self.scan_stage(FileStage::NoStage)?;
-        }
+        let path = self.the_mod.root().to_path_buf();
+        self.scan(&path, FileKind::Mod)
+            .map_err(|e| FilesError::ModUnreadable { path: path.clone(), source: e })?;
         Ok(())
     }
 
@@ -524,15 +379,11 @@ impl Fileset {
                 let label = entry.file_name().to_string_lossy().to_string();
                 let idx =
                     u8::try_from(self.loaded_dlcs.len()).expect("more than 256 DLCs installed");
-                let dlc = LoadedMod::new(
-                    FileKind::Dlc(idx),
-                    label.clone(),
-                    entry.path().to_path_buf(),
-                    Vec::new(),
-                );
-                // TODO: figure out how to handle this in EU5
-                self.scan(dlc.root(), FileStage::NoStage, dlc.kind()).map_err(|e| {
-                    FilesError::VanillaUnreadable { path: dlc.root().to_path_buf(), source: e }
+                let dlc =
+                    LoadedMod::new(FileKind::Dlc(idx), entry.path().to_path_buf(), Vec::new());
+                self.scan(dlc.root(), dlc.kind()).map_err(|e| FilesError::VanillaUnreadable {
+                    path: dlc.root().to_path_buf(),
+                    source: e,
                 })?;
                 self.loaded_dlcs.push(dlc);
                 add_loaded_dlc_root(label);
@@ -608,11 +459,7 @@ impl Fileset {
 
     pub fn exists(&self, key: &str) -> bool {
         let key = key.strip_prefix('/').unwrap_or(key);
-        let filepath = if Game::is_hoi4() && key.contains('\\') {
-            PathBuf::from(key.replace('\\', "/"))
-        } else {
-            PathBuf::from(key)
-        };
+        let filepath = PathBuf::from(key);
         self.filenames.contains(&filepath)
     }
 
@@ -659,15 +506,6 @@ impl Fileset {
         }
     }
 
-    #[cfg(feature = "ck3")] // vic3 happens not to use
-    pub fn verify_exists(&self, file: &Token) {
-        self.mark_used(&file.as_str().replace("//", "/"));
-        if !self.exists(file.as_str()) {
-            let msg = "referenced file does not exist";
-            report(ErrorKey::MissingFile, Item::File.severity()).msg(msg).loc(file).push();
-        }
-    }
-
     pub fn verify_exists_implied(&self, file: &str, t: &Token, max_sev: Severity) {
         self.mark_used(&file.replace("//", "/"));
         if !self.exists(file) {
@@ -704,30 +542,8 @@ impl Fileset {
             }
         }
 
-        let common_dirs = match Game::game() {
-            #[cfg(feature = "ck3")]
-            Game::Ck3 => crate::ck3::tables::misc::COMMON_DIRS,
-            #[cfg(feature = "vic3")]
-            Game::Vic3 => crate::vic3::tables::misc::COMMON_DIRS,
-            #[cfg(feature = "imperator")]
-            Game::Imperator => crate::imperator::tables::misc::COMMON_DIRS,
-            #[cfg(feature = "eu5")]
-            Game::Eu5 => crate::eu5::tables::misc::COMMON_DIRS,
-            #[cfg(feature = "hoi4")]
-            Game::Hoi4 => crate::hoi4::tables::misc::COMMON_DIRS,
-        };
-        let common_subdirs_ok = match Game::game() {
-            #[cfg(feature = "ck3")]
-            Game::Ck3 => crate::ck3::tables::misc::COMMON_SUBDIRS_OK,
-            #[cfg(feature = "vic3")]
-            Game::Vic3 => crate::vic3::tables::misc::COMMON_SUBDIRS_OK,
-            #[cfg(feature = "imperator")]
-            Game::Imperator => crate::imperator::tables::misc::COMMON_SUBDIRS_OK,
-            #[cfg(feature = "eu5")]
-            Game::Eu5 => crate::eu5::tables::misc::COMMON_SUBDIRS_OK,
-            #[cfg(feature = "hoi4")]
-            Game::Hoi4 => crate::hoi4::tables::misc::COMMON_SUBDIRS_OK,
-        };
+        let common_dirs = crate::vic3::tables::misc::COMMON_DIRS;
+        let common_subdirs_ok = crate::vic3::tables::misc::COMMON_SUBDIRS_OK;
         // Check the files in directories in common/ to make sure they are in known directories
         let mut warned: Vec<&Path> = Vec::new();
         'outer: for entry in &self.ordered_files {
@@ -736,14 +552,6 @@ impl Fileset {
             }
             if entry.path == OsStr::new("common/achievement_groups.txt") {
                 continue;
-            }
-            #[cfg(feature = "hoi4")]
-            if Game::is_hoi4() {
-                for valid in crate::hoi4::tables::misc::COMMON_FILES {
-                    if <&str as AsRef<Path>>::as_ref(valid) == entry.path {
-                        continue 'outer;
-                    }
-                }
             }
             let dirname = entry.path.parent().unwrap();
             if warned.contains(&dirname) {
@@ -779,36 +587,13 @@ impl Fileset {
             if entry.path.starts_with("common/scripted_values") {
                 let msg = "file should be in common/script_values/";
                 err(ErrorKey::Filename).msg(msg).loc(entry).push();
-            } else if (Game::is_ck3() || Game::is_imperator())
-                && entry.path.starts_with("common/on_actions")
-            {
-                let msg = "file should be in common/on_action/";
-                err(ErrorKey::Filename).msg(msg).loc(entry).push();
-            } else if (Game::is_vic3() || Game::is_hoi4())
-                && entry.path.starts_with("common/on_action")
-            {
+            } else if entry.path.starts_with("common/on_action") {
                 let msg = "file should be in common/on_actions/";
                 err(ErrorKey::Filename).msg(msg).loc(entry).push();
-            } else if Game::is_vic3() && entry.path.starts_with("common/modifiers") {
+            } else if entry.path.starts_with("common/modifiers") {
                 let msg = "file should be in common/static_modifiers since 1.7";
                 err(ErrorKey::Filename).msg(msg).loc(entry).push();
-            } else if Game::is_ck3() && entry.path.starts_with("common/vassal_contracts") {
-                let msg = "common/vassal_contracts was replaced with common/subject_contracts/contracts in 1.16";
-                err(ErrorKey::Filename).msg(msg).loc(entry).push();
-            } else if Game::is_ck3() && entry.path.starts_with("common/religion/holy_sites") {
-                let msg = "common/religion/holy_sites was renamed to common/religion/holy_site_types in 1.19";
-                err(ErrorKey::Filename).msg(msg).loc(entry).push();
-            } else if Game::is_ck3() && entry.path.starts_with("common/religion/religion_families")
-            {
-                let msg = "common/religion/religion_families was renamed to common/religion/religion_family_types in 1.19";
-                err(ErrorKey::Filename).msg(msg).loc(entry).push();
-            } else if Game::is_ck3() && entry.path.starts_with("common/religion/religions") {
-                let msg = "common/religion/religions was renamed to common/religion/religion_types in 1.19";
-                err(ErrorKey::Filename).msg(msg).loc(entry).push();
-            } else if Game::is_ck3() && entry.path.starts_with("common/religion/doctrines") {
-                let msg = "common/religion/doctrines was split to common/religion/doctrine_types and doctrine_group_types in 1.19";
-                err(ErrorKey::Filename).msg(msg).loc(entry).push();
-            } else if Game::is_vic3() && entry.path.starts_with("common/canals") {
+            } else if entry.path.starts_with("common/canals") {
                 let msg = "common/canals/ was merged into common/strait_definitions/";
                 err(ErrorKey::Filename).msg(msg).loc(entry).push();
             } else {
@@ -839,43 +624,6 @@ impl Fileset {
     }
 }
 
-#[cfg(any(feature = "ck3", feature = "imperator", feature = "hoi4"))]
-fn get_modfile(
-    label: &String,
-    config_path: &Path,
-    block: &Block,
-    paradox_dir: Option<&Path>,
-) -> Option<PathBuf> {
-    let mut path: Option<PathBuf> = None;
-    if let Some(modfile) = block.get_field_value("modfile") {
-        let modfile_path = fix_slashes_for_target_platform(
-            config_path
-                .parent()
-                .unwrap() // SAFETY: known to be for a file in a directory
-                .join(modfile.as_str()),
-        );
-        if modfile_path.exists() {
-            path = Some(modfile_path);
-        } else {
-            eprintln!("Could not find mod {label} at: {}", modfile_path.display());
-        }
-    }
-    if path.is_none()
-        && let Some(workshop_id) = block.get_field_value("workshop_id")
-    {
-        match paradox_dir {
-            Some(p) => {
-                path = Some(fix_slashes_for_target_platform(
-                    p.join(format!("mod/ugc_{workshop_id}.mod")),
-                ));
-            }
-            None => eprintln!("workshop_id defined, but could not find paradox directory"),
-        }
-    }
-    path
-}
-
-#[cfg(any(feature = "vic3", feature = "eu5"))]
 fn get_mod(
     label: &String,
     config_path: &Path,

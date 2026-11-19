@@ -2,7 +2,6 @@ use crate::block::Block;
 use crate::context::ScopeContext;
 use crate::db::{Db, DbKind};
 use crate::everything::Everything;
-use crate::game::GameFlags;
 use crate::item::{Item, ItemLoader};
 use crate::report::{ErrorKey, err};
 use crate::scopes::Scopes;
@@ -15,7 +14,7 @@ use crate::validator::Validator;
 pub struct Alert {}
 
 inventory::submit! {
-    ItemLoader::Normal(GameFlags::Vic3, Item::Alert, Alert::add)
+    ItemLoader::Normal(Item::Alert, Alert::add)
 }
 
 impl Alert {
@@ -78,7 +77,7 @@ impl DbKind for Alert {
 pub struct AlertGroup {}
 
 inventory::submit! {
-    ItemLoader::Normal(GameFlags::Vic3, Item::AlertGroup, AlertGroup::add)
+    ItemLoader::Normal(Item::AlertGroup, AlertGroup::add)
 }
 
 impl AlertGroup {

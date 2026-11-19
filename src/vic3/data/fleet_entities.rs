@@ -1,7 +1,6 @@
 use crate::block::Block;
 use crate::db::{Db, DbKind};
 use crate::everything::Everything;
-use crate::game::GameFlags;
 use crate::item::{Item, ItemLoader};
 use crate::report::{ErrorKey, warn};
 use crate::scopes::Scopes;
@@ -14,7 +13,7 @@ use crate::vic3::validate::validate_locators;
 pub struct FleetEntity {}
 
 inventory::submit! {
-    ItemLoader::Normal(GameFlags::Vic3, Item::FleetEntity, FleetEntity::add)
+    ItemLoader::Normal(Item::FleetEntity, FleetEntity::add)
 }
 
 impl FleetEntity {

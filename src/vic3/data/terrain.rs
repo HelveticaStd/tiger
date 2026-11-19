@@ -2,7 +2,6 @@ use crate::block::{BV, Block};
 use crate::context::ScopeContext;
 use crate::db::{Db, DbKind};
 use crate::everything::Everything;
-use crate::game::GameFlags;
 use crate::item::{Item, ItemLoader, LoadAsFile, Recursive};
 use crate::modif::validate_modifs;
 use crate::pdxfile::PdxEncoding;
@@ -18,7 +17,7 @@ use crate::vic3::tables::misc::TERRAIN_KEYS;
 pub struct Terrain {}
 
 inventory::submit! {
-    ItemLoader::Normal(GameFlags::Vic3, Item::Terrain, Terrain::add)
+    ItemLoader::Normal(Item::Terrain, Terrain::add)
 }
 
 impl Terrain {
@@ -73,7 +72,7 @@ impl DbKind for Terrain {
 pub struct TerrainLabel {}
 
 inventory::submit! {
-    ItemLoader::Normal(GameFlags::Vic3, Item::TerrainLabel, TerrainLabel::add)
+    ItemLoader::Normal(Item::TerrainLabel, TerrainLabel::add)
 }
 
 impl TerrainLabel {
@@ -105,7 +104,7 @@ impl DbKind for TerrainLabel {
 pub struct TerrainManipulator {}
 
 inventory::submit! {
-    ItemLoader::Normal(GameFlags::Vic3, Item::TerrainManipulator, TerrainManipulator::add)
+    ItemLoader::Normal(Item::TerrainManipulator, TerrainManipulator::add)
 }
 
 impl TerrainManipulator {
@@ -147,7 +146,7 @@ impl DbKind for TerrainManipulator {
 pub struct TerrainMaterial {}
 
 inventory::submit! {
-    ItemLoader::Full(GameFlags::Vic3, Item::TerrainMaterial, PdxEncoding::Utf8OptionalBom, ".settings", LoadAsFile::Yes, Recursive::No, TerrainMaterial::add)
+    ItemLoader::Full(Item::TerrainMaterial, PdxEncoding::Utf8OptionalBom, ".settings", LoadAsFile::Yes, Recursive::No, TerrainMaterial::add)
 }
 
 impl TerrainMaterial {

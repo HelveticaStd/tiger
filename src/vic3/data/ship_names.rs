@@ -1,7 +1,6 @@
 use crate::block::Block;
 use crate::db::{Db, DbKind};
 use crate::everything::Everything;
-use crate::game::GameFlags;
 use crate::item::{Item, ItemLoader};
 use crate::scopes::Scopes;
 use crate::token::Token;
@@ -12,7 +11,7 @@ use crate::validator::Validator;
 pub struct ShipNameDefinition {}
 
 inventory::submit! {
-    ItemLoader::Normal(GameFlags::Vic3, Item::ShipNameDefinition, ShipNameDefinition::add)
+    ItemLoader::Normal(Item::ShipNameDefinition, ShipNameDefinition::add)
 }
 
 impl ShipNameDefinition {

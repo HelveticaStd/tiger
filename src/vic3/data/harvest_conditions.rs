@@ -2,7 +2,6 @@ use crate::block::Block;
 use crate::context::ScopeContext;
 use crate::db::{Db, DbKind};
 use crate::everything::Everything;
-use crate::game::GameFlags;
 use crate::item::{Item, ItemLoader};
 use crate::modif::validate_modifs;
 use crate::scopes::Scopes;
@@ -17,7 +16,7 @@ use crate::vic3::tables::modifs::maybe_warn_modifiable_capitalization;
 pub struct HarvestConditionType {}
 
 inventory::submit! {
-    ItemLoader::Normal(GameFlags::Vic3, Item::HarvestConditionType, HarvestConditionType::add)
+    ItemLoader::Normal(Item::HarvestConditionType, HarvestConditionType::add)
 }
 
 impl HarvestConditionType {

@@ -1,7 +1,6 @@
 use crate::block::Block;
 use crate::db::{Db, DbKind};
 use crate::everything::Everything;
-use crate::game::GameFlags;
 use crate::item::{Item, ItemLoader};
 use crate::modif::validate_modifs;
 use crate::scopes::Scopes;
@@ -15,10 +14,10 @@ pub struct ShipModification {}
 pub struct ShipModificationSlot {}
 
 inventory::submit! {
-    ItemLoader::Normal(GameFlags::Vic3, Item::ShipModification, ShipModification::add)
+    ItemLoader::Normal(Item::ShipModification, ShipModification::add)
 }
 inventory::submit! {
-    ItemLoader::Normal(GameFlags::Vic3, Item::ShipModificationSlot, ShipModificationSlot::add)
+    ItemLoader::Normal(Item::ShipModificationSlot, ShipModificationSlot::add)
 }
 
 impl ShipModification {

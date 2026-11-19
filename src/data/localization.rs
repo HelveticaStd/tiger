@@ -5,7 +5,6 @@ use std::cmp::Ordering;
 use std::collections::hash_map::Entry;
 use std::ffi::OsStr;
 use std::fs::read_to_string;
-#[cfg(any(feature = "ck3", feature = "vic3", feature = "imperator"))]
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
@@ -14,7 +13,6 @@ use std::sync::atomic::Ordering::Relaxed;
 
 use bitvec::order::Lsb0;
 use bitvec::{BitArr, bitarr};
-#[cfg(any(feature = "ck3", feature = "vic3", feature = "imperator"))]
 use murmur3::murmur3_32;
 use rayon::iter::{IntoParallelRefIterator, ParallelIterator};
 use rayon::scope;
@@ -22,23 +20,13 @@ use strum::{EnumCount, IntoEnumIterator};
 use strum_macros::{Display, EnumCount, EnumIter, EnumString, FromRepr, IntoStaticStr};
 
 use crate::block::Block;
-#[cfg(feature = "ck3")]
-use crate::ck3::tables::localization::{BUILTIN_MACROS_CK3, COMPLEX_TOOLTIPS_CK3};
 use crate::context::ScopeContext;
 use crate::datacontext::DataContext;
 use crate::datatype::{CodeChain, Datatype, validate_datatypes};
-#[cfg(feature = "eu5")]
-use crate::eu5::tables::localization::BUILTIN_MACROS_EU5;
 use crate::everything::Everything;
 use crate::fileset::{FileEntry, FileHandler, FileKind};
-use crate::game::Game;
-#[cfg(any(feature = "ck3", feature = "vic3", feature = "imperator"))]
 use crate::helpers::TigerHashMapExt;
 use crate::helpers::{TigerHashMap, dup_error, identical_override_untidy, stringify_list};
-#[cfg(feature = "hoi4")]
-use crate::hoi4::tables::localization::BUILTIN_MACROS_HOI4;
-#[cfg(feature = "imperator")]
-use crate::imperator::tables::localization::BUILTIN_MACROS_IMPERATOR;
 use crate::item::{Item, ItemExt};
 use crate::macros::{MACRO_MAP, MacroMapIndex};
 use crate::parse::ParserMemory;
@@ -46,7 +34,6 @@ use crate::parse::localization::{ValueParser, parse_loca};
 use crate::report::{ErrorKey, Severity, err, report, tips, warn};
 use crate::scopes::Scopes;
 use crate::token::Token;
-#[cfg(feature = "vic3")]
 use crate::vic3::tables::localization::BUILTIN_MACROS_VIC3;
 
 #[derive(Debug)]
@@ -80,7 +67,6 @@ pub struct Localization {
 }
 
 /// List of languages that are supported by the game engine.
-// LAST UPDATED CK3 VERSION 1.15.0
 // LAST UPDATED VIC3 VERSION 1.7.6
 #[derive(
     Debug,
@@ -103,16 +89,11 @@ pub enum Language {
     French,
     German,
     Russian,
-    #[cfg(any(feature = "ck3", feature = "vic3", feature = "eu5"))]
     Korean,
     SimpChinese,
-    #[cfg(any(feature = "vic3", feature = "hoi4", feature = "eu5"))]
     BrazPor,
-    #[cfg(any(feature = "ck3", feature = "vic3", feature = "hoi4", feature = "eu5"))]
     Japanese,
-    #[cfg(any(feature = "ck3", feature = "vic3", feature = "hoi4", feature = "eu5"))]
     Polish,
-    #[cfg(any(feature = "vic3", feature = "eu5"))]
     Turkish,
 }
 
@@ -139,18 +120,7 @@ impl Language {
 // TODO: maybe make the list more specific about which keys can contain which builtins
 fn is_builtin_macro<S: Borrow<str>>(s: S) -> bool {
     let s = s.borrow();
-    match Game::game() {
-        #[cfg(feature = "ck3")]
-        Game::Ck3 => BUILTIN_MACROS_CK3.contains(&s),
-        #[cfg(feature = "vic3")]
-        Game::Vic3 => BUILTIN_MACROS_VIC3.contains(&s),
-        #[cfg(feature = "imperator")]
-        Game::Imperator => BUILTIN_MACROS_IMPERATOR.contains(&s),
-        #[cfg(feature = "eu5")]
-        Game::Eu5 => BUILTIN_MACROS_EU5.contains(&s),
-        #[cfg(feature = "hoi4")]
-        Game::Hoi4 => BUILTIN_MACROS_HOI4.contains(&s),
-    }
+    BUILTIN_MACROS_VIC3.contains(&s)
 }
 
 /// One parsed key: value line from the localization values.
@@ -266,18 +236,15 @@ pub enum LocaValue {
     // at those.
     Macro(Vec<MacroValue>),
     Concat(Vec<LocaValue>),
-    #[allow(dead_code)] // the Token is only used for ck3
     Text(Token),
     Markup,
     MarkupEnd,
     Tooltip(Token),
-    // Tag, key, value. Tag can influence how tooltip is looked up. If tag is `GAME_TRAIT`,
-    // tooltip is a trait name and value is a character id. Any of the tokens may be a datatype
-    // expression, which is passed through unparsed here.
-    // The value is not stored in the enum because we don't validate it.
+    // Tag, key, value. Only the key is stored, because we don't validate the others. Any of the
+    // tokens may be a datatype expression, which is passed through unparsed here.
     // TODO: instead of Token here, maybe need Box<LocaValue> or a Vec<LocaValue>, or maybe a type
     // that's specifically "Token or CodeChain"
-    ComplexTooltip(Box<Token>, Token),
+    ComplexTooltip(Token),
     // The optional token is the formatting
     Code(CodeChain, Option<Token>),
     Icon(Token),
@@ -320,8 +287,7 @@ impl Localization {
     }
 
     // Undocumented; the hash algorithm was revealed by inspecting error.log and reverse
-    // engineering of CK3 binary through magic numbers. CK3 and VIC3 are supported.
-    #[cfg(any(feature = "ck3", feature = "vic3", feature = "imperator"))]
+    // engineering of the game binary through magic numbers.
     fn all_collision_keys(&self, lang: Language) -> TigerHashMap<u32, Vec<&LocaEntry>> {
         let loca_hashes: Vec<_> = self.locas[lang]
             .par_iter()
@@ -356,51 +322,6 @@ impl Localization {
                 .loc(token)
                 .push();
         }
-    }
-
-    #[cfg(feature = "ck3")]
-    pub fn verify_name_exists(&self, name: &Token, max_sev: Severity) {
-        if name.as_str().is_empty() {
-            report(ErrorKey::MissingLocalization, Severity::Warning.at_most(max_sev))
-                .msg("empty name")
-                .loc(name)
-                .push();
-            return;
-        }
-
-        let langs_missing = self.mark_used_return_missing(name.as_str());
-        if !langs_missing.is_empty() {
-            // It's merely untidy if the name is only missing in latin-script languages and the
-            // name doesn't have indicators that it really needs to be localized (such as underscores
-            // or extra uppercase letters). In all other cases it's a warning.
-            //
-            // TODO: this logic assumes the input name is in English and it doesn't consider for example
-            // a Russian mod that only supports Russian localization and has names in Cyrillic.
-            let sev = if only_latin_script(&langs_missing)
-                && !name.as_str().contains('_')
-                && normal_capitalization_for_name(name.as_str())
-            {
-                Severity::Untidy
-            } else {
-                Severity::Warning
-            };
-
-            let msg =
-                format!("missing {} localization for name {name}", stringify_list(&langs_missing));
-            report(ErrorKey::MissingLocalization, sev.at_most(max_sev))
-                .strong()
-                .msg(msg)
-                .loc(name)
-                .push();
-        }
-    }
-
-    #[allow(dead_code)]
-    pub fn exists_lang(&self, key: &str, lang: Language) -> bool {
-        if !self.locas[lang].contains_key(key) {
-            return false;
-        }
-        true
     }
 
     pub fn verify_exists_lang(&self, token: &Token, lang: Option<Language>) {
@@ -445,7 +366,7 @@ impl Localization {
     }
 
     /// Marks a localization key as used for one language.
-    /// Returns whether the key exists for this language (same as [`Localization::exists_lang`]).
+    /// Returns whether the key exists for this language.
     fn mark_used_lang_return_exists(&self, key: &str, lang: Language) -> bool {
         if let Some(entry) = self.locas[lang].get(key) {
             entry.used.store(true, Relaxed);
@@ -454,7 +375,6 @@ impl Localization {
         false
     }
 
-    #[allow(dead_code)]
     pub fn suggest(&self, key: &str, token: &Token) {
         if key.is_empty() {
             return;
@@ -476,23 +396,6 @@ impl Localization {
         }
     }
 
-    /// Return whether any language uses the given macro in its loca entry for this key.
-    /// Only a macro at the top level of this entry counts; ones hidden recursively in
-    /// other macros do not.
-    #[allow(dead_code)]
-    pub fn uses_macro(&self, key: &str, look_for: &str) -> bool {
-        let look_for = format!("${look_for}$");
-        for lang in self.iter_lang() {
-            if let Some(entry) = self.locas[lang].get(key)
-                && let Some(orig) = &entry.orig
-                && orig.as_str().contains(&look_for)
-            {
-                return true;
-            }
-        }
-        false
-    }
-
     // Does every `[concept|E]` reference have a defined game concept?
     // Does every other `[code]` block have valid promotes and functions?
     // Does every $key$ in a macro have a corresponding loca key or named scope?
@@ -511,19 +414,6 @@ impl Localization {
             }
             // TODO: validate the formatting codes
             LocaValue::Code(chain, format) => {
-                // |E is the formatting used for game concepts in ck3
-                #[cfg(feature = "ck3")]
-                if Game::is_ck3()
-                    && let Some(format) = format
-                    && (format.as_str().contains('E') || format.as_str().contains('e'))
-                    && let Some(name) = chain.as_gameconcept()
-                {
-                    if !is_builtin_macro(name) {
-                        data.verify_exists(Item::GameConcept, name);
-                    }
-                    return;
-                }
-
                 // TODO: datatype is not really Unknown here, it should be a CString or CFixedPoint or some kind of number.
                 // But we can't express that yet.
                 validate_datatypes(
@@ -539,80 +429,26 @@ impl Localization {
             }
             LocaValue::Tooltip(token) => {
                 // TODO: should this be validated with validate_localization_sc ? (remember to avoid infinite loops)
-                if !(Game::is_vic3() && token.is("BREAKDOWN_TAG")) {
+                if !(token.is("BREAKDOWN_TAG")) {
                     data.localization.verify_exists_lang(token, Some(lang));
                 }
             }
-            #[allow(unused_variables)] // tag only used by ck3
-            LocaValue::ComplexTooltip(tag, token) => {
+            LocaValue::ComplexTooltip(token) => {
                 // TODO: if any of the three are datatype expressions, validate them.
-                #[cfg(feature = "ck3")]
-                if Game::is_ck3() && !token.starts_with("[") && !is_builtin_macro(token) {
-                    match COMPLEX_TOOLTIPS_CK3.get(&*tag.as_str().to_lowercase()).copied() {
-                        None => {
-                            // TODO: should this be validated with validate_localization_sc ? (remember to avoid infinite loops)
-                            data.localization.verify_exists_lang(token, Some(lang));
-                        }
-                        Some(None) => (), // token is a runtime id
-                        Some(Some(itype)) => data.verify_exists(itype, token),
-                    }
-                }
-                #[cfg(feature = "vic3")]
-                if Game::is_vic3() && !token.starts_with("[") && !is_builtin_macro(token) {
+                if !token.starts_with("[") && !is_builtin_macro(token) {
                     data.localization.verify_exists_lang(token, Some(lang));
                 }
-                // TODO: - imperator -
             }
             LocaValue::Icon(token) => {
                 if !is_builtin_macro(token) && !token.is("ICONKEY_icon") && !token.is("KEY_icon") {
                     data.verify_exists(Item::TextIcon, token);
                 }
             }
-            #[allow(unused_variables)]
-            LocaValue::Flag(token) => {
+            LocaValue::Flag(_) => {
                 // TODO: Instead of this awkward 'contains TAG' heuristic, mark macros in the text
                 // somehow.
-                #[cfg(feature = "hoi4")]
-                if !is_builtin_macro(token) && !token.as_str().contains("TAG") {
-                    data.verify_exists(Item::CountryTag, token);
-                    let pathname = format!("gfx/flags/{token}.tga");
-                    data.verify_exists_implied(Item::File, &pathname, token);
-                }
             }
             _ => (),
-        }
-    }
-
-    #[cfg(feature = "ck3")]
-    pub fn verify_key_has_options(&self, loca: &str, key: &Token, n: i64, prefix: &str) {
-        for lang in self.iter_lang() {
-            if let Some(entry) = self.locas[lang].get(loca) {
-                if let Some(ref orig) = entry.orig {
-                    for i in 1..=n {
-                        let find = format!("${prefix}{i}$");
-                        let find2 = format!("${prefix}{i}|");
-                        if !orig.as_str().contains(&find) && !orig.as_str().contains(&find2) {
-                            warn(ErrorKey::Validation)
-                                .msg(format!("localization is missing {find}"))
-                                .loc(key)
-                                .loc_msg(&entry.key, "here")
-                                .push();
-                        }
-                    }
-                    let find = format!("${prefix}{}$", n + 1);
-                    let find2 = format!("${prefix}{}|", n + 1);
-                    if orig.as_str().contains(&find) && !orig.as_str().contains(&find2) {
-                        warn(ErrorKey::Validation)
-                            .msg("localization has too many options")
-                            .loc(key)
-                            .loc_msg(&entry.key, "here")
-                            .push();
-                    }
-                } else if n > 0 {
-                    let msg = format!("localization is missing ${prefix}1$");
-                    warn(ErrorKey::Validation).msg(msg).loc(key).loc_msg(&entry.key, "here").push();
-                }
-            }
         }
     }
 
@@ -648,7 +484,6 @@ impl Localization {
         }
     }
 
-    #[cfg(any(feature = "ck3", feature = "vic3", feature = "imperator"))]
     fn check_collisions(&self, lang: Language) {
         for (k, v) in self.all_collision_keys(lang) {
             let mut rep = report(ErrorKey::LocalizationKeyCollision, Severity::Error)
@@ -668,12 +503,10 @@ impl Localization {
 
     // This is in pass2 to make sure all `validated` entries have been marked.
     pub fn validate_pass2(&self, data: &Everything) {
-        #[allow(unused_variables)]
         scope(|s| {
             for lang in self.iter_lang() {
                 let loca = &self.locas[lang];
                 // Check localization key collisions
-                #[cfg(any(feature = "ck3", feature = "vic3", feature = "imperator"))]
                 s.spawn(move |_| self.check_collisions(lang));
 
                 // Collect and sort the entries before looping, to create more stable output
@@ -723,27 +556,6 @@ impl Localization {
             }
         }
     }
-
-    #[cfg(feature = "ck3")]
-    pub fn check_pod_loca(&self, data: &Everything) {
-        for lang in self.iter_lang() {
-            for key in data.database.iter_keys(Item::PerkTree) {
-                let loca = format!("{key}_name");
-                if let Some(entry) = self.locas[lang].get(loca.as_str())
-                    && let LocaValue::Text(token) = &entry.value
-                {
-                    if token.as_str().ends_with("_visible") {
-                        data.verify_exists(Item::ScriptedGui, token);
-                        data.verify_exists(Item::Localization, token);
-                    }
-                    continue;
-                }
-                let msg = format!("missing loca `{key}_name: \"{key}_visible\"`");
-                let info = "this is needed for the `window_character_lifestyle.gui` code";
-                err(ErrorKey::PrincesOfDarkness).msg(msg).info(info).loc(key).push();
-            }
-        }
-    }
 }
 
 impl FileHandler<(Language, Vec<LocaEntry>)> for Localization {
@@ -774,7 +586,7 @@ impl FileHandler<(Language, Vec<LocaEntry>)> for Localization {
     }
 
     fn subpath(&self) -> PathBuf {
-        if Game::is_hoi4() { PathBuf::from("localisation") } else { PathBuf::from("localization") }
+        PathBuf::from("localization")
     }
 
     fn load_file(
@@ -835,7 +647,7 @@ impl FileHandler<(Language, Vec<LocaEntry>)> for Localization {
         let (filelang, vec) = loaded;
         let hash = &mut self.locas[filelang];
         if hash.is_empty() {
-            // empirically ~290k for each lang of ck3
+            // empirically ~290k for each lang in a large game
             hash.reserve(300_000);
         }
 
@@ -887,99 +699,4 @@ fn is_replace_path(path: &Path) -> bool {
         }
     }
     false
-}
-
-/// These are the languages in which it's reasonable to present an ascii name unchanged.
-#[cfg(feature = "ck3")]
-const LATIN_SCRIPT_LANGS: &[&str] =
-    &["english", "french", "german", "spanish", "braz_por", "polish", "turkish"];
-
-/// Return true iff `langs` only contains languages in which it's reasonable to present an ascii
-/// name unchanged.
-#[cfg(feature = "ck3")]
-fn only_latin_script(langs: &[&str]) -> bool {
-    langs.iter().all(|lang| LATIN_SCRIPT_LANGS.contains(lang))
-}
-
-/// Check that the string only has capital letters at the start or after a space or hyphen
-#[cfg(feature = "ck3")]
-fn normal_capitalization_for_name(name: &str) -> bool {
-    let mut expect_cap = true;
-    for ch in name.chars() {
-        if ch.is_uppercase() && !expect_cap {
-            return false;
-        }
-        expect_cap = ch == ' ' || ch == '-';
-    }
-    true
-}
-
-#[cfg(all(test, feature = "ck3"))]
-mod tests {
-    use super::*;
-    use crate::fileset::{FileKind, FileStage};
-    use crate::token::{Loc, Token};
-    use std::path::PathBuf;
-
-    #[test]
-    fn test_only_latin_script() {
-        let mut langs = vec!["english", "french", "german"];
-        assert!(only_latin_script(&langs));
-        langs.push("korean");
-        assert!(!only_latin_script(&langs));
-        langs.clear();
-        assert!(only_latin_script(&langs));
-    }
-
-    #[test]
-    fn test_normal_capitalization_for_name() {
-        assert!(normal_capitalization_for_name("George"));
-        assert!(normal_capitalization_for_name("george"));
-        assert!(!normal_capitalization_for_name("BjOrn"));
-        assert!(normal_capitalization_for_name("Jean-Claude"));
-        assert!(normal_capitalization_for_name("Abu-l-Fadl al-Malik"));
-        assert!(normal_capitalization_for_name("Abu Abdallah Muhammad"));
-        assert!(!normal_capitalization_for_name("AbuAbdallahMuhammad"));
-    }
-
-    #[test]
-    fn test_collision_detection() {
-        // build a localization database containing known colliding keys
-        let mut loc = Localization::default();
-        let lang = Language::English;
-        // dummy location for tokens
-        let dummy_loc =
-            Loc::for_file(PathBuf::new(), FileStage::NoStage, FileKind::Mod, PathBuf::new());
-
-        let pairs = [
-            // CK3 examples
-            ("Mallobald", "laamp_base_contract_schemes.2541.e.tt.employer_has_trait.paranoid"),
-            ("dynn_Hkeng", "debug_min_popular_opinion_modifier"),
-            ("b_hinggan_adj", "grand_wedding_completed_guest"),
-            // Imperator examples
-            ("carthage_mission_trade_metropolis_west", "me_diadochi_empire_events.316.at"),
-            ("Azdumani", "me_patauion_02.43.b_tt"),
-            ("PROV7234_hellenic", "me_kush_15_desc"),
-        ];
-
-        for &(k1, k2) in &pairs {
-            let t1 = Token::from_static_str(k1, dummy_loc);
-            let t2 = Token::from_static_str(k2, dummy_loc);
-            let e1 = LocaEntry::new(t1.clone(), LocaValue::Text(t1.clone()), None);
-            let e2 = LocaEntry::new(t2.clone(), LocaValue::Text(t2.clone()), None);
-            loc.locas[lang].insert(k1, e1);
-            loc.locas[lang].insert(k2, e2);
-        }
-
-        let collisions = loc.all_collision_keys(lang);
-        for &(k1, k2) in &pairs {
-            assert!(
-                collisions.values().any(|vec| {
-                    vec.iter().any(|e| e.key.as_str() == k1)
-                        && vec.iter().any(|e| e.key.as_str() == k2)
-                }),
-                "expected collision between {k1} and {k2}"
-            );
-        }
-    }
 }

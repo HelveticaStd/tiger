@@ -3,7 +3,6 @@ use crate::context::ScopeContext;
 use crate::db::{Db, DbKind};
 use crate::desc::validate_desc;
 use crate::everything::Everything;
-use crate::game::GameFlags;
 use crate::item::{Item, ItemLoader};
 use crate::modif::validate_modifs;
 use crate::scopes::Scopes;
@@ -16,7 +15,7 @@ use crate::vic3::tables::modifs::maybe_warn_modifiable_capitalization;
 pub struct Institution {}
 
 inventory::submit! {
-    ItemLoader::Normal(GameFlags::Vic3, Item::Institution, Institution::add)
+    ItemLoader::Normal(Item::Institution, Institution::add)
 }
 
 impl Institution {

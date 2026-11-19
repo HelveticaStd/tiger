@@ -2,7 +2,6 @@ use crate::block::Block;
 use crate::context::ScopeContext;
 use crate::db::{Db, DbKind};
 use crate::everything::Everything;
-use crate::game::GameFlags;
 use crate::item::{Item, ItemLoader};
 use crate::modif::validate_modifs;
 use crate::scopes::Scopes;
@@ -15,7 +14,7 @@ use crate::vic3::modif::ModifKinds;
 pub struct PowerBlocCoaPiece {}
 
 inventory::submit! {
-    ItemLoader::Normal(GameFlags::Vic3, Item::PowerBlocCoaPiece, PowerBlocCoaPiece::add)
+    ItemLoader::Normal(Item::PowerBlocCoaPiece, PowerBlocCoaPiece::add)
 }
 
 impl PowerBlocCoaPiece {
@@ -41,7 +40,7 @@ impl DbKind for PowerBlocCoaPiece {
 pub struct PowerBlocMapTexture {}
 
 inventory::submit! {
-    ItemLoader::Normal(GameFlags::Vic3, Item::PowerBlocMapTexture, PowerBlocMapTexture::add)
+    ItemLoader::Normal(Item::PowerBlocMapTexture, PowerBlocMapTexture::add)
 }
 
 impl PowerBlocMapTexture {
@@ -65,7 +64,7 @@ impl DbKind for PowerBlocMapTexture {
 pub struct PowerBlocIdentity {}
 
 inventory::submit! {
-    ItemLoader::Normal(GameFlags::Vic3, Item::PowerBlocIdentity, PowerBlocIdentity::add)
+    ItemLoader::Normal(Item::PowerBlocIdentity, PowerBlocIdentity::add)
 }
 
 impl PowerBlocIdentity {
@@ -128,7 +127,7 @@ impl DbKind for PowerBlocIdentity {
 pub struct PowerBlocName {}
 
 inventory::submit! {
-    ItemLoader::Normal(GameFlags::Vic3, Item::PowerBlocName, PowerBlocName::add)
+    ItemLoader::Normal(Item::PowerBlocName, PowerBlocName::add)
 }
 
 impl PowerBlocName {

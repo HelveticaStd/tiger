@@ -1,17 +1,13 @@
-//! Special validator for the `rivers.png/bmp` file.
+//! Special validator for the `rivers.png` file.
 //!
-//! The `rivers.png/bmp` file has detailed requirements for its image format and the layout of every pixel.
+//! The `rivers.png` file has detailed requirements for its image format and the layout of every pixel.
 
 use std::fs;
 use std::ops::{RangeInclusive, RangeToInclusive};
 use std::path::PathBuf;
 
-#[cfg(feature = "jomini")]
 use png::{ColorType, Decoder};
-#[cfg(feature = "hoi4")]
-use tinybmp::{Bpp, CompressionMethod, RawBmp};
 
-use crate::Game;
 use crate::everything::Everything;
 use crate::fileset::{FileEntry, FileHandler};
 use crate::helpers::{TigerHashMap, TigerHashSet};
@@ -20,19 +16,19 @@ use crate::report::{ErrorKey, err, warn, will_maybe_log};
 
 #[inline]
 fn river_image_path() -> &'static str {
-    // TODO: for Imperator, CK3 and Vic3, instead of hardcoded rivers.png file name, get it from map_data/default.map
-    if Game::is_hoi4() { "map/rivers.bmp" } else { "map_data/rivers.png" }
+    // TODO: instead of hardcoded rivers.png file name, get it from map_data/default.map
+    "map_data/rivers.png"
 }
 
-/// The `rivers.png/bmp` has an indexed palette where the colors don't matter, only the index values
+/// The `rivers.png` has an indexed palette where the colors don't matter, only the index values
 /// used in the pixels matter. Pixels that are not among the values defined here are ignored when
-/// the game processes the `rivers.png/bmp`.
+/// the game processes the `rivers.png`.
 struct RiverPixels {}
 impl RiverPixels {
     /// Normal rivers of various widths (usually blue through greenish).
-    /// They are still all one pixel wide in the `rivers.png/bmp`; this just controls how they are painted on the map.
+    /// They are still all one pixel wide in the `rivers.png`; this just controls how they are painted on the map.
     /// River pixels must be adjacent to each other horizontally or vertically; together they form river segments.
-    /// River widths go up to 15 even though the vanilla maps only use up to 11 (confirmed for CK3 and Hoi4).
+    /// River widths go up to 15 even though the vanilla maps only use up to 11 (confirmed for other Paradox games).
     const NORMAL: RangeInclusive<u8> = (RiverPixels::FIRST_NORMAL..=RiverPixels::LAST_NORMAL);
     const FIRST_NORMAL: u8 = 3;
     const LAST_NORMAL: u8 = 15;
@@ -60,8 +56,7 @@ pub struct Rivers {
 
 impl Rivers {
     pub fn handle_image(&mut self, loaded: &[u8], entry: &FileEntry) {
-        #[cfg(feature = "jomini")]
-        if Game::is_jomini() {
+        {
             let decoder = Decoder::new(std::io::Cursor::new(loaded));
             let mut reader = match decoder.read_info() {
                 Ok(r) => r,
@@ -111,48 +106,6 @@ impl Rivers {
                 let msg = "image frame did not match image info";
                 err(ErrorKey::ImageFormat).msg(msg).loc(entry).push();
             }
-        }
-
-        #[cfg(feature = "hoi4")]
-        #[allow(clippy::cast_possible_truncation)]
-        if Game::is_hoi4() {
-            let bmp = match RawBmp::from_slice(loaded) {
-                Ok(b) => b,
-                Err(e) => {
-                    err(ErrorKey::ImageFormat)
-                        .msg(format!("image format error: {e:#?}"))
-                        .loc(entry)
-                        .push();
-                    return;
-                }
-            };
-
-            if loaded[14] != 40 {
-                let msg = "bitmap has wrong DIB header format, should be BITMAPINFOHEADER";
-                let info = "see https://hoi4.paradoxwikis.com/Map_modding#BMP_format";
-                err(ErrorKey::ImageFormat).msg(msg).info(info).loc(entry).push();
-                return;
-            }
-
-            let header = bmp.header();
-
-            if header.bpp != Bpp::Bits8 || header.compression_method != CompressionMethod::Rgb {
-                let msg =
-                    "image should be in indexed, uncompressed color format (with 8-bit palette)";
-                err(ErrorKey::ImageFormat).msg(msg).loc(entry).push();
-                return;
-            }
-
-            if bmp.color_table().is_none() {
-                let msg = "image must have an 8-bit palette";
-                err(ErrorKey::ImageFormat).msg(msg).loc(entry).push();
-                return;
-            }
-
-            self.width = header.image_size.width;
-            self.height = header.image_size.height;
-            // SAFETY: Known to be 8bpp
-            self.pixels = bmp.pixels().map(|p| p.color as u8).collect();
         }
     }
 

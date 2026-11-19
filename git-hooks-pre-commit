@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 set -e
 
 # This is the recommended pre-commit hook when developing tiger.
@@ -7,9 +7,7 @@ set -e
 # if an error is found.
 
 cargo fmt --check
-cargo clippy -p ck3-tiger
 cargo clippy -p vic3-tiger
-cargo clippy -p imperator-tiger
 cargo clippy -p utils
-cargo doc --features "ck3 vic3 imperator hoi4" --no-deps --document-private-items
+cargo doc --no-deps --document-private-items
 cargo +1.88 check

@@ -2,7 +2,6 @@ use crate::block::Block;
 use crate::context::ScopeContext;
 use crate::db::{Db, DbKind};
 use crate::everything::Everything;
-use crate::game::GameFlags;
 use crate::item::{Item, ItemLoader};
 use crate::report::{ErrorKey, warn};
 use crate::scopes::Scopes;
@@ -15,7 +14,7 @@ use crate::validator::Validator;
 pub struct PoliticalLobby {}
 
 inventory::submit! {
-    ItemLoader::Normal(GameFlags::Vic3, Item::PoliticalLobby, PoliticalLobby::add)
+    ItemLoader::Normal(Item::PoliticalLobby, PoliticalLobby::add)
 }
 
 impl PoliticalLobby {
@@ -103,7 +102,7 @@ impl DbKind for PoliticalLobby {
 pub struct PoliticalLobbyAppeasement {}
 
 inventory::submit! {
-    ItemLoader::Normal(GameFlags::Vic3, Item::PoliticalLobbyAppeasement, PoliticalLobbyAppeasement::add)
+    ItemLoader::Normal(Item::PoliticalLobbyAppeasement, PoliticalLobbyAppeasement::add)
 }
 
 impl PoliticalLobbyAppeasement {

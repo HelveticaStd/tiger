@@ -11,19 +11,12 @@ impl SpecialTokens {
         SpecialTokens { st: None }
     }
 
-    #[allow(dead_code)]
     pub fn empty() -> Self {
         SpecialTokens { st: Some(TigerHashSet::default()) }
     }
 
-    #[allow(dead_code)]
     pub fn iter(&self) -> impl Iterator<Item = &Token> {
         self.st.iter().flat_map(|set| set.iter().map(TokenIdentity::inner))
-    }
-
-    #[allow(dead_code)]
-    pub fn into_iter(self) -> impl IntoIterator<Item = Token> {
-        self.st.into_iter().flat_map(|set| set.into_iter().map(TokenIdentity::into_inner))
     }
 
     pub fn insert<T: Into<Token>>(&mut self, token: T) {

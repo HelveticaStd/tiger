@@ -7,7 +7,7 @@ pub const COMPANY_CATEGORIES: &[&str] = &[
 ];
 
 // LAST UPDATED VIC3 VERSION 1.12.2
-pub const DLC_FEATURES_VIC3: &[&str] = &[
+pub const DLC_FEATURES: &[&str] = &[
     "voice_of_the_people_content",
     "voice_of_the_people_preorder",
     "agitators",

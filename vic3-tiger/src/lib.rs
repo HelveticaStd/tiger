@@ -1,10 +1,23 @@
-use tiger_bin_shared::GameConsts;
+//! The `vic3-tiger` and `vic3-tiger-auto` applications, built on top of `tiger-lib`.
 
-pub const GAME_CONSTS: &GameConsts = &GameConsts {
-    name: "Victoria 3",
-    name_short: "Vic3",
-    version: "1.15.1 (Ivan-Chai)",
-    app_id: 529_340,
-    signature_file: "game/events/titanic_events.txt",
-    paradox_dir: "Victoria 3",
-};
+mod auto;
+mod gamedir;
+mod tiger;
+mod update;
+mod version;
+
+pub use auto::run as auto;
+pub use tiger::run as tiger;
+
+/// Full name of the game.
+const GAME_NAME: &str = "Victoria 3";
+/// Shortened name of the game.
+const GAME_NAME_SHORT: &str = "Vic3";
+/// Latest supported game version.
+const GAME_VERSION: &str = "1.15.1 (Ivan-Chai)";
+/// Steam app ID of the game.
+const APP_ID: u32 = 529_340;
+/// A file that should be present if this is the correct game directory.
+const SIGNATURE_FILE: &str = "game/events/titanic_events.txt";
+/// The directory under the Paradox Interactive directory for local files.
+const PARADOX_DIR: &str = "Victoria 3";

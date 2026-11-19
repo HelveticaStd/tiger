@@ -2,7 +2,6 @@ use crate::block::Block;
 use crate::context::ScopeContext;
 use crate::db::{Db, DbKind};
 use crate::everything::Everything;
-use crate::game::GameFlags;
 use crate::item::{Item, ItemLoader};
 use crate::modif::validate_modifs;
 use crate::scopes::Scopes;
@@ -21,13 +20,13 @@ pub struct DynamicCompanyName {}
 pub struct CompanyCharterType {}
 
 inventory::submit! {
-    ItemLoader::Normal(GameFlags::Vic3, Item::CompanyType, CompanyType::add)
+    ItemLoader::Normal(Item::CompanyType, CompanyType::add)
 }
 inventory::submit! {
-    ItemLoader::Normal(GameFlags::Vic3, Item::DynamicCompanyName, DynamicCompanyName::add)
+    ItemLoader::Normal(Item::DynamicCompanyName, DynamicCompanyName::add)
 }
 inventory::submit! {
-    ItemLoader::Normal(GameFlags::Vic3, Item::CompanyCharterType, CompanyCharterType::add)
+    ItemLoader::Normal(Item::CompanyCharterType, CompanyCharterType::add)
 }
 
 impl CompanyType {

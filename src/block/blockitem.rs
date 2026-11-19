@@ -34,7 +34,6 @@ impl BlockItem {
         if let BlockItem::Field(field) = self { Some(field) } else { None }
     }
 
-    #[allow(dead_code)]
     pub fn is_field(&self) -> bool {
         matches!(self, BlockItem::Field(_))
     }
@@ -63,7 +62,6 @@ impl BlockItem {
         }
     }
 
-    #[allow(dead_code)] // It's here for symmetry
     pub fn get_block(&self) -> Option<&Block> {
         if let BlockItem::Block(block) = self { Some(block) } else { None }
     }

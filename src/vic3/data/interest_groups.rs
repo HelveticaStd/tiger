@@ -2,7 +2,6 @@ use crate::block::Block;
 use crate::context::ScopeContext;
 use crate::db::{Db, DbKind};
 use crate::everything::Everything;
-use crate::game::GameFlags;
 use crate::item::{Item, ItemLoader};
 use crate::modif::validate_modifs;
 use crate::scopes::Scopes;
@@ -18,7 +17,7 @@ use crate::vic3::tables::modifs::maybe_warn_modifiable_capitalization;
 pub struct InterestGroup {}
 
 inventory::submit! {
-    ItemLoader::Normal(GameFlags::Vic3, Item::InterestGroup, InterestGroup::add)
+    ItemLoader::Normal(Item::InterestGroup, InterestGroup::add)
 }
 
 impl InterestGroup {
@@ -112,7 +111,7 @@ impl DbKind for InterestGroup {
 pub struct InterestGroupTrait {}
 
 inventory::submit! {
-    ItemLoader::Normal(GameFlags::Vic3, Item::InterestGroupTrait, InterestGroupTrait::add)
+    ItemLoader::Normal(Item::InterestGroupTrait, InterestGroupTrait::add)
 }
 
 impl InterestGroupTrait {

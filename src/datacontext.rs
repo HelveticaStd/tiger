@@ -17,7 +17,6 @@ impl DataContext {
         self.sgui_name = Some(name);
     }
 
-    #[allow(dead_code)]
     pub fn sgui_name(&self) -> Option<&Token> {
         self.sgui_name.as_ref()
     }

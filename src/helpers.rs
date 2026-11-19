@@ -5,13 +5,9 @@ use bimap::BiHashMap;
 use std::fmt::{Display, Formatter};
 use std::str::FromStr;
 
-use crate::game::Game;
 use crate::item::Item;
-#[cfg(any(feature = "vic3", feature = "eu5"))]
 use crate::report::err;
 use crate::report::{ErrorKey, tips, untidy, warn};
-#[cfg(feature = "hoi4")]
-use crate::scopes::Scopes;
 use crate::token::Token;
 
 pub type TigerHashMap<K, V> = HashMap<K, V>;
@@ -136,7 +132,6 @@ pub fn stringify_list(v: &[&str]) -> String {
 }
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
-#[cfg(feature = "jomini")]
 pub enum TriBool {
     True,
     False,
@@ -157,7 +152,6 @@ pub const BANNED_NAMES: &[&str] = &[
     "limit",
     "filter",
     "switch",
-    "take_hostage", // actually used by vanilla CK3
 ];
 
 pub(crate) type BiTigerHashMap<L, R> = BiHashMap<L, R, RandomState, RandomState>;
@@ -219,21 +213,6 @@ impl Display for ActionOrEvent {
     }
 }
 
-pub fn is_country_tag(part: &str) -> bool {
-    part.len() == 3 && part != "NOT" && part.chars().all(|c| c.is_ascii_uppercase())
-}
-
-#[cfg(feature = "hoi4")]
-pub fn expand_scopes_hoi4(mut scopes: Scopes) -> Scopes {
-    if scopes.contains(Scopes::Country) || scopes.contains(Scopes::State) {
-        scopes |= Scopes::CombinedCountryAndState;
-    }
-    if scopes.contains(Scopes::Country) || scopes.contains(Scopes::Character) {
-        scopes |= Scopes::CombinedCountryAndCharacter;
-    }
-    scopes
-}
-
 #[inline]
 pub fn snake_case_to_camel_case(s: &str) -> String {
     let mut temp_s = String::with_capacity(s.len());
@@ -280,125 +259,102 @@ pub fn limited_item_prefix_should_insert<'a, 'b, F>(
 where
     F: Fn(&'a str) -> Option<&'b Token>,
 {
-    if Game::is_vic3() || Game::is_eu5() {
-        #[allow(clippy::collapsible_else_if)]
-        #[cfg(any(feature = "vic3", feature = "eu5"))]
-        if let Some((prefix, name)) = key.split_once(':') {
-            let other = get_other(name.as_str());
-            match prefix.as_str() {
-                "INJECT" | "TRY_INJECT" | "INJECT_OR_CREATE" => {
-                    let msg = format!("cannot inject {itype}");
-                    err(ErrorKey::Prefixes).msg(msg).loc(prefix).push();
+    #[allow(clippy::collapsible_else_if)]
+    if let Some((prefix, name)) = key.split_once(':') {
+        let other = get_other(name.as_str());
+        match prefix.as_str() {
+            "INJECT" | "TRY_INJECT" | "INJECT_OR_CREATE" => {
+                let msg = format!("cannot inject {itype}");
+                err(ErrorKey::Prefixes).msg(msg).loc(prefix).push();
+            }
+            "REPLACE" => {
+                if other.is_some() {
+                    return Some(name);
                 }
-                "REPLACE" => {
-                    if other.is_some() {
-                        return Some(name);
-                    }
-                    let msg = "replacing a non-existing item";
-                    err(ErrorKey::Prefixes).msg(msg).loc(name).push();
-                }
-                "TRY_REPLACE" => {
-                    if other.is_some() {
-                        return Some(name);
-                    }
-                }
-                "REPLACE_OR_CREATE" => return Some(name),
-                _ => {
-                    let msg = format!("unknown prefix `{prefix}`");
-                    err(ErrorKey::Prefixes).msg(msg).loc(prefix).push();
+                let msg = "replacing a non-existing item";
+                err(ErrorKey::Prefixes).msg(msg).loc(name).push();
+            }
+            "TRY_REPLACE" => {
+                if other.is_some() {
+                    return Some(name);
                 }
             }
-        } else {
-            if let Some(other) = get_other(key.as_str()) {
-                let msg = format!("must have prefix such as `REPLACE:` to replace {itype}");
-                err(ErrorKey::Prefixes).msg(msg).loc(key).loc_msg(other, "original here").push();
-            } else {
-                return Some(key);
+            "REPLACE_OR_CREATE" => return Some(name),
+            _ => {
+                let msg = format!("unknown prefix `{prefix}`");
+                err(ErrorKey::Prefixes).msg(msg).loc(prefix).push();
             }
         }
     } else {
-        if let Some(other) = get_other(key.as_str())
-            && other.loc.kind >= key.loc.kind
-        {
-            dup_error(&key, other, &itype.to_string());
+        if let Some(other) = get_other(key.as_str()) {
+            let msg = format!("must have prefix such as `REPLACE:` to replace {itype}");
+            err(ErrorKey::Prefixes).msg(msg).loc(key).loc_msg(other, "original here").push();
+        } else {
+            return Some(key);
         }
-        return Some(key);
     }
     None
 }
 
 #[derive(Debug, Clone)]
-#[cfg(feature = "jomini")]
 pub enum PrefixShould {
     Insert(Token),
-    #[cfg(any(feature = "vic3", feature = "eu5"))]
     Inject(Token),
     Ignore,
 }
 
 /// Used for prefixed items other than effects, triggers, and modifiers.
-#[cfg(feature = "jomini")]
 pub fn item_prefix_should<'a, 'b, F>(itype: Item, key: &Token, get_other: F) -> PrefixShould
 where
     F: Fn(&'a str) -> Option<&'b Token>,
 {
-    if Game::is_vic3() || Game::is_eu5() {
-        #[allow(clippy::collapsible_else_if)]
-        #[cfg(any(feature = "vic3", feature = "eu5"))]
-        if let Some((prefix, name)) = key.split_once(':') {
-            let other = get_other(name.as_str());
-            match prefix.as_str() {
-                "INJECT" => {
-                    if other.is_some() {
-                        return PrefixShould::Inject(name);
-                    }
-                    let msg = "injecting into a non-existing item";
-                    err(ErrorKey::Prefixes).msg(msg).loc(name).push();
+    #[allow(clippy::collapsible_else_if)]
+    if let Some((prefix, name)) = key.split_once(':') {
+        let other = get_other(name.as_str());
+        match prefix.as_str() {
+            "INJECT" => {
+                if other.is_some() {
+                    return PrefixShould::Inject(name);
                 }
-                "REPLACE" => {
-                    if other.is_some() {
-                        return PrefixShould::Insert(name);
-                    }
-                    let msg = "replacing a non-existing item";
-                    err(ErrorKey::Prefixes).msg(msg).loc(name).push();
-                }
-                "TRY_INJECT" => {
-                    if other.is_some() {
-                        return PrefixShould::Inject(name);
-                    }
-                }
-                "TRY_REPLACE" => {
-                    if other.is_some() {
-                        return PrefixShould::Insert(name);
-                    }
-                }
-                "REPLACE_OR_CREATE" => return PrefixShould::Insert(name),
-                "INJECT_OR_CREATE" => {
-                    if other.is_some() {
-                        return PrefixShould::Inject(name);
-                    }
+                let msg = "injecting into a non-existing item";
+                err(ErrorKey::Prefixes).msg(msg).loc(name).push();
+            }
+            "REPLACE" => {
+                if other.is_some() {
                     return PrefixShould::Insert(name);
                 }
-                _ => {
-                    let msg = format!("unknown prefix `{prefix}`");
-                    err(ErrorKey::Prefixes).msg(msg).loc(prefix).push();
+                let msg = "replacing a non-existing item";
+                err(ErrorKey::Prefixes).msg(msg).loc(name).push();
+            }
+            "TRY_INJECT" => {
+                if other.is_some() {
+                    return PrefixShould::Inject(name);
                 }
             }
-        } else {
-            if let Some(other) = get_other(key.as_str()) {
-                let msg = format!("must have prefix such as `REPLACE:` to replace {itype}");
-                err(ErrorKey::Prefixes).msg(msg).loc(key).loc_msg(other, "original here").push();
-            } else {
-                return PrefixShould::Insert(key.clone());
+            "TRY_REPLACE" => {
+                if other.is_some() {
+                    return PrefixShould::Insert(name);
+                }
+            }
+            "REPLACE_OR_CREATE" => return PrefixShould::Insert(name),
+            "INJECT_OR_CREATE" => {
+                if other.is_some() {
+                    return PrefixShould::Inject(name);
+                }
+                return PrefixShould::Insert(name);
+            }
+            _ => {
+                let msg = format!("unknown prefix `{prefix}`");
+                err(ErrorKey::Prefixes).msg(msg).loc(prefix).push();
             }
         }
     } else {
-        if let Some(other) = get_other(key.as_str())
-            && other.loc.kind >= key.loc.kind
-        {
-            dup_error(key, other, &itype.to_string());
+        if let Some(other) = get_other(key.as_str()) {
+            let msg = format!("must have prefix such as `REPLACE:` to replace {itype}");
+            err(ErrorKey::Prefixes).msg(msg).loc(key).loc_msg(other, "original here").push();
+        } else {
+            return PrefixShould::Insert(key.clone());
         }
-        return PrefixShould::Insert(key.clone());
     }
     PrefixShould::Ignore
 }

@@ -1,11 +1,9 @@
 use crate::block::Block;
-#[cfg(feature = "vic3")]
 use crate::context::ScopeContext;
 use crate::datacontext::DataContext;
 use crate::datatype::Datatype;
 use crate::db::{Db, DbKind};
 use crate::everything::Everything;
-use crate::game::{Game, GameFlags};
 use crate::gui::validate_datatype_field;
 use crate::item::{Item, ItemLoader};
 use crate::scopes::Scopes;
@@ -17,7 +15,7 @@ use crate::validator::{Validator, ValueValidator};
 pub struct TutorialLesson {}
 
 inventory::submit! {
-    ItemLoader::Normal(GameFlags::Ck3.union(GameFlags::Vic3), Item::TutorialLesson, TutorialLesson::add)
+    ItemLoader::Normal(Item::TutorialLesson, TutorialLesson::add)
 }
 
 impl TutorialLesson {
@@ -41,7 +39,6 @@ impl DbKind for TutorialLesson {
         }
     }
 
-    #[allow(unused_variables)] // for `key` when not vic3
     fn validate(&self, key: &Token, block: &Block, data: &Everything) {
         let mut vd = Validator::new(block, data);
 
@@ -56,7 +53,6 @@ impl DbKind for TutorialLesson {
         vd.multi_field_value("gui_tag");
         // TODO: check that this is a widget name
         vd.field_value("highlight_widget");
-        // TODO: verify this works in CK3 too
         vd.field_validated_key("highlight_widget_dynamic_loc", |key, bv, data| {
             validate_datatype_field(
                 Datatype::Unknown,
@@ -67,7 +63,6 @@ impl DbKind for TutorialLesson {
                 false,
             );
         });
-        #[cfg(feature = "vic3")]
         {
             let mut sc = ScopeContext::new(Scopes::JournalEntry, key);
             vd.multi_field_target("highlight_target", &mut sc, Scopes::all());
@@ -93,7 +88,7 @@ pub struct TutorialLessonChain {
 }
 
 inventory::submit! {
-    ItemLoader::Normal(GameFlags::Ck3.union(GameFlags::Vic3), Item::TutorialLessonChain, TutorialLessonChain::add)
+    ItemLoader::Normal(Item::TutorialLessonChain, TutorialLessonChain::add)
 }
 
 impl TutorialLessonChain {
@@ -151,7 +146,6 @@ impl DbKind for TutorialLessonStep {
         vd.field_value("window_name");
         // TODO: check that this is a widget name
         vd.multi_field_value("highlight_widget");
-        // TODO: verify this works in CK3 too
         vd.field_validated_key("highlight_widget_dynamic_loc", |key, bv, data| {
             validate_datatype_field(
                 Datatype::Unknown,
@@ -162,7 +156,6 @@ impl DbKind for TutorialLessonStep {
                 false,
             );
         });
-        #[cfg(feature = "vic3")]
         {
             let mut sc = ScopeContext::new(Scopes::JournalEntry, key);
             vd.multi_field_target("highlight_target", &mut sc, Scopes::all());
@@ -202,23 +195,6 @@ impl DbKind for TutorialLessonStep {
             vd.ban_field("force_pause_game", || "gamestate tutorial chains");
             vd.ban_field("effect", || "gamestate tutorial chains");
         }
-
-        #[cfg(feature = "ck3")]
-        vd.field_validated_block("highlight_widget_with_index", |block, data| {
-            let mut vd = Validator::new(block, data);
-            vd.unknown_value_fields(|_, value| {
-                // TODO: validate key against widget names
-                let mut vvd = ValueValidator::new(value, data);
-                vvd.integer();
-            });
-        });
-        #[cfg(feature = "ck3")]
-        vd.field_validated_block("highlight_child_widget_of", |block, data| {
-            let mut vd = Validator::new(block, data);
-            vd.unknown_value_fields(|_, _| {
-                // TODO: validate key and value against widget names
-            });
-        });
     }
 }
 
@@ -238,14 +214,5 @@ fn validate_lesson_target(_key: &Token, mut vd: ValueValidator) {
 }
 
 fn game_tutorial_scope() -> Scopes {
-    match Game::game() {
-        #[cfg(feature = "ck3")]
-        Game::Ck3 => Scopes::Character,
-        #[cfg(feature = "vic3")]
-        Game::Vic3 => Scopes::Country,
-        #[cfg(feature = "imperator")]
-        Game::Imperator => unimplemented!(),
-        #[cfg(feature = "hoi4")]
-        Game::Hoi4 => unimplemented!(),
-    }
+    Scopes::Country
 }

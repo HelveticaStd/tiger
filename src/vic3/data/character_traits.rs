@@ -2,7 +2,6 @@ use crate::block::Block;
 use crate::context::ScopeContext;
 use crate::db::{Db, DbKind};
 use crate::everything::Everything;
-use crate::game::GameFlags;
 use crate::item::{Item, ItemLoader};
 use crate::modif::validate_modifs;
 use crate::scopes::Scopes;
@@ -15,7 +14,7 @@ use crate::vic3::modif::ModifKinds;
 pub struct CharacterTrait {}
 
 inventory::submit! {
-    ItemLoader::Normal(GameFlags::Vic3, Item::CharacterTrait, CharacterTrait::add)
+    ItemLoader::Normal(Item::CharacterTrait, CharacterTrait::add)
 }
 
 impl CharacterTrait {

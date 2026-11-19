@@ -99,7 +99,6 @@ impl ReportBuilderStage2 {
     }
 
     /// Optional step. Adds a wiki section to the report.
-    #[allow(dead_code)]
     pub fn wiki<S: Into<String>>(mut self, wiki: S) -> Self {
         let wiki = wiki.into();
         self.wiki = if wiki.is_empty() { None } else { Some(wiki) };

@@ -2,7 +2,6 @@ use crate::block::Block;
 use crate::context::ScopeContext;
 use crate::db::{Db, DbKind};
 use crate::everything::Everything;
-use crate::game::GameFlags;
 use crate::item::{Item, ItemLoader};
 use crate::scopes::Scopes;
 use crate::token::Token;
@@ -16,10 +15,10 @@ pub struct ArmyDiorama {}
 pub struct FleetDiorama {}
 
 inventory::submit! {
-    ItemLoader::Normal(GameFlags::Vic3, Item::ArmyDiorama, ArmyDiorama::add)
+    ItemLoader::Normal(Item::ArmyDiorama, ArmyDiorama::add)
 }
 inventory::submit! {
-    ItemLoader::Normal(GameFlags::Vic3, Item::FleetDiorama, FleetDiorama::add)
+    ItemLoader::Normal(Item::FleetDiorama, FleetDiorama::add)
 }
 
 impl ArmyDiorama {

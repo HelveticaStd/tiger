@@ -2,7 +2,6 @@ use crate::block::Block;
 use crate::context::ScopeContext;
 use crate::db::{Db, DbKind};
 use crate::everything::Everything;
-use crate::game::GameFlags;
 use crate::item::{Item, ItemLoader};
 use crate::report::{ErrorKey, warn};
 use crate::scopes::Scopes;
@@ -16,7 +15,7 @@ use crate::vic3::tables::misc::TREATY_ARTICLE_CATEGORIES;
 pub struct AiStrategy {}
 
 inventory::submit! {
-    ItemLoader::Normal(GameFlags::Vic3, Item::AiStrategy, AiStrategy::add)
+    ItemLoader::Normal(Item::AiStrategy, AiStrategy::add)
 }
 
 impl AiStrategy {

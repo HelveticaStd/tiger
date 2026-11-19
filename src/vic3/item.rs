@@ -3,7 +3,7 @@
 use crate::item::Item;
 
 /// Returns whether an item type uses the REPLACE/INJECT/CREATE prefixes.
-pub fn injectable_vic3(itype: Item) -> bool {
+pub fn injectable(itype: Item) -> bool {
     matches!(
         itype,
         Item::AcceptanceStatus

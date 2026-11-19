@@ -2,7 +2,6 @@ use crate::block::Block;
 use crate::context::ScopeContext;
 use crate::db::{Db, DbKind};
 use crate::everything::Everything;
-use crate::game::GameFlags;
 use crate::item::{Item, ItemLoader};
 use crate::modif::validate_modifs;
 use crate::scopes::Scopes;
@@ -16,7 +15,7 @@ use crate::vic3::tables::modifs::maybe_warn_modifiable_capitalization;
 pub struct LawType {}
 
 inventory::submit! {
-    ItemLoader::Normal(GameFlags::Vic3, Item::LawType, LawType::add)
+    ItemLoader::Normal(Item::LawType, LawType::add)
 }
 
 impl LawType {
@@ -144,7 +143,7 @@ impl DbKind for LawType {
 pub struct LawGroup {}
 
 inventory::submit! {
-    ItemLoader::Normal(GameFlags::Vic3, Item::LawGroup, LawGroup::add)
+    ItemLoader::Normal(Item::LawGroup, LawGroup::add)
 }
 
 impl LawGroup {

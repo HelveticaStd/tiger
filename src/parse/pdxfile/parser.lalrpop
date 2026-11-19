@@ -244,7 +244,7 @@ MacroDefinition: () = {
     "@:define" <name:token> <cmp:cmp> <start:@L> <mut block:Block> <end:@R> => {
         let name = name.into_token();
         if !block.1 {
-            let msg = "reader macros without $ parameters can't be inserted (as of CK3 1.13)";
+            let msg = "reader macros without $ parameters can't be inserted";
             err(ErrorKey::Bugs).msg(msg).loc(&name).push();
         } else {
             let s = &inputs[0].as_str()[start + 1..end - 1];
@@ -282,7 +282,7 @@ MacroInsert: Vec<BlockItem> = {
         if let Some(defined) = memory.get_block(name.as_str()) {
             let parms = defined.macro_parms();
             if parms.is_empty() {
-                let msg = "reader macros without $ parameters can't be inserted (as of CK3 1.13)";
+                let msg = "reader macros without $ parameters can't be inserted";
                 err(ErrorKey::Bugs).msg(msg).loc(&name).push();
                 return Vec::new();
             }
@@ -317,7 +317,7 @@ MacroInsert: Vec<BlockItem> = {
     },
     "@:insert" <name:token> => {
         let name = name.into_token();
-        let msg = "reader macros without $ parameters can't be inserted (as of CK3 1.13)";
+        let msg = "reader macros without $ parameters can't be inserted";
         err(ErrorKey::Bugs).msg(msg).loc(&name).push();
         Vec::new()
     },

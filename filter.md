@@ -2,7 +2,7 @@
 
 Tiger generates a lot of reports. This guide explains how to use filters to control what reports are printed.
 
-In the `ck3-tiger.conf` file, add a `filter` block. Inside the `filter`, add a `trigger` block.
+In the `vic3-tiger.conf` file, add a `filter` block. Inside the `filter`, add a `trigger` block.
 
 ```
 # You can have at most 1 filter block.
@@ -97,10 +97,10 @@ Every report has a `key`, it describes the type of problem that is being reporte
 parentheses on the first line of the report. For example, in the report below, the key is `missing-localization`:
 
 ```
-Error(missing-localization): missing english localization key Badlay
-   --> [CK3] history/characters/afar.txt
-267 |  name = "Badlay"
-    |         ^ 
+Error(missing-localization): missing english localization key my_decision
+   --> [MOD] common/decisions/my_decisions.txt
+3 |  my_decision = {
+  |  ^^^^^^^^^^^
 ```
 
 You can add a key trigger like so:

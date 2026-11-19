@@ -27,13 +27,7 @@ jobs:
         uses: actions-rust-lang/setup-rust-toolchain@v1
 
       - name: Test
-        run: cargo test
-
-      - name: Test CK3
-        run: cargo test -p tiger-lib --no-default-features --features ck3 --lib
-
-      - name: Test Imperator
-        run: cargo test -p tiger-lib --no-default-features --features imperator --lib
+        run: cargo test --workspace
 
   fmt:
     name: rustfmt
@@ -62,14 +56,8 @@ jobs:
         with:
           components: clippy
 
-      - name: CK3 clippy
-        run: cargo clippy -p ck3-tiger
-
       - name: Vic3 clippy
         run: cargo clippy -p vic3-tiger
-
-      - name: Imperator clippy
-        run: cargo clippy -p imperator-tiger
 
       - name: utils clippy
         run: cargo clippy -p utils
@@ -96,11 +84,5 @@ jobs:
       - name: tiger-lib msrv
         run: cargo check
 
-      - name: CK3 msrv
-        run: cargo check -p ck3-tiger
-
       - name: Vic3 msrv
         run: cargo check -p vic3-tiger
-
-      - name: Imperator msrv
-        run: cargo check -p imperator-tiger

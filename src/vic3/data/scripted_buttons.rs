@@ -3,7 +3,6 @@ use crate::context::ScopeContext;
 use crate::db::{Db, DbKind};
 use crate::desc::validate_desc;
 use crate::everything::Everything;
-use crate::game::GameFlags;
 use crate::item::{Item, ItemLoader};
 use crate::report::Severity;
 use crate::scopes::Scopes;
@@ -16,7 +15,7 @@ use crate::validator::Validator;
 pub struct ScriptedButton {}
 
 inventory::submit! {
-    ItemLoader::Normal(GameFlags::Vic3, Item::ScriptedButton, ScriptedButton::add)
+    ItemLoader::Normal(Item::ScriptedButton, ScriptedButton::add)
 }
 
 impl ScriptedButton {

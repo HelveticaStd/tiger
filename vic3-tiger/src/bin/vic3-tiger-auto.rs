@@ -1,7 +1,6 @@
 use anyhow::Result;
-use tiger_bin_shared::auto;
-use vic3_tiger::GAME_CONSTS;
+use vic3_tiger::auto;
 
 fn main() -> Result<()> {
-    auto(GAME_CONSTS)
+    auto()
 }

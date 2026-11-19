@@ -2,7 +2,6 @@ use crate::block::Block;
 use crate::context::ScopeContext;
 use crate::db::{Db, DbKind};
 use crate::everything::Everything;
-use crate::game::GameFlags;
 use crate::item::{Item, ItemLoader};
 use crate::modif::validate_modifs;
 use crate::scopes::Scopes;
@@ -15,7 +14,7 @@ use crate::vic3::modif::ModifKinds;
 pub struct GovernmentType {}
 
 inventory::submit! {
-    ItemLoader::Normal(GameFlags::Vic3, Item::GovernmentType, GovernmentType::add)
+    ItemLoader::Normal(Item::GovernmentType, GovernmentType::add)
 }
 
 impl GovernmentType {
@@ -54,7 +53,7 @@ impl DbKind for GovernmentType {
 pub struct LegitimacyLevel {}
 
 inventory::submit! {
-    ItemLoader::Normal(GameFlags::Vic3, Item::LegitimacyLevel, LegitimacyLevel::add)
+    ItemLoader::Normal(Item::LegitimacyLevel, LegitimacyLevel::add)
 }
 
 impl LegitimacyLevel {
@@ -87,7 +86,7 @@ impl DbKind for LegitimacyLevel {
 pub struct LibertyDesireLevel {}
 
 inventory::submit! {
-    ItemLoader::Normal(GameFlags::Vic3, Item::LibertyDesireLevel, LibertyDesireLevel::add)
+    ItemLoader::Normal(Item::LibertyDesireLevel, LibertyDesireLevel::add)
 }
 
 impl LibertyDesireLevel {

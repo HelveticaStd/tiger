@@ -1,7 +1,6 @@
 use crate::block::Block;
 use crate::db::{Db, DbKind};
 use crate::everything::Everything;
-use crate::game::GameFlags;
 use crate::item::{Item, ItemLoader};
 use crate::scopes::Scopes;
 use crate::token::Token;
@@ -14,7 +13,7 @@ use crate::vic3::tables::modifs::maybe_warn_modifiable_capitalization;
 pub struct PopType {}
 
 inventory::submit! {
-    ItemLoader::Normal(GameFlags::Vic3, Item::PopType, PopType::add)
+    ItemLoader::Normal(Item::PopType, PopType::add)
 }
 
 impl PopType {

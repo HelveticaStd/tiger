@@ -6,16 +6,12 @@ use anyhow::Result;
 use clap::Parser;
 
 use utils::datatypes::{
-    GENERIC_TYPES, Game, Global, NonGlobal, load_globals, load_nonglobals, write_globals,
+    GENERIC_TYPES, Global, NonGlobal, load_globals, load_nonglobals, write_globals,
     write_nonglobals, write_types,
 };
 
 #[derive(Debug, Parser)]
 struct Cli {
-    /// Which game the logs are for
-    #[arg(long)]
-    game: Game,
-
     /// Directory with the datatype logs (input)
     #[arg(long)]
     logs: PathBuf,
@@ -63,7 +59,6 @@ fn parse_datafunction(
     global_functions: &mut HashMap<String, Global>,
     promotes: &mut HashMap<String, NonGlobal>,
     functions: &mut HashMap<String, NonGlobal>,
-    game: Game,
 ) {
     if item.is_empty() {
         return;
@@ -107,7 +102,7 @@ fn parse_datafunction(
     }
     let store;
     if !GENERIC_TYPES.contains(&rtype) {
-        store = format!("{game}({rtype})");
+        store = format!("Vic3({rtype})");
         rtype = &store;
     }
 
@@ -124,7 +119,7 @@ fn parse_datafunction(
     let (mut dtype, barename) = name.split_once('.').unwrap();
     let store2;
     if !GENERIC_TYPES.contains(&dtype) {
-        store2 = format!("{game}({dtype})");
+        store2 = format!("Vic3({dtype})");
         dtype = &store2;
     }
     if barename == "Self" || barename == "AccessSelf" {
@@ -180,10 +175,10 @@ fn main() -> Result<()> {
     let args = Cli::parse();
 
     // let types = load_types(args.out.join("datatypes.rs"))?;
-    let mut global_promotes = load_globals(&args.out.join("data_global_promotes.rs"), args.game)?;
-    let mut global_functions = load_globals(&args.out.join("data_global_functions.rs"), args.game)?;
-    let mut promotes = load_nonglobals(&args.out.join("data_promotes.rs"), args.game)?;
-    let mut functions = load_nonglobals(&args.out.join("data_functions.rs"), args.game)?;
+    let mut global_promotes = load_globals(&args.out.join("data_global_promotes.rs"))?;
+    let mut global_functions = load_globals(&args.out.join("data_global_functions.rs"))?;
+    let mut promotes = load_nonglobals(&args.out.join("data_promotes.rs"))?;
+    let mut functions = load_nonglobals(&args.out.join("data_functions.rs"))?;
 
     let mut new_types = HashSet::new();
     let mut new_global_promotes = HashMap::new();
@@ -205,20 +200,13 @@ fn main() -> Result<()> {
                 &mut new_global_functions,
                 &mut new_promotes,
                 &mut new_functions,
-                args.game,
             );
         }
     }
 
     // Drop the game concepts.
-    // Heuristic: they are all lowercase while real datafunctions contain uppercase.
-    if args.game == Game::Ck3 || args.game == Game::Eu5 {
-        new_global_functions.retain(|k, _| k.chars().any(char::is_uppercase));
-    }
     // Heuristic: they all start with concept_
-    if args.game == Game::Vic3 {
-        new_global_functions.retain(|k, _| !k.starts_with("concept_"));
-    }
+    new_global_functions.retain(|k, _| !k.starts_with("concept_"));
 
     // Root seems to work as well as ROOT
     new_global_promotes
@@ -232,7 +220,7 @@ fn main() -> Result<()> {
     fill_in_functions(&promotes, &mut functions);
     fill_in_global_functions(&global_promotes, &mut global_functions);
 
-    write_types(new_types, args.out.join("datatypes.rs"), args.game)?;
+    write_types(new_types, args.out.join("datatypes.rs"))?;
     write_globals(global_promotes, args.out.join("data_global_promotes.rs"))?;
     write_globals(global_functions, args.out.join("data_global_functions.rs"))?;
     write_nonglobals(promotes, args.out.join("data_promotes.rs"))?;

@@ -1,7 +1,6 @@
 use crate::block::Block;
 use crate::db::{Db, DbKind};
 use crate::everything::Everything;
-use crate::game::GameFlags;
 use crate::helpers::TigerHashMap;
 use crate::item::{Item, ItemLoader};
 use crate::report::{ErrorKey, err};
@@ -13,7 +12,7 @@ use crate::validator::Validator;
 pub struct StrategicRegion {}
 
 inventory::submit! {
-    ItemLoader::Normal(GameFlags::Vic3, Item::StrategicRegion, StrategicRegion::add)
+    ItemLoader::Normal(Item::StrategicRegion, StrategicRegion::add)
 }
 
 impl StrategicRegion {

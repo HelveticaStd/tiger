@@ -1,11 +1,10 @@
 use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
 use serde::Deserialize;
-use serde_json;
 use std::{
     fs,
     path::{Path, PathBuf},
 };
-use tiger_lib::{Everything, Game};
+use tiger_lib::Everything;
 
 static CONFIG_PATH: &str = "../benches/vic3.toml";
 
@@ -29,17 +28,15 @@ fn workspace_path(s: &str) -> PathBuf {
 }
 
 fn bench_multiple(c: &mut Criterion) {
-    Game::set(Game::Vic3).unwrap();
     let content = fs::read_to_string(CONFIG_PATH).unwrap();
     let config: Config = toml::from_str(&content).unwrap();
     let mut mod_paths = config.mod_paths.iter().map(|p| workspace_path(p)).collect::<Vec<_>>();
 
     if let Some(mod_dir) = config.mod_dir {
         let mod_dir = workspace_path(&mod_dir);
-        let iter =
-            fs::read_dir(mod_dir).unwrap().filter_map(|entry| entry.ok()).filter_map(|entry| {
-                entry.path().join(".metadata/metadata.json").is_file().then(|| entry.path())
-            });
+        let iter = fs::read_dir(mod_dir).unwrap().filter_map(std::result::Result::ok).filter_map(
+            |entry| entry.path().join(".metadata/metadata.json").is_file().then(|| entry.path()),
+        );
         mod_paths.extend(iter);
     }
 
@@ -63,7 +60,7 @@ fn bench_multiple(c: &mut Criterion) {
 
 fn bench_mod(vanilla_dir: &str, modpath: &Path) {
     let mut everything =
-        Everything::new(None, Some(Path::new(vanilla_dir)), None, None, modpath, vec![]).unwrap();
+        Everything::new(None, Some(Path::new(vanilla_dir)), None, modpath, vec![]).unwrap();
     everything.load_all();
     everything.validate_all();
     everything.check_rivers();

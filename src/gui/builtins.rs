@@ -2,7 +2,6 @@ use strum::VariantNames;
 use strum_macros::{Display, FromRepr, IntoStaticStr, VariantNames};
 use thiserror::Error;
 
-use crate::game::GameFlags;
 use crate::lowercase::Lowercase;
 
 /// Widget types that are defined by the game engine and don't need to be defined in gui script.
@@ -89,48 +88,25 @@ impl<'a> TryFrom<&Lowercase<'a>> for BuiltinWidget {
 }
 
 impl BuiltinWidget {
-    /// Return which games support the given builtin widget type
-    // LAST UPDATED CK3 VERSION 1.11.3
+    /// Return whether a builtin widget type exists in Victoria 3.
     // LAST UPDATED VIC3 VERSION 1.3.6
-    // LAST UPDATED IMPERATOR VERSION 2.0.3
-    // LAST UPDATED EU5 VERSION 1.1.3
-    pub fn to_game_flags(self) -> GameFlags {
-        match self {
+    pub fn valid_in_vic3(self) -> bool {
+        !matches!(
+            self,
             BuiltinWidget::drag_drop_icon
-            | BuiltinWidget::drag_drop_target
-            | BuiltinWidget::game_button => GameFlags::Ck3,
-
-            BuiltinWidget::minimap
-            | BuiltinWidget::minimap_window
-            | BuiltinWidget::right_click_menu_widget => GameFlags::Vic3,
-
-            BuiltinWidget::dragdropicon
-            | BuiltinWidget::mini_map
-            | BuiltinWidget::dragdroptarget
-            | BuiltinWidget::target
-            | BuiltinWidget::taborder => GameFlags::Imperator,
-
-            BuiltinWidget::colormap_picker
-            | BuiltinWidget::datacontext_from_model
-            | BuiltinWidget::tools_dragdrop_widget
-            | BuiltinWidget::tools_keyframe_button
-            | BuiltinWidget::tools_keyframe_editor
-            | BuiltinWidget::tools_keyframe_editor_lane
-            | BuiltinWidget::tools_player_timeline
-            | BuiltinWidget::treemapchart
-            | BuiltinWidget::treemapslice => GameFlags::Ck3 | GameFlags::Vic3 | GameFlags::Eu5,
-
-            BuiltinWidget::button | BuiltinWidget::webwindow => {
-                GameFlags::Vic3 | GameFlags::Imperator
-            }
-
-            _ => GameFlags::all(),
-        }
+                | BuiltinWidget::drag_drop_target
+                | BuiltinWidget::game_button
+                | BuiltinWidget::dragdropicon
+                | BuiltinWidget::mini_map
+                | BuiltinWidget::dragdroptarget
+                | BuiltinWidget::target
+                | BuiltinWidget::taborder
+        )
     }
 
     pub fn builtin_current_game(s: &Lowercase) -> Option<BuiltinWidget> {
         if let Ok(builtin) = Self::try_from(s)
-            && builtin.to_game_flags().contains(GameFlags::game())
+            && builtin.valid_in_vic3()
         {
             return Some(builtin);
         }

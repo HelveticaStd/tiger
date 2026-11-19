@@ -14,16 +14,10 @@ use strum::EnumCount;
 use crate::block::Block;
 use crate::context::ScopeContext;
 use crate::everything::Everything;
-use crate::game::Game;
-use crate::helpers::{
-    TigerHashMap, TigerHashSet, dup_error, exact_dup_advice, exact_dup_error,
-    identical_override_untidy,
-};
+use crate::helpers::{TigerHashMap, TigerHashSet, identical_override_untidy};
 use crate::item::Item;
-#[cfg(any(feature = "vic3", feature = "eu5"))]
 use crate::item::ItemExt;
 use crate::lowercase::Lowercase;
-#[cfg(any(feature = "vic3", feature = "eu5"))]
 use crate::report::{ErrorKey, err};
 use crate::token::Token;
 use crate::variables::Variables;
@@ -59,141 +53,86 @@ impl Default for Db {
 
 impl Db {
     pub fn add(&mut self, item: Item, key: Token, block: Block, kind: Box<dyn DbKind>) {
-        self.add_inner(item, key, block, kind, false);
+        self.add_inner(item, key, block, kind);
     }
 
-    #[allow(dead_code)]
-    pub fn add_exact_dup_ok(
-        &mut self,
-        item: Item,
-        key: Token,
-        block: Block,
-        kind: Box<dyn DbKind>,
-    ) {
-        self.add_inner(item, key, block, kind, true);
-    }
-
-    fn add_inner(
-        &mut self,
-        item: Item,
-        key: Token,
-        block: Block,
-        kind: Box<dyn DbKind>,
-        exact_dup_ok: bool,
-    ) {
-        if Game::is_vic3() || Game::is_eu5() {
-            #[cfg(any(feature = "vic3", feature = "eu5"))]
-            if let Some((prefix, name)) = key.split_once(':') {
-                if !item.injectable() {
-                    let msg = format!("cannot use prefixes with {item}");
-                    err(ErrorKey::Prefixes).msg(msg).loc(key).push();
-                    return;
+    fn add_inner(&mut self, item: Item, key: Token, block: Block, kind: Box<dyn DbKind>) {
+        if let Some((prefix, name)) = key.split_once(':') {
+            if !item.injectable() {
+                let msg = format!("cannot use prefixes with {item}");
+                err(ErrorKey::Prefixes).msg(msg).loc(key).push();
+                return;
+            }
+            match prefix.as_str() {
+                "INJECT" => {
+                    if let Some(other) = self.database[item as usize].get_mut(name.as_str()) {
+                        other.inject(block, kind);
+                    } else {
+                        let msg = "injecting into a non-existing item";
+                        err(ErrorKey::Prefixes).msg(msg).loc(name).push();
+                    }
                 }
-                match prefix.as_str() {
-                    "INJECT" => {
-                        if let Some(other) = self.database[item as usize].get_mut(name.as_str()) {
-                            other.inject(block, kind);
-                        } else {
-                            let msg = "injecting into a non-existing item";
-                            err(ErrorKey::Prefixes).msg(msg).loc(name).push();
-                        }
+                "REPLACE" => {
+                    if let Some(other) = self.database[item as usize].get(name.as_str()) {
+                        let identical = other.block.equivalent(&block);
+                        identical_override_untidy(&key, &other.key, identical, &item.to_string());
+                        self.add_inner2(item, name, block, kind);
+                    } else {
+                        let msg = "replacing a non-existing item";
+                        err(ErrorKey::Prefixes).msg(msg).loc(name).push();
                     }
-                    "REPLACE" => {
-                        if let Some(other) = self.database[item as usize].get(name.as_str()) {
-                            let identical = other.block.equivalent(&block);
-                            identical_override_untidy(
-                                &key,
-                                &other.key,
-                                identical,
-                                &item.to_string(),
-                            );
-                            self.add_inner2(item, name, block, kind);
-                        } else {
-                            let msg = "replacing a non-existing item";
-                            err(ErrorKey::Prefixes).msg(msg).loc(name).push();
-                        }
+                }
+                "TRY_INJECT" => {
+                    if let Some(other) = self.database[item as usize].get_mut(name.as_str()) {
+                        other.inject(block, kind);
                     }
-                    "TRY_INJECT" => {
-                        if let Some(other) = self.database[item as usize].get_mut(name.as_str()) {
-                            other.inject(block, kind);
-                        }
-                    }
-                    "TRY_REPLACE" => {
-                        if let Some(other) = self.database[item as usize].get(name.as_str()) {
-                            let identical = other.block.equivalent(&block);
-                            identical_override_untidy(
-                                &key,
-                                &other.key,
-                                identical,
-                                &item.to_string(),
-                            );
-                            self.add_inner2(item, name, block, kind);
-                        }
-                    }
-                    "REPLACE_OR_CREATE" => {
-                        if let Some(other) = self.database[item as usize].get(name.as_str()) {
-                            let identical = other.block.equivalent(&block);
-                            identical_override_untidy(
-                                &key,
-                                &other.key,
-                                identical,
-                                &item.to_string(),
-                            );
-                        }
+                }
+                "TRY_REPLACE" => {
+                    if let Some(other) = self.database[item as usize].get(name.as_str()) {
+                        let identical = other.block.equivalent(&block);
+                        identical_override_untidy(&key, &other.key, identical, &item.to_string());
                         self.add_inner2(item, name, block, kind);
                     }
-                    "INJECT_OR_CREATE" => {
-                        if let Some(other) = self.database[item as usize].get_mut(name.as_str()) {
-                            other.inject(block, kind);
-                        } else {
-                            self.add_inner2(item, name, block, kind);
-                        }
-                    }
-                    _ => {
-                        let msg = format!("unknown prefix `{prefix}`");
-                        err(ErrorKey::Prefixes).msg(msg).loc(prefix).push();
-                    }
                 }
-            } else {
-                #[allow(clippy::collapsible_else_if)]
-                if item.injectable() {
-                    if let Some(other) = self.database[item as usize].get(key.as_str()) {
-                        let msg =
-                            format!("must have a prefix such as `REPLACE:` to replace {item}");
-                        err(ErrorKey::Prefixes)
-                            .msg(msg)
-                            .loc(key)
-                            .loc_msg(&other.key, "original here")
-                            .push();
-                    } else {
-                        self.add_inner2(item, key, block, kind);
-                    }
-                } else {
-                    if let Some(other) = self.database[item as usize].get(key.as_str()) {
+                "REPLACE_OR_CREATE" => {
+                    if let Some(other) = self.database[item as usize].get(name.as_str()) {
                         let identical = other.block.equivalent(&block);
                         identical_override_untidy(&key, &other.key, identical, &item.to_string());
                     }
-                    self.add_inner2(item, key, block, kind);
+                    self.add_inner2(item, name, block, kind);
+                }
+                "INJECT_OR_CREATE" => {
+                    if let Some(other) = self.database[item as usize].get_mut(name.as_str()) {
+                        other.inject(block, kind);
+                    } else {
+                        self.add_inner2(item, name, block, kind);
+                    }
+                }
+                _ => {
+                    let msg = format!("unknown prefix `{prefix}`");
+                    err(ErrorKey::Prefixes).msg(msg).loc(prefix).push();
                 }
             }
         } else {
-            if let Some(other) = self.database[item as usize].get(key.as_str())
-                && other.key.loc.kind >= key.loc.kind
-            {
-                if other.block.equivalent(&block) {
-                    if exact_dup_ok {
-                        exact_dup_advice(&key, &other.key, &item.to_string());
-                    } else {
-                        exact_dup_error(&key, &other.key, &item.to_string());
-                    }
+            #[allow(clippy::collapsible_else_if)]
+            if item.injectable() {
+                if let Some(other) = self.database[item as usize].get(key.as_str()) {
+                    let msg = format!("must have a prefix such as `REPLACE:` to replace {item}");
+                    err(ErrorKey::Prefixes)
+                        .msg(msg)
+                        .loc(key)
+                        .loc_msg(&other.key, "original here")
+                        .push();
                 } else {
-                    dup_error(&key, &other.key, &item.to_string());
+                    self.add_inner2(item, key, block, kind);
                 }
-            } else if let Some(other) = self.database[item as usize].get(key.as_str()) {
-                let identical = other.block.equivalent(&block);
-                identical_override_untidy(&key, &other.key, identical, &item.to_string());
+            } else {
+                if let Some(other) = self.database[item as usize].get(key.as_str()) {
+                    let identical = other.block.equivalent(&block);
+                    identical_override_untidy(&key, &other.key, identical, &item.to_string());
+                }
+                self.add_inner2(item, key, block, kind);
             }
-            self.add_inner2(item, key, block, kind);
         }
     }
 
@@ -203,19 +142,9 @@ impl Db {
         self.database[item as usize].insert(key.as_str(), DbEntry { key, block, kind });
     }
 
-    #[cfg(feature = "hoi4")]
-    pub fn set_flag_validator(&mut self, item: Item, f: FlagValidator) {
-        self.flags[item as usize].1 = Some(f);
-    }
-
     pub fn add_flag(&mut self, item: Item, key: Token) {
         self.items_lc[item as usize].insert(Lowercase::new(key.as_str()), key.as_str());
         self.flags[item as usize].0.insert(key);
-    }
-
-    #[cfg(feature = "hoi4")]
-    pub fn add_anonymous(&mut self, ident: Token, block: Block, kind: Box<dyn DbKind>) {
-        self.anonymous.push(DbEntry { key: ident, block, kind });
     }
 
     pub fn add_subitems(&mut self) {
@@ -268,7 +197,6 @@ impl Db {
         self.items_lc[item as usize].contains_key(key)
     }
 
-    #[allow(dead_code)]
     pub fn get_item<T: DbKind + Any>(&self, item: Item, key: &str) -> Option<(&Token, &Block, &T)> {
         if let Some(entry) = self.database[item as usize].get(key)
             && let Some(kind) = (*entry.kind).as_any().downcast_ref::<T>()
@@ -282,7 +210,6 @@ impl Db {
         self.database[item as usize].get(key).map(|entry| (&entry.key, &entry.block))
     }
 
-    #[allow(dead_code)]
     pub fn has_property(&self, item: Item, key: &str, property: &str, data: &Everything) -> bool {
         if let Some(entry) = self.database[item as usize].get(key) {
             entry.kind.has_property(&entry.key, &entry.block, property, data)
@@ -291,30 +218,6 @@ impl Db {
         }
     }
 
-    #[cfg(feature = "ck3")] // vic3 happens not to use
-    pub fn lc_has_property(
-        &self,
-        item: Item,
-        key: &Lowercase,
-        property: &str,
-        data: &Everything,
-    ) -> bool {
-        let real_key = self.items_lc[item as usize].get(key);
-        if let Some(entry) = real_key.and_then(|key| self.database[item as usize].get(key)) {
-            entry.kind.has_property(&entry.key, &entry.block, property, data)
-        } else {
-            false
-        }
-    }
-
-    #[cfg(feature = "ck3")] // vic3 happens not to use
-    pub fn set_property(&mut self, item: Item, key: &str, property: &str) {
-        if let Some(entry) = self.database[item as usize].get_mut(key) {
-            entry.kind.set_property(&entry.key, &entry.block, property);
-        }
-    }
-
-    #[allow(dead_code)]
     pub fn validate_call(
         &self,
         item: Item,
@@ -328,14 +231,12 @@ impl Db {
         }
     }
 
-    #[allow(dead_code)]
     pub fn validate_use(&self, item: Item, key: &Token, block: &Block, data: &Everything) {
         if let Some(entry) = self.database[item as usize].get(key.as_str()) {
             entry.kind.validate_use(&entry.key, &entry.block, data, key, block);
         }
     }
 
-    #[allow(dead_code)]
     pub fn validate_property_use(
         &self,
         item: Item,
@@ -349,7 +250,6 @@ impl Db {
         }
     }
 
-    #[allow(dead_code)]
     pub fn iter_key_block(&self, itype: Item) -> impl Iterator<Item = (&Token, &Block)> {
         self.database[itype as usize].values().map(|entry| (&entry.key, &entry.block))
     }
@@ -370,14 +270,12 @@ pub struct DbEntry {
 }
 
 impl DbEntry {
-    #[cfg(any(feature = "vic3", feature = "eu5"))]
     fn inject(&mut self, mut block: Block, kind: Box<dyn DbKind>) {
         self.block.append(&mut block);
         self.kind.merge_in(kind);
     }
 }
 
-#[allow(dead_code)]
 pub trait DbKind: Debug + AsAny + Sync + Send {
     /// Add additional items that are implied by the current item, for example buildings that add
     /// `BuildingFlag` items. It's done in a separate pass so that items that were later overridden
@@ -424,8 +322,6 @@ pub trait DbKind: Debug + AsAny + Sync + Send {
         _data: &Everything,
     ) {
     }
-
-    fn set_property(&mut self, _key: &Token, _block: &Block, _property: &str) {}
 
     fn merge_in(&mut self, _other: Box<dyn DbKind>) {}
 }

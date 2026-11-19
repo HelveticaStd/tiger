@@ -8,7 +8,7 @@ REPO="$(dirname "$HERE")"
 USER_DIR="${VIC3_USER:-$HOME/.local/share/Paradox Interactive/Victoria 3}"
 
 cd "$REPO"
-cargo run -q -p utils --bin munch-data-types -- --game vic3 \
+cargo run -q -p utils --bin munch-data-types -- \
     --logs "$USER_DIR/logs/data_types" --out tiger-tables/src/vic3/include
 git diff --stat -- tiger-tables/src/vic3/include
 git diff -- tiger-tables/src/vic3/include | grep '^[-+] ' || true

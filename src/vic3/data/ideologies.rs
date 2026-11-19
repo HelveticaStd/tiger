@@ -1,7 +1,6 @@
 use crate::block::Block;
 use crate::db::{Db, DbKind};
 use crate::everything::Everything;
-use crate::game::GameFlags;
 use crate::helpers::stringify_choices;
 use crate::item::{Item, ItemLoader};
 use crate::report::{ErrorKey, warn};
@@ -15,7 +14,7 @@ use crate::vic3::tables::misc::STANCES;
 pub struct Ideology {}
 
 inventory::submit! {
-    ItemLoader::Normal(GameFlags::Vic3, Item::Ideology, Ideology::add)
+    ItemLoader::Normal(Item::Ideology, Ideology::add)
 }
 
 impl Ideology {

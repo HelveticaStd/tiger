@@ -9,8 +9,7 @@ use std::sync::LazyLock;
 use lalrpop_util::{ParseError, lalrpop_mod};
 
 use crate::block::{Block, Comparator, Eq};
-use crate::fileset::{FileEntry, FileKind, FileStage};
-use crate::game::Game;
+use crate::fileset::{FileEntry, FileKind};
 use crate::parse::ParserMemory;
 use crate::parse::cob::Cob;
 use crate::parse::pdxfile::lexer::{LexError, Lexeme, Lexer};
@@ -78,41 +77,10 @@ pub fn parse_pdx_file(
     parse_pdx(entry, &content[offset..], parser)
 }
 
-/// Parse the content associated with the [`FileEntry`], and update the global parser memory.
-#[cfg(feature = "ck3")]
-pub fn parse_reader_export(
-    entry: &FileEntry,
-    content: String,
-    offset: usize,
-    global: &mut PdxfileMemory,
-) {
-    let content = content.leak();
-    store_source_file(entry.fullpath().to_path_buf(), &content[offset..]);
-    let content = &content[offset..];
-    let mut loc = Loc::from(entry);
-    loc.line = 1;
-    loc.column = 1;
-    let inputs = [Token::from_static_str(content, loc)];
-    let mut combined = CombinedMemory::new(global);
-    match FILE_PARSER.parse(&inputs, &mut combined, Lexer::new(&inputs)) {
-        Ok(_) => {
-            global.merge(combined.into_local());
-        }
-        Err(e) => {
-            eprintln!("Internal error: parsing file {} failed.\n{e}", entry.path().display());
-        }
-    }
-}
-
 /// Parse a string into a [`Block`]. This function is meant for use by the validator itself, to
 /// allow it to load game description data from internal strings that are in pdx script format.
 pub fn parse_pdx_internal(input: &'static str, desc: &str) -> Block {
-    let entry = FileEntry::new(
-        PathBuf::from(desc),
-        FileStage::NoStage,
-        FileKind::Internal,
-        PathBuf::from(desc),
-    );
+    let entry = FileEntry::new(PathBuf::from(desc), FileKind::Internal, PathBuf::from(desc));
     parse_pdx(&entry, input, &ParserMemory::default())
 }
 
@@ -189,7 +157,7 @@ fn define_var(memory: &mut CombinedMemory, token: &Token, cmp: Comparator, value
     if memory.has_variable(name) {
         let msg = format!("`{name}` is already defined as a reader variable");
         err(ErrorKey::ReaderDirectives).msg(msg).loc(token).push();
-    } else if Game::is_jomini() && !name.starts_with(|c: char| c.is_ascii_alphabetic()) {
+    } else if !name.starts_with(|c: char| c.is_ascii_alphabetic()) {
         let msg = "reader variable names must start with an ascii letter";
         err(ErrorKey::ReaderDirectives).msg(msg).loc(token).push();
     } else {
@@ -260,7 +228,6 @@ impl CharExt for char {
             || self.is_ascii_digit()
             // %, [, ] added for parsing .gui files
             || matches!(self, '.' | ':' | '_' | '-' | '&' | '/' | '|' | '\'' | '%' | '[' | ']')
-            || (Game::is_hoi4() && (self == '?' || self == '@' || self == '^'))
     }
 
     fn is_local_value_char(self) -> bool {

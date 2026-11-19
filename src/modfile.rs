@@ -7,8 +7,7 @@ use std::string::ToString;
 use anyhow::{Context, Result};
 
 use crate::block::Block;
-use crate::fileset::{FileEntry, FileKind, FileStage};
-use crate::game::Game;
+use crate::fileset::{FileEntry, FileKind};
 use crate::parse::ParserMemory;
 use crate::pdxfile::PdxFile;
 use crate::report::{ErrorKey, untidy, warn};
@@ -16,7 +15,6 @@ use crate::token::Token;
 use crate::util::fix_slashes_for_target_platform;
 
 /// Representation of a `.mod` file and its contents.
-#[allow(dead_code)] // TODO, see below
 #[derive(Clone, Debug)]
 pub struct ModFile {
     block: Block,
@@ -28,7 +26,7 @@ pub struct ModFile {
     tags: Option<Vec<Token>>,
     // TODO: check if the version is compatible with the validator.
     // (Newer means the validator is too old, older means it's not up to date
-    // with current CK3)
+    // with current Vic3)
     supported_version: Option<Token>,
     picture: Option<Token>,
 }
@@ -47,8 +45,7 @@ fn validate_modfile(block: &Block) -> ModFile {
     };
 
     if let Some(picture) = &modfile.picture {
-        // TODO: reverify this for the other games as well
-        if !Game::is_hoi4() && !picture.is("thumbnail.png") {
+        if !picture.is("thumbnail.png") {
             let msg = "Steam ignores picture= and always uses thumbnail.png.";
             warn(ErrorKey::Packaging).msg(msg).loc(picture).push();
         }
@@ -75,7 +72,6 @@ impl ModFile {
     pub fn read(pathname: &Path) -> Result<Self> {
         let entry = FileEntry::new(
             pathname.to_path_buf(),
-            FileStage::NoStage,
             FileKind::Mod,
             pathname.to_path_buf(),
         );

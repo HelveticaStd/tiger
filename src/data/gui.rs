@@ -8,7 +8,6 @@ use crate::block::{BV, Block, BlockItem, Field};
 use crate::datacontext::DataContext;
 use crate::everything::Everything;
 use crate::fileset::{FileEntry, FileHandler};
-use crate::game::Game;
 use crate::gui::{BuiltinWidget, GuiBlock, GuiBlockFrom};
 use crate::helpers::{TigerHashMap, TigerHashSet, dup_error};
 use crate::item::Item;
@@ -276,7 +275,7 @@ impl Gui {
 
 impl FileHandler<Block> for Gui {
     fn subpath(&self) -> PathBuf {
-        if Game::is_hoi4() { PathBuf::from("interface") } else { PathBuf::from("gui") }
+        PathBuf::from("gui")
     }
 
     fn load_file(&self, entry: &FileEntry, parser: &ParserMemory) -> Option<Block> {
@@ -438,7 +437,6 @@ impl GuiWidget {
 
 #[derive(Clone, Debug)]
 struct TextIcon {
-    #[allow(dead_code)]
     key: Token,
     block: Block,
 }
@@ -469,7 +467,6 @@ impl TextIcon {
 
 #[derive(Clone, Debug)]
 struct TextFormat {
-    #[allow(dead_code)]
     key: Token,
     block: Block,
     color_blind_mode: Option<Token>,
@@ -495,7 +492,6 @@ impl TextFormat {
 
 #[derive(Debug)]
 pub struct GuiTemplate {
-    #[allow(dead_code)] // key is not used, but don't want to remove the code for storing it
     key: Token,
     block: Block,
     gui_block: RwLock<Option<Arc<GuiBlock>>>,

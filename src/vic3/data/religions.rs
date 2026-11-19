@@ -1,7 +1,6 @@
 use crate::block::Block;
 use crate::db::{Db, DbKind};
 use crate::everything::Everything;
-use crate::game::GameFlags;
 use crate::item::{Item, ItemLoader};
 use crate::token::Token;
 use crate::validate::validate_possibly_named_color;
@@ -12,7 +11,7 @@ use crate::vic3::tables::modifs::maybe_warn_modifiable_capitalization;
 pub struct Religion {}
 
 inventory::submit! {
-    ItemLoader::Normal(GameFlags::Vic3, Item::Religion, Religion::add)
+    ItemLoader::Normal(Item::Religion, Religion::add)
 }
 
 impl Religion {

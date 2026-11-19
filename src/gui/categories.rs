@@ -11,9 +11,7 @@ bitflags! {
 ///
 /// There is a special category `Unknown` for where we don't know the categories.
 /// An `Unknown` property will fit into any container, and an `Unknown` container can hold any property.
-// LAST UPDATED CK3 VERSION 1.9.2
 // LAST UPDATED VIC3 VERSION 1.6.0
-// LAST UPDATED IR VERSION 2.0.3
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
     pub struct GuiCategories: u8 {
         // Properties that are accepted in all widget types

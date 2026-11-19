@@ -3,7 +3,6 @@ use crate::context::ScopeContext;
 use crate::db::{Db, DbKind};
 use crate::desc::validate_desc;
 use crate::everything::Everything;
-use crate::game::GameFlags;
 use crate::item::{Item, ItemLoader};
 use crate::modif::validate_modifs;
 use crate::report::{ErrorKey, warn};
@@ -18,7 +17,7 @@ use crate::vic3::modif::ModifKinds;
 pub struct CommanderOrder {}
 
 inventory::submit! {
-    ItemLoader::Normal(GameFlags::Vic3, Item::CommanderOrder, CommanderOrder::add)
+    ItemLoader::Normal(Item::CommanderOrder, CommanderOrder::add)
 }
 
 impl CommanderOrder {
@@ -98,7 +97,7 @@ impl DbKind for CommanderOrder {
 pub struct CommanderRank {}
 
 inventory::submit! {
-    ItemLoader::Normal(GameFlags::Vic3, Item::CommanderRank, CommanderRank::add)
+    ItemLoader::Normal(Item::CommanderRank, CommanderRank::add)
 }
 
 impl CommanderRank {

@@ -5,7 +5,6 @@ use crate::db::{Db, DbKind};
 use crate::desc::validate_desc;
 use crate::effect::validate_effect;
 use crate::everything::Everything;
-use crate::game::GameFlags;
 use crate::item::{Item, ItemLoader};
 use crate::report::{ErrorKey, err, warn};
 use crate::scopes::Scopes;
@@ -19,7 +18,7 @@ use crate::vic3::validate::validate_dlc_or_list;
 pub struct JournalEntry {}
 
 inventory::submit! {
-    ItemLoader::Normal(GameFlags::Vic3, Item::JournalEntry, JournalEntry::add)
+    ItemLoader::Normal(Item::JournalEntry, JournalEntry::add)
 }
 
 impl JournalEntry {
@@ -238,7 +237,7 @@ impl DbKind for JournalEntry {
 pub struct JournalEntryGroup {}
 
 inventory::submit! {
-    ItemLoader::Normal(GameFlags::Vic3, Item::JournalEntryGroup, JournalEntryGroup::add)
+    ItemLoader::Normal(Item::JournalEntryGroup, JournalEntryGroup::add)
 }
 
 impl JournalEntryGroup {

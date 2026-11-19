@@ -1,7 +1,6 @@
 use crate::block::Block;
 use crate::db::{Db, DbKind};
 use crate::everything::Everything;
-use crate::game::GameFlags;
 use crate::item::{Item, ItemLoader};
 use crate::scopes::Scopes;
 use crate::token::Token;
@@ -14,7 +13,7 @@ use crate::validator::Validator;
 pub struct AiShipCategory {}
 
 inventory::submit! {
-    ItemLoader::Normal(GameFlags::Vic3, Item::AiShipCategory, AiShipCategory::add)
+    ItemLoader::Normal(Item::AiShipCategory, AiShipCategory::add)
 }
 
 impl AiShipCategory {

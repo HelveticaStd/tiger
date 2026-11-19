@@ -14,7 +14,7 @@ use crate::token::Loc;
 /// If a report is matched by both the blacklist and the whitelist, it will not be printed.
 #[derive(Default, Debug)]
 pub struct ReportFilter {
-    /// Whether to log errors in vanilla CK3 files
+    /// Whether to log errors in vanilla files
     pub show_vanilla: bool,
     /// Whether to log errors in other loaded mods
     pub show_loaded_mods: bool,

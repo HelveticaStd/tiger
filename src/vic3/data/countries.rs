@@ -2,7 +2,6 @@ use crate::block::Block;
 use crate::context::ScopeContext;
 use crate::db::{Db, DbKind};
 use crate::everything::Everything;
-use crate::game::GameFlags;
 use crate::helpers::TigerHashMap;
 use crate::item::{Item, ItemLoader};
 use crate::modif::validate_modifs;
@@ -19,7 +18,7 @@ use crate::vic3::tables::modifs::maybe_warn_modifiable_capitalization;
 pub struct Country {}
 
 inventory::submit! {
-    ItemLoader::Normal(GameFlags::Vic3, Item::Country, Country::add)
+    ItemLoader::Normal(Item::Country, Country::add)
 }
 
 impl Country {
@@ -83,7 +82,7 @@ impl DbKind for Country {
 pub struct CountryType {}
 
 inventory::submit! {
-    ItemLoader::Normal(GameFlags::Vic3, Item::CountryType, CountryType::add)
+    ItemLoader::Normal(Item::CountryType, CountryType::add)
 }
 
 impl CountryType {
@@ -117,7 +116,7 @@ impl DbKind for CountryType {
 pub struct CountryRank {}
 
 inventory::submit! {
-    ItemLoader::Normal(GameFlags::Vic3, Item::CountryRank, CountryRank::add)
+    ItemLoader::Normal(Item::CountryRank, CountryRank::add)
 }
 
 impl CountryRank {
@@ -161,7 +160,7 @@ impl DbKind for CountryRank {
 pub struct CountryFormation {}
 
 inventory::submit! {
-    ItemLoader::Normal(GameFlags::Vic3, Item::CountryFormation, CountryFormation::add)
+    ItemLoader::Normal(Item::CountryFormation, CountryFormation::add)
 }
 
 impl CountryFormation {
@@ -207,7 +206,7 @@ impl DbKind for CountryFormation {
 pub struct CountryCreation {}
 
 inventory::submit! {
-    ItemLoader::Normal(GameFlags::Vic3, Item::CountryCreation, CountryCreation::add)
+    ItemLoader::Normal(Item::CountryCreation, CountryCreation::add)
 }
 
 impl CountryCreation {

@@ -2,7 +2,6 @@ use crate::block::Block;
 use crate::context::ScopeContext;
 use crate::db::{Db, DbKind};
 use crate::everything::Everything;
-use crate::game::GameFlags;
 use crate::item::{Item, ItemLoader};
 use crate::scopes::Scopes;
 use crate::script_value::validate_script_value_no_breakdown;
@@ -16,7 +15,7 @@ use crate::vic3::tables::misc::LOBBY_FORMATION_REASON;
 pub struct DiplomaticCatalystCategory {}
 
 inventory::submit! {
-    ItemLoader::Normal(GameFlags::Vic3, Item::DiplomaticCatalystCategory, DiplomaticCatalystCategory::add)
+    ItemLoader::Normal(Item::DiplomaticCatalystCategory, DiplomaticCatalystCategory::add)
 }
 
 impl DiplomaticCatalystCategory {
@@ -44,7 +43,7 @@ impl DbKind for DiplomaticCatalystCategory {
 pub struct DiplomaticCatalyst {}
 
 inventory::submit! {
-    ItemLoader::Normal(GameFlags::Vic3, Item::DiplomaticCatalyst, DiplomaticCatalyst::add)
+    ItemLoader::Normal(Item::DiplomaticCatalyst, DiplomaticCatalyst::add)
 }
 
 impl DiplomaticCatalyst {

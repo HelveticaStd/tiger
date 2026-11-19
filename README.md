@@ -5,34 +5,25 @@
 [![tiger-lib docs.rs](https://img.shields.io/docsrs/tiger-lib?label=tiger-lib%20docs)](https://docs.rs/tiger-lib/latest/tiger_lib/)
 [![Discord](https://img.shields.io/discord/1137432658067062784?logo=discord&label=discord&labelColor=1137432658067062784&color=royalblue)](https://discord.gg/3uQVCJ8uVf)
 
-Tiger pounces on bugs. Checks Crusader Kings 3, Victoria 3, or Imperator: Rome user mod files for mistakes and warns about them. For example: missing localizations, or using a faith trigger on a character.
+Tiger pounces on bugs. Checks Victoria 3 user mod files for mistakes and warns about them. For example: missing localizations, or using a state trigger on a country.
 
-These games are grand strategy games made by Paradox Interactive, and user mods are made by the players to enhance or change their game experience. This tool is for the people who make the mods.
+Victoria 3 is a grand strategy game made by Paradox Interactive, and user mods are made by the players to enhance or change their game experience. This tool is for the people who make the mods.
 
 ## Status
 
-Tiger is mature but will still warn about some things that are actually correct. It will also often take a few days or even weeks to catch up with the latest updates to the games it supports.
-
-Support for Hearts of Iron IV (`hoi4-tiger`) is in the works but it is **unfinished** and in its current state will produce thousands of false positives.
+Tiger is mature but will still warn about some things that are actually correct. It will also often take a few days or even weeks to catch up with the latest updates to the game.
 
 ## Features
 
-`ck3-tiger / vic3-tiger / imperator-tiger` will read the relevant vanilla files and your mod's files, and it will complain about everything in your mod that looks wrong. Where possible, it will tell you why it thinks the thing is wrong.
+`vic3-tiger` will read the relevant vanilla files and your mod's files, and it will complain about everything in your mod that looks wrong. Where possible, it will tell you why it thinks the thing is wrong.
 
 - Syntax validation: are you using the right key = value pairs? No misspellings?
 - Missing items: is every game object that you refer to actually defined somewhere?
 - Missing localizations: do you have all the localizations you need for your mod?
-- Scope consistency checking: are you using culture effects on cultures and character effects on characters, etc.?
-- History (for CK3): Are spouses, employers, and lieges alive on the relevant dates? Is no one their own grandfather?
+- Scope consistency checking: are you using country effects on countries and state effects on states, etc.?
 - Special: rivers.png check
 
 Tiger can also be configured to validate submods, by loading the parent mods first.
-
-## Sample output
-
-![Sample Output](example.png)
-
-![Sample Output](example2.png)
 
 ## Usage
 
@@ -40,37 +31,28 @@ Tiger can also be configured to validate submods, by loading the parent mods fir
 
 Download a release package from [GitHub](https://github.com/amtep/tiger/releases). Unpack it somewhere.
 
-On Windows, if everything works out, you can then just double-click on `ck3-tiger-auto / vic3-tiger-auto / imperator-tiger-auto` and it will try its best.
+On Windows, if everything works out, you can then just double-click on `vic3-tiger-auto` and it will try its best.
 
 Otherwise, run the tool from the command prompt:
 
 ```
-# CK3
-path/to/ck3-tiger path/to/your/descriptor.mod
-path/to/ck3-tiger "path/to/Paradox Interactive/Crusader Kings III/mod/YourMod.mod"
-
-# VIC3
 path/to/vic3-tiger path/to/your/mod
 path/to/vic3-tiger "path/to/Paradox Interactive/Victoria 3/mod/YourMod/"
 
-# I:R
-path/to/imperator-tiger path/to/your/descriptor.mod
-path/to/vic3-tiger "path/to/Paradox Interactive/ImperatorRome/mod/YourMod.mod"
-
 # Add command-line options as needed, e.g.
-path/to/ck3-tiger --no-color path/to/your/descriptor.mod
+path/to/vic3-tiger --no-color path/to/your/mod
 
 # For output redirection to a new file, append `> filename` to the command, e.g.
-path/to/ck3-tiger path/to/your/descriptor.mod > output.txt
+path/to/vic3-tiger path/to/your/mod > output.txt
 ```
 
 _(Note that the quote marks around the path are important because of the spaces in it.)_
 
 ### How to configure
 
-You can place a file `ck3-tiger.conf` (or `vic3-tiger.conf` or `imperator.conf`) in your mod's directory. You can use it to select which languages to check localizations for, and to suppress messages about things you don't want to fix.
+You can place a file `vic3-tiger.conf` in your mod's directory. You can use it to select which languages to check localizations for, and to suppress messages about things you don't want to fix.
 
-There is a sample [`ck3-tiger.conf`](ck3-tiger.conf) file, [`vic3-tiger.conf`](vic3-tiger.conf) file, and [`imperator-tiger.conf`](imperator-tiger.conf) file in the release, with an explanation of what goes in it. There is also a [guide](filter.md).
+There is a sample [`vic3-tiger.conf`](vic3-tiger.conf) file in the release, with an explanation of what goes in it. There is also a [guide](filter.md).
 
 ### How to build
 
@@ -79,16 +61,11 @@ If you want to build it yourself, you will have to [install the Rust programming
 To build and run the tool, add any options and the modpath after the `--` as shown below:
 
 ```
-cargo run --release -p <ck3-tiger|vic3-tiger|imperator-tiger> -- [OPTIONS] <MODPATH>
+cargo run --release -p vic3-tiger -- [OPTIONS] <MODPATH>
 
 # Example:
-cargo run --release -p ck3-tiger -- --no-color path/to/your/descriptor.mod
+cargo run --release -p vic3-tiger -- --no-color path/to/your/mod
 ```
-
-### Visual Studio Code extension
-
-User unLomTrois has made a [VS Code extension](https://github.com/unLomTrois/ck3tiger-for-vscode-2) for Tiger.
-It enables you to view the reports directly in the Problems tab.
 
 ### GitHub Action
 
@@ -105,17 +82,15 @@ This can be helpful when you only want to see what changed, for example after up
 First you have to generate a "baseline" to compare future runs to:
 
 ```
-ck3-tiger --json path/to/your/mod > baseline.json
+vic3-tiger --json path/to/your/mod > baseline.json
 ```
 
 You can use any filename in place of `baseline.json`.
 Then when you run tiger again, you can tell it to exclude reports from the baseline:
 
 ```
-ck3-tiger --suppress baseline.json path/to/your/mod
+vic3-tiger --suppress baseline.json path/to/your/mod
 ```
-
-It works with `vic3-tiger` and `imperator-tiger` too.
 
 ### Suppressing some reports
 
@@ -130,15 +105,14 @@ You can remove those reports from the output in either of two ways:
 The various path options are only needed if Tiger can't find the paths on its own.
 
 ```
-      --game <GAME>          Path to game main directory
-      --paradox <PARADOX>    Path to paradox directory
+      --game <GAME>          Path to game main directory [aliases: --vic3]
+      --workshop <WORKSHOP>  Path to game workshop directory
       --config <CONFIG>      Path to custom .conf file
       --show-vanilla         Show errors in the base game script code as well
       --show-mods            Show errors in other loaded mods as well
       --json                 Output the reports in JSON format
   -c, --consolidate          Consolidate certain repeated errors
       --unused               Warn about items that are defined but unused
-      --pod                  Do checks specific to the Princes of Darkness mod
       --no-color             Omit color from the output. False by default. Can also be configured in the config file
       --suppress <SUPPRESS>  Load a JSON file of reports to remove from the output
   -h, --help                 Print help

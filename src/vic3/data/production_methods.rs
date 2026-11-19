@@ -1,7 +1,6 @@
 use crate::block::Block;
 use crate::db::{Db, DbKind};
 use crate::everything::Everything;
-use crate::game::GameFlags;
 use crate::item::{Item, ItemLoader};
 use crate::modif::validate_modifs;
 use crate::token::Token;
@@ -13,7 +12,7 @@ use crate::vic3::tables::misc::COMPANY_CATEGORIES;
 pub struct ProductionMethod {}
 
 inventory::submit! {
-    ItemLoader::Normal(GameFlags::Vic3, Item::ProductionMethod, ProductionMethod::add)
+    ItemLoader::Normal(Item::ProductionMethod, ProductionMethod::add)
 }
 
 impl ProductionMethod {
@@ -106,7 +105,7 @@ fn validate_modifier_block(block: &Block, data: &Everything, kinds: ModifKinds) 
 pub struct ProductionMethodGroup {}
 
 inventory::submit! {
-    ItemLoader::Normal(GameFlags::Vic3, Item::ProductionMethodGroup, ProductionMethodGroup::add)
+    ItemLoader::Normal(Item::ProductionMethodGroup, ProductionMethodGroup::add)
 }
 
 impl ProductionMethodGroup {
@@ -114,7 +113,7 @@ impl ProductionMethodGroup {
         db.add(Item::ProductionMethodGroup, key, block, Box::new(Self {}));
     }
 
-    #[allow(clippy::unused_self)] // don't want to bake into the API that no self fields are used
+    #[allow(clippy::unused_self)]
     pub fn contains_production_method(
         &self,
         contains_pm: &Token,

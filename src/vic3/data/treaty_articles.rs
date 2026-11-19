@@ -2,7 +2,6 @@ use crate::block::Block;
 use crate::context::ScopeContext;
 use crate::db::{Db, DbKind};
 use crate::everything::Everything;
-use crate::game::GameFlags;
 use crate::item::{Item, ItemLoader};
 use crate::modif::validate_modifs;
 use crate::report::{ErrorKey, err, warn};
@@ -16,7 +15,7 @@ use crate::vic3::modif::ModifKinds;
 pub struct TreatyArticle {}
 
 inventory::submit! {
-    ItemLoader::Normal(GameFlags::Vic3, Item::TreatyArticle, TreatyArticle::add)
+    ItemLoader::Normal(Item::TreatyArticle, TreatyArticle::add)
 }
 
 impl TreatyArticle {

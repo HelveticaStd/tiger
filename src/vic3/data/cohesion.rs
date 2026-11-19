@@ -1,7 +1,6 @@
 use crate::block::Block;
 use crate::db::{Db, DbKind};
 use crate::everything::Everything;
-use crate::game::GameFlags;
 use crate::item::{Item, ItemLoader};
 use crate::modif::validate_modifs;
 use crate::token::Token;
@@ -12,7 +11,7 @@ use crate::vic3::modif::ModifKinds;
 pub struct CohesionLevel {}
 
 inventory::submit! {
-    ItemLoader::Normal(GameFlags::Vic3, Item::CohesionLevel, CohesionLevel::add)
+    ItemLoader::Normal(Item::CohesionLevel, CohesionLevel::add)
 }
 
 impl CohesionLevel {

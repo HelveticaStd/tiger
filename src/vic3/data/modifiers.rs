@@ -2,7 +2,6 @@ use crate::block::Block;
 use crate::context::ScopeContext;
 use crate::db::{Db, DbKind};
 use crate::everything::Everything;
-use crate::game::GameFlags;
 use crate::item::{Item, ItemLoader};
 use crate::modif::{ModifKinds as _, validate_modifs};
 use crate::token::Token;
@@ -14,12 +13,12 @@ use crate::vic3::tables::modifs::modif_scope_kind;
 pub struct Modifier {}
 
 inventory::submit! {
-    ItemLoader::Normal(GameFlags::Vic3, Item::Modifier, Modifier::add)
+    ItemLoader::Normal(Item::Modifier, Modifier::add)
 }
 
 impl Modifier {
     pub fn add(db: &mut Db, key: Token, block: Block) {
-        db.add_exact_dup_ok(Item::Modifier, key, block, Box::new(Self {}));
+        db.add(Item::Modifier, key, block, Box::new(Self {}));
     }
 }
 

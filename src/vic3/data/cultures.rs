@@ -1,7 +1,6 @@
 use crate::block::Block;
 use crate::db::{Db, DbKind};
 use crate::everything::Everything;
-use crate::game::GameFlags;
 use crate::item::{Item, ItemLoader};
 use crate::token::Token;
 use crate::validate::validate_possibly_named_color;
@@ -12,7 +11,7 @@ use crate::vic3::tables::modifs::maybe_warn_modifiable_capitalization;
 pub struct Culture {}
 
 inventory::submit! {
-    ItemLoader::Normal(GameFlags::Vic3, Item::Culture, Culture::add)
+    ItemLoader::Normal(Item::Culture, Culture::add)
 }
 
 impl Culture {
@@ -87,7 +86,7 @@ impl DbKind for Culture {
 pub struct CultureGraphics {}
 
 inventory::submit! {
-    ItemLoader::Normal(GameFlags::Vic3, Item::CultureGraphics, CultureGraphics::add)
+    ItemLoader::Normal(Item::CultureGraphics, CultureGraphics::add)
 }
 
 impl CultureGraphics {

@@ -1,7 +1,6 @@
 use crate::block::Block;
 use crate::db::{Db, DbKind};
 use crate::everything::Everything;
-use crate::game::GameFlags;
 use crate::item::{Item, ItemLoader};
 use crate::scopes::Scopes;
 use crate::token::Token;
@@ -12,7 +11,7 @@ use crate::validator::Validator;
 pub struct Objective {}
 
 inventory::submit! {
-    ItemLoader::Normal(GameFlags::Vic3, Item::Objective, Objective::add)
+    ItemLoader::Normal(Item::Objective, Objective::add)
 }
 
 impl Objective {
@@ -53,7 +52,7 @@ impl DbKind for Objective {
 pub struct ObjectiveSubgoal {}
 
 inventory::submit! {
-    ItemLoader::Normal(GameFlags::Vic3, Item::ObjectiveSubgoal, ObjectiveSubgoal::add)
+    ItemLoader::Normal(Item::ObjectiveSubgoal, ObjectiveSubgoal::add)
 }
 
 impl ObjectiveSubgoal {
@@ -84,7 +83,7 @@ impl DbKind for ObjectiveSubgoal {
 pub struct ObjectiveSubgoalCategory {}
 
 inventory::submit! {
-    ItemLoader::Normal(GameFlags::Vic3, Item::ObjectiveSubgoalCategory, ObjectiveSubgoalCategory::add)
+    ItemLoader::Normal(Item::ObjectiveSubgoalCategory, ObjectiveSubgoalCategory::add)
 }
 
 impl ObjectiveSubgoalCategory {

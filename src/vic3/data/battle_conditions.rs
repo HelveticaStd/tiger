@@ -2,7 +2,6 @@ use crate::block::Block;
 use crate::context::ScopeContext;
 use crate::db::{Db, DbKind};
 use crate::everything::Everything;
-use crate::game::GameFlags;
 use crate::item::{Item, ItemLoader};
 use crate::modif::validate_modifs;
 use crate::scopes::Scopes;
@@ -18,20 +17,20 @@ pub struct BattleCondition {}
 pub struct NavalBattleCondition {}
 
 inventory::submit! {
-    ItemLoader::Normal(GameFlags::Vic3, Item::BattleCondition, BattleCondition::add)
+    ItemLoader::Normal(Item::BattleCondition, BattleCondition::add)
 }
 inventory::submit! {
-    ItemLoader::Normal(GameFlags::Vic3, Item::NavalBattleCondition, NavalBattleCondition::add)
+    ItemLoader::Normal(Item::NavalBattleCondition, NavalBattleCondition::add)
 }
 
 impl BattleCondition {
     pub fn add(db: &mut Db, key: Token, block: Block) {
-        db.add_exact_dup_ok(Item::BattleCondition, key, block, Box::new(Self {}));
+        db.add(Item::BattleCondition, key, block, Box::new(Self {}));
     }
 }
 impl NavalBattleCondition {
     pub fn add(db: &mut Db, key: Token, block: Block) {
-        db.add_exact_dup_ok(Item::NavalBattleCondition, key, block, Box::new(Self {}));
+        db.add(Item::NavalBattleCondition, key, block, Box::new(Self {}));
     }
 }
 

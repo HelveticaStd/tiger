@@ -1,7 +1,6 @@
 use crate::block::Block;
 use crate::db::{Db, DbKind};
 use crate::everything::Everything;
-use crate::game::GameFlags;
 use crate::item::{Item, ItemLoader};
 use crate::modif::validate_modifs;
 use crate::scopes::Scopes;
@@ -14,7 +13,7 @@ use crate::vic3::modif::ModifKinds;
 pub struct Technology {}
 
 inventory::submit! {
-    ItemLoader::Normal(GameFlags::Vic3, Item::Technology, Technology::add)
+    ItemLoader::Normal(Item::Technology, Technology::add)
 }
 
 impl Technology {
@@ -54,7 +53,7 @@ impl DbKind for Technology {
 pub struct TechnologyEra {}
 
 inventory::submit! {
-    ItemLoader::Normal(GameFlags::Vic3, Item::TechnologyEra, TechnologyEra::add)
+    ItemLoader::Normal(Item::TechnologyEra, TechnologyEra::add)
 }
 
 impl TechnologyEra {

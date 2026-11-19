@@ -1,7 +1,6 @@
 use crate::block::Block;
 use crate::db::{Db, DbKind};
 use crate::everything::Everything;
-use crate::game::GameFlags;
 use crate::item::{Item, ItemLoader};
 use crate::scopes::Scopes;
 use crate::token::Token;
@@ -14,7 +13,7 @@ use crate::vic3::tables::modifs::maybe_warn_modifiable_capitalization;
 pub struct SocialHierarchy {}
 
 inventory::submit! {
-    ItemLoader::Normal(GameFlags::Vic3, Item::SocialHierarchy, SocialHierarchy::add)
+    ItemLoader::Normal(Item::SocialHierarchy, SocialHierarchy::add)
 }
 
 impl SocialHierarchy {
@@ -40,7 +39,7 @@ impl DbKind for SocialHierarchy {
 pub struct SocialClass {}
 
 inventory::submit! {
-    ItemLoader::Normal(GameFlags::Vic3, Item::SocialClass, SocialClass::add)
+    ItemLoader::Normal(Item::SocialClass, SocialClass::add)
 }
 
 impl SocialClass {

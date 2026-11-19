@@ -4,16 +4,16 @@ First, create config files in `benches/`. Copy the `.example` files and adjust t
 
 Whole system benchmarks are run with:
 ```
-cargo bench -p ck3-tiger
+cargo bench -p vic3-tiger
 ```
 They support baselines with:
 ```
-cargo bench -p ck3-tiger -- --save-baseline my_baseline
-cargo bench -p ck3-tiger -- --baseline my_baseline
+cargo bench -p vic3-tiger -- --save-baseline my_baseline
+cargo bench -p vic3-tiger -- --baseline my_baseline
 ```
 
 Internal benchmarks are run with:
 ```
-cargo bench --no-default-features --features="ck3,internal_benches"
+cargo bench --features=internal_benches
 ```
 They do not support baselines

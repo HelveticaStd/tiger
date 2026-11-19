@@ -6,7 +6,6 @@ use crate::db::{Db, DbKind};
 use crate::desc::validate_desc;
 use crate::effect::validate_effect;
 use crate::everything::Everything;
-use crate::game::{Game, GameFlags};
 use crate::item::{Item, ItemLoader};
 use crate::report::{ErrorKey, err, warn};
 use crate::scopes::Scopes;
@@ -21,7 +20,7 @@ use crate::validator::Validator;
 pub struct ScriptedGui {}
 
 inventory::submit! {
-    ItemLoader::Normal(GameFlags::jomini(), Item::ScriptedGui, ScriptedGui::add)
+    ItemLoader::Normal(Item::ScriptedGui, ScriptedGui::add)
 }
 
 impl ScriptedGui {
@@ -94,28 +93,20 @@ impl ScriptedGui {
                 return;
             }
 
-            let ghw = Game::is_ck3()
-                && chain.codes[0].name.is("GreatHolyWarWindow")
-                && chain.codes[1].name.is("GetScope");
-
-            if !ghw {
-                if !chain.codes[0].name.is("GuiScope") {
-                    warn(ErrorKey::Gui).msg("expected GuiScope").loc(&chain.codes[0].name).push();
-                    return;
-                }
-                if !chain.codes[1].name.is("SetRoot") {
-                    warn(ErrorKey::Gui).msg("expected SetRoot").loc(&chain.codes[1].name).push();
-                    return;
-                }
-                if chain.codes[1].arguments.len() != 1 {
-                    // The caller already warns about this
-                    return;
-                }
+            if !chain.codes[0].name.is("GuiScope") {
+                warn(ErrorKey::Gui).msg("expected GuiScope").loc(&chain.codes[0].name).push();
+                return;
+            }
+            if !chain.codes[1].name.is("SetRoot") {
+                warn(ErrorKey::Gui).msg("expected SetRoot").loc(&chain.codes[1].name).push();
+                return;
+            }
+            if chain.codes[1].arguments.len() != 1 {
+                // The caller already warns about this
+                return;
             }
             // Get the root scope
-            let scope = if ghw {
-                Scopes::Character
-            } else if let CodeArg::Chain(chain) = &chain.codes[1].arguments[0] {
+            let scope = if let CodeArg::Chain(chain) = &chain.codes[1].arguments[0] {
                 deduce_scope(&chain.codes, data, context_sc, dc)
             } else {
                 // TODO: caller will warn about this once argument type is filled in
@@ -133,10 +124,6 @@ impl ScriptedGui {
                     .push();
             }
             let mut sc = ScopeContext::new(scope, &code.name);
-            if ghw {
-                #[cfg(feature = "ck3")]
-                sc.define_name("great_holy_war", Scopes::GreatHolyWar, &chain.codes[0].name);
-            }
 
             // Get the additional scopes
             if !add_gui_scopes(&mut sc, &chain.codes[2..], data, context_sc, dc, true) {

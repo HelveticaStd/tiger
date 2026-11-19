@@ -1,22 +1,19 @@
 use crate::block::Block;
 use crate::db::{Db, DbKind};
 use crate::everything::Everything;
-use crate::game::GameFlags;
 use crate::item::{Item, ItemLoader};
 use crate::modif::verify_modif_exists;
 use crate::report::{ErrorKey, Severity, report};
 use crate::token::Token;
 use crate::validator::Validator;
 use crate::vic3::modif::ModifKinds;
-use crate::vic3::tables::modifs::modif_loc_vic3;
-
-/// Equivalent to CK3's `Item::ModifierFormat` in the `ck3::data::modif` module.
+use crate::vic3::tables::modifs::modif_loc;
 
 #[derive(Clone, Debug)]
 pub struct ModifierTypeDefinition {}
 
 inventory::submit! {
-    ItemLoader::Normal(GameFlags::Vic3, Item::ModifierTypeDefinition, ModifierTypeDefinition::add)
+    ItemLoader::Normal(Item::ModifierTypeDefinition, ModifierTypeDefinition::add)
 }
 
 impl ModifierTypeDefinition {
@@ -37,7 +34,7 @@ impl DbKind for ModifierTypeDefinition {
                 .push();
         }
 
-        let (loca, loca_desc) = modif_loc_vic3(key, data);
+        let (loca, loca_desc) = modif_loc(key, data);
         data.verify_exists_implied(Item::Localization, &loca, key);
         data.verify_exists_implied(Item::Localization, &loca_desc, key);
 

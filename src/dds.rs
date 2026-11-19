@@ -8,8 +8,6 @@ use crate::fileset::{FileEntry, FileHandler};
 use crate::helpers::TigerHashMap;
 use crate::parse::ParserMemory;
 use crate::report::{ErrorKey, err, tips, warn};
-#[cfg(feature = "ck3")]
-use crate::token::Token;
 
 const DDS_HEADER_SIZE: usize = 124;
 const DDS_HEIGHT_OFFSET: usize = 12;
@@ -58,23 +56,6 @@ impl DdsFiles {
     pub fn validate(&self) {
         for item in self.dds_files.values() {
             item.validate();
-        }
-    }
-
-    #[cfg(feature = "ck3")]
-    pub fn validate_frame(&self, key: &Token, width: u32, height: u32, frame: u32) {
-        // Note: `frame` is 1-based
-        if let Some(info) = self.dds_files.get(key.as_str()) {
-            if info.height != height {
-                let msg = format!("texture does not match frame height of {height}");
-                warn(ErrorKey::ImageFormat).msg(msg).loc(key).push();
-            } else if width == 0 || (info.width % width) != 0 {
-                let msg = format!("texture is not a multiple of frame width {width}");
-                warn(ErrorKey::ImageFormat).msg(msg).loc(key).push();
-            } else if frame * width > info.width {
-                let msg = format!("texture is not large enough for frame index {frame}");
-                warn(ErrorKey::ImageFormat).msg(msg).loc(key).push();
-            }
         }
     }
 }

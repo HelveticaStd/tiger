@@ -4,8 +4,6 @@ use crate::block::Block;
 use crate::context::ScopeContext;
 use crate::everything::Everything;
 use crate::fileset::{FileEntry, FileHandler};
-#[cfg(feature = "hoi4")]
-use crate::game::Game;
 use crate::helpers::{
     BANNED_NAMES, TigerHashMap, identical_override_untidy, limited_item_prefix_should_insert,
 };
@@ -111,10 +109,6 @@ impl FileHandler<Block> for Triggers {
             return None;
         }
 
-        #[cfg(feature = "hoi4")]
-        if Game::is_hoi4() {
-            return PdxFile::read_no_bom(entry, parser);
-        }
         PdxFile::read(entry, parser)
     }
 
@@ -247,16 +241,7 @@ impl Trigger {
     }
 }
 
-const BUILTIN_OVERRIDE_TRIGGERS: &[&str] = &[
-    #[cfg(feature = "ck3")]
-    "artifact_low_rarity_trigger",
-    #[cfg(feature = "ck3")]
-    "artifact_medium_rarity_trigger",
-    #[cfg(feature = "ck3")]
-    "artifact_high_rarity_trigger",
-    #[cfg(feature = "ck3")]
-    "artifact_region_trigger",
-];
+const BUILTIN_OVERRIDE_TRIGGERS: &[&str] = &[];
 
 /// There are vanilla triggers that are known to confuse tiger's scope checking.
 /// Rather than wait for the user to update their config files, just program them in as defaults,

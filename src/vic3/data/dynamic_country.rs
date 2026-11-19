@@ -2,7 +2,6 @@ use crate::block::Block;
 use crate::context::ScopeContext;
 use crate::db::{Db, DbKind};
 use crate::everything::Everything;
-use crate::game::GameFlags;
 use crate::item::{Item, ItemLoader};
 use crate::scopes::Scopes;
 use crate::token::Token;
@@ -14,7 +13,7 @@ use crate::validator::Validator;
 pub struct DynamicCountryMapColor {}
 
 inventory::submit! {
-    ItemLoader::Normal(GameFlags::Vic3, Item::DynamicCountryMapColor, DynamicCountryMapColor::add)
+    ItemLoader::Normal(Item::DynamicCountryMapColor, DynamicCountryMapColor::add)
 }
 
 impl DynamicCountryMapColor {
@@ -37,7 +36,7 @@ impl DbKind for DynamicCountryMapColor {
 pub struct DynamicCountryName {}
 
 inventory::submit! {
-    ItemLoader::Normal(GameFlags::Vic3, Item::DynamicCountryName, DynamicCountryName::add)
+    ItemLoader::Normal(Item::DynamicCountryName, DynamicCountryName::add)
 }
 
 impl DynamicCountryName {

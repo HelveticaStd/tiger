@@ -3,7 +3,6 @@ use crate::context::ScopeContext;
 use crate::db::{Db, DbKind};
 use crate::desc::validate_desc;
 use crate::everything::Everything;
-use crate::game::GameFlags;
 use crate::item::{Item, ItemLoader};
 use crate::scopes::Scopes;
 use crate::script_value::validate_progress_bar_value;
@@ -15,7 +14,7 @@ use crate::validator::Validator;
 pub struct ScriptedProgressBar {}
 
 inventory::submit! {
-    ItemLoader::Normal(GameFlags::Vic3, Item::ScriptedProgressBar, ScriptedProgressBar::add)
+    ItemLoader::Normal(Item::ScriptedProgressBar, ScriptedProgressBar::add)
 }
 
 impl ScriptedProgressBar {

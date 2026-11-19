@@ -10,7 +10,6 @@ use crate::data::scripted_effects::Effect;
 use crate::data::scripted_triggers::Trigger;
 use crate::everything::Everything;
 use crate::fileset::{FileEntry, FileHandler};
-use crate::game::Game;
 use crate::helpers::{TigerHashMap, TigerHashSet, dup_error};
 use crate::item::Item;
 use crate::parse::ParserMemory;
@@ -36,18 +35,12 @@ impl Events {
             && let Ok(id) = u16::from_str(key_b)
         {
             if let Some(other) = self.get_event(key.as_str()) {
-                #[allow(clippy::redundant_else)]
-                if Game::is_vic3() {
-                    // Earlier events override later ones in vic3.
-                    // The game will complain but it does work, so don't warn unless warranted.
-                    if other.key.loc.kind <= key.loc.kind {
-                        dup_error(&other.key, &key, "event");
-                    }
-                    return;
-                } else {
-                    // In the other games, overriding events is always an error.
-                    dup_error(&key, &other.key, "event");
+                // Earlier events override later ones in vic3.
+                // The game will complain but it does work, so don't warn unless warranted.
+                if other.key.loc.kind <= key.loc.kind {
+                    dup_error(&other.key, &key, "event");
                 }
+                return;
             }
             self.events.insert((key_a, id), Event::new(key, block));
             return;
@@ -83,18 +76,6 @@ impl Events {
         for item in self.effects.values() {
             registry.scan(&item.block);
         }
-    }
-
-    #[cfg(any(feature = "ck3", feature = "eu5"))]
-    pub fn get_trigger(&self, key: &Token) -> Option<&Trigger> {
-        let index = (key.loc.idx, key.as_str());
-        self.triggers.get(&index)
-    }
-
-    #[cfg(any(feature = "ck3", feature = "eu5"))]
-    pub fn get_effect(&self, key: &Token) -> Option<&Effect> {
-        let index = (key.loc.idx, key.as_str());
-        self.effects.get(&index)
     }
 
     fn get_event<'a>(&'a self, key: &'a str) -> Option<&'a Event> {
@@ -207,14 +188,15 @@ impl FileHandler<Block> for Events {
                 }
             } else if let Some(key) = item.expect_value() {
                 if matches!(expecting, Expecting::Event) && key.is("scripted_trigger") {
-                    if !Game::is_ck3() && !Game::is_eu5() {
-                        let msg = "scripted triggers in event files are only for CK3 and EU5";
+                    {
+                        let msg =
+                            "scripted triggers in event files are not supported in Victoria 3";
                         err(ErrorKey::WrongGame).msg(msg).loc(key).push();
                     }
                     expecting = Expecting::ScriptedTrigger;
                 } else if matches!(expecting, Expecting::Event) && key.is("scripted_effect") {
-                    if !Game::is_ck3() && !Game::is_eu5() {
-                        let msg = "scripted effects in event files are only for CK3 and EU5";
+                    {
+                        let msg = "scripted effects in event files are not supported in Victoria 3";
                         err(ErrorKey::WrongGame).msg(msg).loc(key).push();
                     }
                     expecting = Expecting::ScriptedEffect;
@@ -241,18 +223,8 @@ pub struct Event {
 
 impl Event {
     pub fn new(key: Token, block: Block) -> Self {
-        let (expects_scope, expects_from_token) = match Game::game() {
-            #[cfg(feature = "ck3")]
-            Game::Ck3 => crate::ck3::events::get_event_scope(&key, &block),
-            #[cfg(feature = "vic3")]
-            Game::Vic3 => crate::vic3::events::get_event_scope(&key, &block),
-            #[cfg(feature = "imperator")]
-            Game::Imperator => crate::imperator::events::get_event_scope(&key, &block),
-            #[cfg(feature = "eu5")]
-            Game::Eu5 => crate::eu5::events::get_event_scope(&key, &block),
-            #[cfg(feature = "hoi4")]
-            Game::Hoi4 => unimplemented!(),
-        };
+        let (expects_scope, expects_from_token) =
+            crate::vic3::events::get_event_scope(&key, &block);
         let visited = Mutex::new(TigerHashSet::default());
         Self { key, block, expects_scope, expects_from_token, visited }
     }
@@ -270,18 +242,7 @@ impl Event {
         sc.set_strict_scopes(false);
         sc.set_source(&self.key);
 
-        match Game::game() {
-            #[cfg(feature = "ck3")]
-            Game::Ck3 => crate::ck3::events::validate_event(self, data, &mut sc),
-            #[cfg(feature = "vic3")]
-            Game::Vic3 => crate::vic3::events::validate_event(self, data, &mut sc),
-            #[cfg(feature = "imperator")]
-            Game::Imperator => crate::imperator::events::validate_event(self, data, &mut sc),
-            #[cfg(feature = "eu5")]
-            Game::Eu5 => crate::eu5::events::validate_event(self, data, &mut sc),
-            #[cfg(feature = "hoi4")]
-            Game::Hoi4 => unimplemented!(),
-        }
+        crate::vic3::events::validate_event(self, data, &mut sc);
     }
 
     pub fn validate_call(&self, data: &Everything, sc: &mut ScopeContext) {
@@ -289,17 +250,6 @@ impl Event {
             // The event was already visited with an equivalent sc
             return;
         }
-        match Game::game() {
-            #[cfg(feature = "ck3")]
-            Game::Ck3 => crate::ck3::events::validate_event(self, data, sc),
-            #[cfg(feature = "vic3")]
-            Game::Vic3 => crate::vic3::events::validate_event(self, data, sc),
-            #[cfg(feature = "imperator")]
-            Game::Imperator => crate::imperator::events::validate_event(self, data, sc),
-            #[cfg(feature = "eu5")]
-            Game::Eu5 => crate::eu5::events::validate_event(self, data, sc),
-            #[cfg(feature = "hoi4")]
-            Game::Hoi4 => unimplemented!(),
-        }
+        crate::vic3::events::validate_event(self, data, sc);
     }
 }

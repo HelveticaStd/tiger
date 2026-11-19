@@ -1,7 +1,6 @@
 use crate::block::Block;
 use crate::db::{Db, DbKind};
 use crate::everything::Everything;
-use crate::game::GameFlags;
 use crate::item::{Item, ItemLoader};
 use crate::report::{ErrorKey, Severity, warn};
 use crate::scopes::Scopes;
@@ -20,16 +19,16 @@ pub struct CityGraphicsType {}
 pub struct CityVfx {}
 
 inventory::submit! {
-    ItemLoader::Normal(GameFlags::Vic3, Item::CityBuildingVfx, CityBuildingVfx::add)
+    ItemLoader::Normal(Item::CityBuildingVfx, CityBuildingVfx::add)
 }
 inventory::submit! {
-    ItemLoader::Normal(GameFlags::Vic3, Item::CityCenterpiece, CityCenterpiece::add)
+    ItemLoader::Normal(Item::CityCenterpiece, CityCenterpiece::add)
 }
 inventory::submit! {
-    ItemLoader::Normal(GameFlags::Vic3, Item::CityGraphicsType, CityGraphicsType::add)
+    ItemLoader::Normal(Item::CityGraphicsType, CityGraphicsType::add)
 }
 inventory::submit! {
-    ItemLoader::Normal(GameFlags::Vic3, Item::CityVfx, CityVfx::add)
+    ItemLoader::Normal(Item::CityVfx, CityVfx::add)
 }
 
 impl CityBuildingVfx {

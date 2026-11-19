@@ -5,7 +5,6 @@ use std::str::Chars;
 use crate::data::localization::{Language, LocaEntry, LocaValue, MacroValue};
 use crate::datatype::{Code, CodeArg, CodeChain};
 use crate::fileset::FileEntry;
-use crate::game::Game;
 use crate::parse::cob::Cob;
 use crate::parse::ignore::{IgnoreFilter, IgnoreSize, parse_comment};
 use crate::report::register_ignore_filter;
@@ -579,11 +578,6 @@ impl<'a> ValueParser<'a> {
     fn parse_code_code(&mut self) -> Code {
         let mut text = self.start_text();
 
-        if Game::is_hoi4() && self.peek() == Some('?') {
-            text.add_char('?');
-            self.next_char();
-        }
-
         while let Some(c) = self.peek() {
             if is_code_char(c) {
                 text.add_char(c);
@@ -656,8 +650,7 @@ impl<'a> ValueParser<'a> {
             // Separate out the tooltip.
             let value = Token::new(value, loc);
             let values: Vec<_> = value.split(',');
-            self.value
-                .push(LocaValue::ComplexTooltip(Box::new(values[0].clone()), values[1].clone()));
+            self.value.push(LocaValue::ComplexTooltip(values[1].clone()));
             return;
         }
 
@@ -828,7 +821,6 @@ impl<'a> ValueParser<'a> {
         }
     }
 
-    #[allow(dead_code)] // only needed for hoi4
     fn parse_flag(&mut self) {
         self.next_char(); // eat the @
 
@@ -884,7 +876,7 @@ impl<'a> ValueParser<'a> {
             match c {
                 '[' => self.parse_code(),
                 '#' => self.parse_markup(),
-                '@' if Game::is_hoi4() => self.parse_flag(),
+                '@' if false => self.parse_flag(),
                 '@' => self.parse_icon(),
                 '\\' => self.parse_escape(),
                 _ => self.parse_text(),

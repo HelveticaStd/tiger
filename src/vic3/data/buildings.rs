@@ -2,7 +2,6 @@ use crate::block::Block;
 use crate::context::ScopeContext;
 use crate::db::{Db, DbKind};
 use crate::everything::Everything;
-use crate::game::GameFlags;
 use crate::item::{Item, ItemLoader};
 use crate::modif::validate_modifs;
 use crate::report::{ErrorKey, err};
@@ -19,7 +18,7 @@ use crate::vic3::tables::modifs::maybe_warn_modifiable_capitalization;
 pub struct BuildingType {}
 
 inventory::submit! {
-    ItemLoader::Normal(GameFlags::Vic3, Item::BuildingType, BuildingType::add)
+    ItemLoader::Normal(Item::BuildingType, BuildingType::add)
 }
 
 impl BuildingType {
@@ -231,7 +230,7 @@ impl DbKind for BuildingType {
 pub struct BuildingGroup {}
 
 inventory::submit! {
-    ItemLoader::Normal(GameFlags::Vic3, Item::BuildingGroup, BuildingGroup::add)
+    ItemLoader::Normal(Item::BuildingGroup, BuildingGroup::add)
 }
 
 impl BuildingGroup {

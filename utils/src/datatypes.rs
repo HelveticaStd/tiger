@@ -5,31 +5,9 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
-use clap::ValueEnum;
-use strum_macros::Display;
-
-#[derive(Debug, Copy, Clone, PartialEq, Eq, ValueEnum, Display)]
-pub enum Game {
-    /// Crusader Kings 3
-    Ck3,
-    /// Victoria 3
-    Vic3,
-    /// Europa Universalis 5
-    Eu5,
-}
 
 fn remove_game_wrapper(sometype: &str) -> &str {
-    if let Some(sfx) = sometype.strip_prefix("Ck3(")
-        && let Some(result) = sfx.strip_suffix(')')
-    {
-        return result;
-    }
     if let Some(sfx) = sometype.strip_prefix("Vic3(")
-        && let Some(result) = sfx.strip_suffix(')')
-    {
-        return result;
-    }
-    if let Some(sfx) = sometype.strip_prefix("Eu5(")
         && let Some(result) = sfx.strip_suffix(')')
     {
         return result;
@@ -37,11 +15,11 @@ fn remove_game_wrapper(sometype: &str) -> &str {
     sometype
 }
 
-pub fn add_game_wrapper(sometype: &str, game: Game) -> String {
+pub fn add_game_wrapper(sometype: &str) -> String {
     if GENERIC_TYPES.contains(&sometype) {
         sometype.to_owned()
     } else {
-        format!("{game}({sometype})")
+        format!("Vic3({sometype})")
     }
 }
 
@@ -74,15 +52,11 @@ pub const GENERIC_TYPES: &[&str] = &[
     "void",
 ];
 
-pub fn write_types<H: BuildHasher>(
-    mut types: HashSet<String, H>,
-    fname: PathBuf,
-    game: Game,
-) -> Result<()> {
+pub fn write_types<H: BuildHasher>(mut types: HashSet<String, H>, fname: PathBuf) -> Result<()> {
     let mut outf = File::create(fname)?;
     writeln!(outf, "#[derive(Copy, Clone, Debug, Eq, PartialEq, Hash, Display, EnumString)]")?;
     writeln!(outf, "#[strum(use_phf)]")?;
-    writeln!(outf, "pub enum {game}Datatype {{")?;
+    writeln!(outf, "pub enum Vic3Datatype {{")?;
     let mut types: Vec<_> = types.drain().collect();
     types.sort();
     for t in types {
@@ -118,7 +92,7 @@ impl Global {
     }
 }
 
-pub fn load_globals(fname: &Path, game: Game) -> Result<HashMap<String, Global>> {
+pub fn load_globals(fname: &Path) -> Result<HashMap<String, Global>> {
     let mut globals = HashMap::new();
     let global = read_to_string(fname)?;
     for line in global.lines() {
@@ -135,7 +109,7 @@ pub fn load_globals(fname: &Path, game: Game) -> Result<HashMap<String, Global>>
         } else {
             line.split(", ").map(ToOwned::to_owned).collect()
         };
-        let rtype = add_game_wrapper(remove_game_wrapper(rtype), game);
+        let rtype = add_game_wrapper(remove_game_wrapper(rtype));
         globals.insert(name.to_owned(), Global::new(name.to_owned(), args, rtype));
     }
     Ok(globals)
@@ -182,7 +156,7 @@ impl NonGlobal {
     }
 }
 
-pub fn load_nonglobals(fname: &Path, game: Game) -> Result<HashMap<String, NonGlobal>> {
+pub fn load_nonglobals(fname: &Path) -> Result<HashMap<String, NonGlobal>> {
     let mut nonglobals = HashMap::new();
     let nonglobal = read_to_string(fname)?;
     for line in nonglobal.lines() {
@@ -196,14 +170,14 @@ pub fn load_nonglobals(fname: &Path, game: Game) -> Result<HashMap<String, NonGl
         let line = line.strip_suffix("),").context("parse error3")?;
         let (line, rtype) = line.rsplit_once("]), ").context("parse error4")?;
         let dtype = remove_game_wrapper(dtype);
-        let rtype = add_game_wrapper(remove_game_wrapper(rtype), game);
+        let rtype = add_game_wrapper(remove_game_wrapper(rtype));
         let args: Vec<_> = if line.is_empty() {
             Vec::new()
         } else {
             line.split(", ").map(ToOwned::to_owned).collect()
         };
         let idx = format!("{dtype}.{name}");
-        let dtype = add_game_wrapper(dtype, game);
+        let dtype = add_game_wrapper(dtype);
         nonglobals.insert(idx, NonGlobal::new(name.to_owned(), dtype, args, rtype));
     }
     Ok(nonglobals)

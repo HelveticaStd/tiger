@@ -1,9 +1,9 @@
 # CLAUDE.md
 
-Tiger is a Rust validator for Paradox game mods (ck3, vic3, imperator, eu5, hoi4). One library
-(`src/`) is compiled per game via cargo features; each game has a thin binary crate
-(`vic3-tiger/`, `ck3-tiger/`, ...). This file is mainly an orientation for **updating vic3-tiger
-to a new Victoria 3 version**.
+Tiger is a Rust validator for Victoria 3 mods. The library (`src/`, with tables in
+`tiger-tables/`) holds the validation logic; `vic3-tiger/` holds the command-line
+applications. Support for the other Paradox games has been
+removed; don't reintroduce per-game code or feature flags. This file is mainly an orientation for **updating vic3-tiger to a new Victoria 3 version**.
 
 ## Working rules
 
@@ -21,19 +21,16 @@ to a new Victoria 3 version**.
 ## Building and checking
 
 ```sh
-# library check per game (do all five after shared changes)
-cargo check --lib --no-default-features --features vic3   # ck3 imperator eu5 hoi4
-# vic3 binary (self_update needs openssl)
+# library check (there are no game feature flags any more)
+cargo check --lib
+# whole workspace incl. the binary (self_update needs openssl)
+nix-shell -p pkg-config openssl --run 'cargo check --workspace --all-targets'
 nix-shell -p pkg-config openssl --run 'cargo build -p vic3-tiger --release'
 # format (rustfmt.toml: use_small_heuristics = Max)
 nix-shell -p rustfmt --run 'rustfmt --edition 2024 <files>'
 # tests
-cargo test --no-default-features --features vic3 --lib
-cargo test --no-default-features --features ck3 --test test   # tests/files/mod* are ck3 mods
+cargo test --lib
 ```
-
-eu5 currently has many pre-existing dead-code warnings; they are not regressions. The `tests/test.rs`
-integration tests fail under the vic3 feature by design (they're ck3 mods).
 
 ## Where things are (vic3)
 
@@ -96,11 +93,14 @@ Local helper scripts live in `update-scripts/`.
    entry in `COMMON_DIRS`. Vanilla usage sometimes reveals undocumented forms (e.g. a trigger used
    as `x.trigger(arg)` needs an entry in the argument tables too).
 7. **Version**: bump the headers and the version string in `vic3-tiger/src/lib.rs`.
-8. **Verify**: compile all five games, run the tests, rustfmt the changed files, then
+8. **Verify**: compile the workspace, run the tests, rustfmt the changed files, then
    `update-scripts/vanilla_run.sh --baseline HEAD`. This runs the old and new builds on vanilla via
    an empty mod (`--show-vanilla --json`) and diffs the reports. Expect only removals. Restrict
    to files the patch touched with `report_diff.py --changed-files` (paths from
    `game_diff.sh --names`) to spot new vanilla mistakes vs. things still unhandled.
+   Also run it on the Better Politics mod against `@-`:
+   `update-scripts/vanilla_run.sh --baseline <@- commit id> --mod ~/Desktop/Better-Politics-Mod-Vic-3/better-politics-mod`
+   (the script takes a git rev; get it with `jj log -r @- --no-graph -T commit_id`).
 
 ## Interpreting vanilla reports
 

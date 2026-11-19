@@ -1,7 +1,6 @@
 use crate::block::Block;
 use crate::db::{Db, DbKind};
 use crate::everything::Everything;
-use crate::game::GameFlags;
 use crate::helpers::TigerHashSet;
 use crate::item::{Item, ItemLoader};
 use crate::report::{ErrorKey, untidy};
@@ -12,12 +11,12 @@ use crate::validator::Validator;
 pub struct MediaAlias {}
 
 inventory::submit! {
-    ItemLoader::Normal(GameFlags::Vic3, Item::MediaAlias, MediaAlias::add)
+    ItemLoader::Normal(Item::MediaAlias, MediaAlias::add)
 }
 
 impl MediaAlias {
     pub fn add(db: &mut Db, key: Token, block: Block) {
-        db.add_exact_dup_ok(Item::MediaAlias, key, block, Box::new(Self {}));
+        db.add(Item::MediaAlias, key, block, Box::new(Self {}));
     }
 }
 

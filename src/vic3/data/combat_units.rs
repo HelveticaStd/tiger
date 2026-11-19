@@ -1,7 +1,6 @@
 use crate::block::Block;
 use crate::db::{Db, DbKind};
 use crate::everything::Everything;
-use crate::game::GameFlags;
 use crate::item::{Item, ItemLoader};
 use crate::modif::validate_modifs;
 use crate::report::{ErrorKey, warn};
@@ -17,7 +16,7 @@ use crate::vic3::tables::modifs::maybe_warn_modifiable_capitalization;
 pub struct CombatUnit {}
 
 inventory::submit! {
-    ItemLoader::Normal(GameFlags::Vic3, Item::CombatUnit, CombatUnit::add)
+    ItemLoader::Normal(Item::CombatUnit, CombatUnit::add)
 }
 
 impl CombatUnit {
@@ -83,7 +82,7 @@ impl DbKind for CombatUnit {
 pub struct CombatUnitGroup {}
 
 inventory::submit! {
-    ItemLoader::Normal(GameFlags::Vic3, Item::CombatUnitGroup, CombatUnitGroup::add)
+    ItemLoader::Normal(Item::CombatUnitGroup, CombatUnitGroup::add)
 }
 
 impl CombatUnitGroup {
@@ -113,7 +112,7 @@ impl DbKind for CombatUnitGroup {
 pub struct CombatUnitExperienceLevel {}
 
 inventory::submit! {
-    ItemLoader::Normal(GameFlags::Vic3, Item::CombatUnitExperienceLevel, CombatUnitExperienceLevel::add)
+    ItemLoader::Normal(Item::CombatUnitExperienceLevel, CombatUnitExperienceLevel::add)
 }
 
 impl CombatUnitExperienceLevel {

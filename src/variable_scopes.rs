@@ -21,7 +21,6 @@ impl VariableScopes {
         Self { namespace, scopes: SccHashMap::default() }
     }
 
-    #[allow(dead_code)]
     pub fn config_override(&self, name: &'static str, scopes: Scopes) {
         self.scopes.upsert_sync(name, (scopes, true));
     }

@@ -1,7 +1,6 @@
 use anyhow::Result;
-use tiger_bin_shared::tiger;
-use vic3_tiger::GAME_CONSTS;
+use vic3_tiger::tiger;
 
 fn main() -> Result<()> {
-    tiger(GAME_CONSTS, env!("CARGO_PKG_VERSION"), env!("CARGO_PKG_NAME"))
+    tiger(env!("CARGO_PKG_VERSION"), env!("CARGO_PKG_NAME"))
 }

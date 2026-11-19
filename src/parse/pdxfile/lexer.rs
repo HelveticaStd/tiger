@@ -4,7 +4,6 @@ use std::str::CharIndices;
 
 use crate::block::Comparator;
 use crate::block::Eq::Single;
-use crate::game::Game;
 use crate::parse::ignore::{IgnoreFilter, IgnoreSize, parse_comment};
 use crate::parse::pdxfile::{CharExt, Cob};
 use crate::report::{ErrorKey, err, register_ignore_filter, untidy, warn};
@@ -268,7 +267,7 @@ impl Iterator for Lexer<'_> {
         while let Some((i, c)) = self.peek() {
             match c {
                 _ if c.is_ascii_whitespace() => self.consume(),
-                // This has been moved before c.is_id_char() because in hoi4, '@' is both a
+                // This has been moved before c.is_id_char() because '@' could be both a
                 // variable reference start and a component of an id, but can't start an id.
                 '@' => {
                     // A variable reference @name
@@ -301,14 +300,13 @@ impl Iterator for Lexer<'_> {
                             }
                         }
                         let token = id.take_to_token();
-                        if !Game::is_ck3() {
-                            let msg = "reader directives are only for CK3 so far";
+                        {
+                            let msg = "reader directives are not supported in Victoria 3";
                             err(ErrorKey::WrongGame).msg(msg).loc(&token).push();
                         }
                         let lexeme = match token.as_str() {
                             "@:register_variable" => {
-                                let msg =
-                                    "`@:register_variable` is (as of CK3 1.13) not yet supported";
+                                let msg = "`@:register_variable` is not supported";
                                 let info = "prefer just @name = value";
                                 err(ErrorKey::Bugs).msg(msg).info(info).loc(&token).push();
                                 Some(Lexeme::Directive(Directive::RegisterVariable, token))
@@ -320,7 +318,7 @@ impl Iterator for Lexer<'_> {
                                 None
                             }
                             "@:load_variable" => {
-                                let msg = "`@:load_variable` is (as of CK3 1.13) not yet supported";
+                                let msg = "`@:load_variable` is not supported";
                                 let info = "prefer just @name";
                                 err(ErrorKey::Bugs).msg(msg).info(info).loc(&token).push();
                                 Some(Lexeme::Directive(Directive::LoadVariable, token))
@@ -447,15 +445,6 @@ impl Iterator for Lexer<'_> {
                     let mut id = self.start_cob();
                     while let Some((i, c)) = self.peek() {
                         if c == '\n' {
-                            if Game::is_hoi4() {
-                                // In Hoi4, a newline always terminates a string.
-                                let msg = "quoted string not closed";
-                                let info = "reached end of line";
-                                warn(ErrorKey::ParseError).msg(msg).info(info).loc(self.loc).push();
-                                self.consume();
-                                let token = id.take_to_token();
-                                return Some(Ok((start_i, Lexeme::General(token), i + 1)));
-                            }
                             id.add_char(c);
                             self.consume();
                         } else if c == '\\' && !escaped {
@@ -492,16 +481,6 @@ impl Iterator for Lexer<'_> {
 
                             return Some(Ok((start_i, Lexeme::General(token), i + 1)));
                         } else {
-                            if Game::is_hoi4() && i - start_i == 255 {
-                                let msg = "string too long";
-                                let info = "in Hoi4 strings are limited to 255 bytes";
-                                err(ErrorKey::Overflow)
-                                    .strong()
-                                    .msg(msg)
-                                    .info(info)
-                                    .loc(self.loc)
-                                    .push();
-                            }
                             id.add_char(c);
                             self.consume();
                         }

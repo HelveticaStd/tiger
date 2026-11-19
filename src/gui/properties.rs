@@ -7,7 +7,6 @@ use thiserror::Error;
 
 #[cfg(doc)]
 use crate::datatype::Datatype;
-use crate::game::GameFlags;
 use crate::gui::BuiltinWidget;
 #[cfg(doc)]
 use crate::gui::GuiBlock;
@@ -87,8 +86,6 @@ pub enum GuiValidation {
     ChoiceSet(&'static [&'static str]),
     /// A block containing one widget, or the name of a template containing one widget.
     Widget,
-    /// An action tooltip block.
-    ActionTooltip,
     /// A string containing a localization text format specifier starting with `#`
     Format,
     /// A block containing two textformat names
@@ -558,7 +555,7 @@ impl GuiValidation {
         match property {
             accept_tabs => Boolean,
             acceptance => DatatypeExpr,
-            action_tooltip => ActionTooltip,
+            action_tooltip => UncheckedValue,
             active_item => Widget,
             activeframe => Integer,
             actor => Datacontext,
@@ -964,131 +961,79 @@ impl GuiValidation {
 }
 
 impl WidgetProperty {
-    /// Return which games support a given widget property
-    // LAST UPDATED CK3 VERSION 1.9.2.1
+    /// Return whether a widget property exists in Victoria 3.
     // LAST UPDATED VIC3 VERSION 1.3.6
-    // LAST UPDATED IMPERATOR VERSION 2.0.3
-    // TODO: verify rightclicksound property for Vic3 and Imperator
-    pub fn to_game_flags(self) -> GameFlags {
-        #[allow(clippy::match_same_arms)] // alphabetic is better
-        match self {
-            animate_negative_changes | autoresize_slider | click_modifiers => {
-                GameFlags::Ck3 | GameFlags::Vic3 | GameFlags::Eu5
-            }
-
-            coat_of_arms | coat_of_arms_mask => GameFlags::Ck3,
-
-            coat_of_arms_slot | colorpicker_reticule_icon => {
-                GameFlags::Ck3 | GameFlags::Vic3 | GameFlags::Eu5
-            }
-
-            drag_drop_args | drag_drop_base_type | drag_drop_id => GameFlags::Ck3,
-
-            drag_drop_data
-            | focus_on_visible
-            | force_data_properties_update
-            | grid_entity_name
-            | ignore_in_debug_draw
-            | ignore_unset_buttons
-            | index => GameFlags::Ck3 | GameFlags::Vic3 | GameFlags::Eu5,
-
-            input_action => GameFlags::Vic3 | GameFlags::Eu5,
-
-            invert_reticule_color | keyframe_editor_lane_container | Loop => {
-                GameFlags::Ck3 | GameFlags::Vic3 | GameFlags::Eu5
-            }
-
-            max_update_rate | min_dist_from_screen_edge => {
-                GameFlags::Ck3 | GameFlags::Vic3 | GameFlags::Eu5
-            }
-
-            on_keyframe_move
-            | onalt
-            | ondefault
-            | ondoubleclick
-            | oneditingfinished_with_changes
-            | oneditingstart
-            | onfocusout
-            | onshift
-            | progress_change_to_duration_curve
-            | pseudo_localization_enabled
-            | raw_text
-            | raw_tooltip
-            | restart_on_show
-            | rightclick_modifiers
-            | selectallonfocus
-            | skip_initial_animation
-            | timeline_line_direction
-            | timeline_line_height
-            | timeline_texts
-            | timeline_time_points => GameFlags::Ck3 | GameFlags::Vic3 | GameFlags::Eu5,
-
-            action_tooltip
-            | actor
-            | autoresize_axis
-            | button_tooltip_override
-            | cameracontrolwidget_entity_view
-            | clamp_pan_position
-            | clear_color
-            | colormap_coordinates
-            | contextmenu_enabled
-            | contextmenu_widget
-            | debug_text
-            | description
-            | disable_common_context
-            | disable_input_fallthrough
-            | distance
-            | enabled_input
-            | frame_grid
-            | ignore_layout
-            | left_action
-            | left_click_and_hold_action
-            | lowpriotextcontext
-            | max_aspect_ratio
-            | on_escape_pressed
-            | on_input_action_shortcut
-            | onrightpressed
-            | onrightreleased
-            | ontextcontextchanged
-            | parameter
-            | params
-            | plotrect
-            | primary_color
-            | proposer
-            | ranged_slider
-            | resizetofit
-            | right_action
-            | right_click_and_hold_action
-            | scene
-            | screen_grab
-            | secondary_color
-            | set_parent_dimension_to_minimum
-            | speed
-            | tagtooltip_enabled
-            | tertiary_color
-            | textcontext
-            | title
-            | tooltipmeta
-            | track_highlight
-            | track_range
-            | use_for_loading_screen
-            | use_global_input_instance
-            | wrap_length
-            | zoom_speed => GameFlags::Eu5,
-
-            tooltip_enabled => GameFlags::Vic3 | GameFlags::Imperator | GameFlags::Eu5,
-            tooltip_visible | tooltip_when_disabled => GameFlags::Ck3,
-            max_height | min_height | video | wrap_count => {
-                GameFlags::Ck3 | GameFlags::Vic3 | GameFlags::Eu5
-            }
-
-            draggable_behavior | drop_target | onctrl => GameFlags::Vic3 | GameFlags::Eu5,
-
-            frame_tier | ondatacontextchanged | dragdropid | dragdropargs | forcedown | url
-            | onleave_signal | onenter_signal => GameFlags::Imperator,
-
-            _ => GameFlags::all(),
-        }
+    pub fn valid_in_vic3(self) -> bool {
+        !matches!(
+            self,
+            coat_of_arms
+                | coat_of_arms_mask
+                | drag_drop_args
+                | drag_drop_base_type
+                | drag_drop_id
+                | action_tooltip
+                | actor
+                | autoresize_axis
+                | button_tooltip_override
+                | cameracontrolwidget_entity_view
+                | clamp_pan_position
+                | clear_color
+                | colormap_coordinates
+                | contextmenu_enabled
+                | contextmenu_widget
+                | debug_text
+                | description
+                | disable_common_context
+                | disable_input_fallthrough
+                | distance
+                | enabled_input
+                | frame_grid
+                | ignore_layout
+                | left_action
+                | left_click_and_hold_action
+                | lowpriotextcontext
+                | max_aspect_ratio
+                | on_escape_pressed
+                | on_input_action_shortcut
+                | onrightpressed
+                | onrightreleased
+                | ontextcontextchanged
+                | parameter
+                | params
+                | plotrect
+                | primary_color
+                | proposer
+                | ranged_slider
+                | resizetofit
+                | right_action
+                | right_click_and_hold_action
+                | scene
+                | screen_grab
+                | secondary_color
+                | set_parent_dimension_to_minimum
+                | speed
+                | tagtooltip_enabled
+                | tertiary_color
+                | textcontext
+                | title
+                | tooltipmeta
+                | track_highlight
+                | track_range
+                | use_for_loading_screen
+                | use_global_input_instance
+                | wrap_length
+                | zoom_speed
+                | tooltip_visible
+                | tooltip_when_disabled
+                | frame_tier
+                | ondatacontextchanged
+                | dragdropid
+                | dragdropargs
+                | forcedown
+                | url
+                | onleave_signal
+                | onenter_signal
+        )
     }
 }
 

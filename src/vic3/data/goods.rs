@@ -1,7 +1,6 @@
 use crate::block::Block;
 use crate::db::{Db, DbKind};
 use crate::everything::Everything;
-use crate::game::GameFlags;
 use crate::item::{Item, ItemLoader};
 use crate::token::Token;
 use crate::validator::Validator;
@@ -11,7 +10,7 @@ use crate::vic3::tables::modifs::maybe_warn_modifiable_capitalization;
 pub struct Goods {}
 
 inventory::submit! {
-    ItemLoader::Normal(GameFlags::Vic3, Item::Goods, Goods::add)
+    ItemLoader::Normal(Item::Goods, Goods::add)
 }
 
 impl Goods {

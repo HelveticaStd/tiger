@@ -9,15 +9,10 @@ use crate::date::Date;
 use crate::effect::validate_effect_internal;
 use crate::everything::Everything;
 use crate::helpers::{AllowInject, TigerHashSet, dup_assign_error};
-#[cfg(feature = "hoi4")]
-use crate::hoi4::variables::validate_variable;
 use crate::item::Item;
 use crate::lowercase::Lowercase;
-#[cfg(feature = "ck3")]
-use crate::report::fatal;
 use crate::report::{ErrorKey, Severity, report};
 use crate::scopes::Scopes;
-#[cfg(feature = "jomini")]
 use crate::script_value::{validate_script_value, validate_script_value_no_breakdown};
 use crate::special_tokens::SpecialTokens;
 use crate::token::Token;
@@ -40,7 +35,7 @@ mod value_validator;
 pub struct Validator<'a> {
     /// The block being validated
     block: &'a Block,
-    /// A link to all the loaded and processed CK3 and mod files
+    /// A link to all the loaded and processed vanilla and mod files
     data: &'a Everything,
     /// Fields that have been requested so far
     known_fields: Vec<&'a str>,
@@ -150,7 +145,6 @@ impl<'a> Validator<'a> {
 
     /// Require no more than one of the fields in `names` to be present in the block.
     /// Returns true iff it found exactly one.
-    #[allow(dead_code)]
     pub fn exclusive_fields(&mut self, names: &[&str]) -> bool {
         let mut count = 0;
         for name in names {
@@ -178,18 +172,6 @@ impl<'a> Validator<'a> {
         found
     }
 
-    /// Require field `name` to be present in the block, and warn if it isn't there.
-    /// Returns true iff the field is present. Warns at [`Severity::Fatal`] level.
-    #[cfg(feature = "ck3")] // vic3 happens not to use; silence dead code warning
-    pub fn req_field_fatal(&mut self, name: &str) -> bool {
-        let found = self.check_key(name);
-        if !found {
-            let msg = format!("required field `{name}` missing");
-            fatal(ErrorKey::FieldMissing).msg(msg).loc(self.block).push();
-        }
-        found
-    }
-
     /// Require field `name` to not be in the block, and warn if it is found.
     /// The warning will include the output from the `only_for` closure,
     /// which describes where the field *is* expected.
@@ -208,7 +190,6 @@ impl<'a> Validator<'a> {
 
     /// Require field `name` to not be in the block. If it is found, warn that it has been replaced by `replaced_by`.
     /// This is used to adapt to and warn about changes in the game engine.
-    #[cfg(any(feature = "ck3", feature = "vic3"))]
     pub fn replaced_field(&mut self, name: &str, replaced_by: &str) {
         let sev = Severity::Error.at_most(self.max_severity);
         self.multi_field_check(name, |key, _| {
@@ -354,7 +335,6 @@ impl<'a> Validator<'a> {
     /// Expect no more than one `name` field in the block.
     /// `kind` is the kind of identifier expected here (for display to the user).
     /// Returns the field's value if the field is present.
-    #[cfg(feature = "jomini")]
     pub fn field_identifier_or_flag(
         &mut self,
         name: &str,
@@ -403,7 +383,6 @@ impl<'a> Validator<'a> {
     }
 
     /// Just like [`Validator::field_validated_value`], but expect any number of `name` fields in the block.
-    #[allow(dead_code)]
     pub fn multi_field_validated_value<F>(&mut self, name: &str, mut f: F) -> bool
     where
         F: FnMut(&Token, ValueValidator),
@@ -431,35 +410,6 @@ impl<'a> Validator<'a> {
         })
     }
 
-    /// Expect field `name`, if present, to be a variable reference.
-    /// Expect no more than one `name` field in the block.
-    /// Returns true iff the field is present.
-    #[cfg(feature = "hoi4")]
-    pub fn field_variable(&mut self, name: &str, sc: &mut ScopeContext) -> bool {
-        let sev = Severity::Error.at_most(self.max_severity);
-        self.field_check(name, AllowInject::Yes, |_, bv| {
-            if let Some(token) = bv.expect_value() {
-                validate_variable(token, self.data, sc, sev);
-            }
-        })
-    }
-
-    /// Expect field `name`, if present, to be a variable reference or an integer.
-    /// Expect no more than one `name` field in the block.
-    /// Returns true iff the field is present.
-    #[cfg(feature = "hoi4")]
-    pub fn field_variable_or_integer(&mut self, name: &str, sc: &mut ScopeContext) -> bool {
-        let sev = Severity::Error.at_most(self.max_severity);
-        self.field_check(name, AllowInject::Yes, |_, bv| {
-            if let Some(token) = bv.expect_value() {
-                if token.is_number() {
-                    token.expect_integer();
-                } else {
-                    validate_variable(token, self.data, sc, sev);
-                }
-            }
-        })
-    }
     /// Expect field `name`, if present, to be set to the key of an `on_action`.
     /// The action is looked up and must exist.
     /// If it would be useful, validate the action with the given `ScopeContext`.
@@ -483,7 +433,6 @@ impl<'a> Validator<'a> {
     /// If it would be useful, validate the event with the given `ScopeContext`.
     /// Expect no more than one `name` field in the block.
     /// Returns true iff the field is present.
-    #[allow(dead_code)]
     pub fn field_event(&mut self, name: &str, sc: &mut ScopeContext) -> bool {
         let sev = self.max_severity;
         self.field_check(name, AllowInject::Yes, |_, bv| {
@@ -519,7 +468,6 @@ impl<'a> Validator<'a> {
     ///
     /// Expect no more than one `name` field in the block.
     /// Returns true iff the field is present.
-    #[allow(dead_code)]
     pub fn field_localization(&mut self, name: &str, sc: &mut ScopeContext) -> bool {
         let sev = self.max_severity;
         self.field_check(name, AllowInject::Yes, |_, bv| {
@@ -549,7 +497,6 @@ impl<'a> Validator<'a> {
 
     /// Returns true iff the field is present.
     /// Just like [`Validator::field_target`], but allows multiple fields.
-    #[allow(dead_code)]
     pub fn multi_field_target(
         &mut self,
         name: &str,
@@ -566,7 +513,6 @@ impl<'a> Validator<'a> {
 
     /// Just like [`Validator::field_target`], but allows the value to be simply "`this`".
     /// It is expected to be used judiciously in cases where "`this`" can be correct.
-    #[allow(dead_code)]
     pub fn field_target_ok_this(
         &mut self,
         name: &str,
@@ -584,7 +530,6 @@ impl<'a> Validator<'a> {
     /// This is a combination of [`Validator::field_item`] and [`Validator::field_target`]. If the field is present
     /// and is not a known `itype` item, then it is evaluated as a target.
     /// Returns true iff the field is present.
-    #[allow(dead_code)]
     pub fn field_item_or_target(
         &mut self,
         name: &str,
@@ -605,7 +550,6 @@ impl<'a> Validator<'a> {
     /// This is a combination of [`Validator::field_item`] and [`Validator::field_target_ok_this`].
     /// If the field is present and is not a known `itype` item, then it is evaluated as a target.
     /// Returns true iff the field is present.
-    #[allow(dead_code)]
     pub fn field_item_or_target_ok_this(
         &mut self,
         name: &str,
@@ -709,19 +653,6 @@ impl<'a> Validator<'a> {
         })
     }
 
-    /// Expect field `name`, if present, to be set to a number with up to 5 decimals.
-    /// (5 decimals is the limit accepted by the game engine in most contexts).
-    /// Expect any number of `name` fields.
-    /// Returns true iff the field is present.
-    #[cfg(feature = "hoi4")]
-    pub fn multi_field_numeric(&mut self, name: &str) -> bool {
-        self.multi_field_check(name, |_, bv| {
-            if let Some(token) = bv.expect_value() {
-                token.expect_number();
-            }
-        })
-    }
-
     /// Expect field `name`, if present, to be set to a number with any number of decimals.
     /// Expect no more than one `name` field.
     /// Returns true iff the field is present.
@@ -733,7 +664,6 @@ impl<'a> Validator<'a> {
         })
     }
 
-    #[cfg(any(feature = "ck3", feature = "vic3"))]
     pub fn field_numeric_range_internal<R: RangeBounds<f64>>(
         &mut self,
         name: &str,
@@ -777,16 +707,8 @@ impl<'a> Validator<'a> {
     /// Expect field `name`, if present, to be set to a number within the `range` provided.
     /// Accept at most 5 decimals. (5 decimals is the limit accepted by the game engine in most contexts).
     /// Expect no more than one `name` field.
-    #[cfg(any(feature = "ck3", feature = "vic3"))]
     pub fn field_numeric_range<R: RangeBounds<f64>>(&mut self, name: &str, range: R) {
         self.field_numeric_range_internal(name, range, false);
-    }
-
-    /// Expect field `name`, if present, to be set to a number within the `range` provided.
-    /// Expect no more than one `name` field.
-    #[cfg(feature = "ck3")]
-    pub fn field_precise_numeric_range<R: RangeBounds<f64>>(&mut self, name: &str, range: R) {
-        self.field_numeric_range_internal(name, range, true);
     }
 
     /// Expect field `name`, if present, to be set to a date.
@@ -838,7 +760,6 @@ impl<'a> Validator<'a> {
     ///
     /// Expect no more than one `name` field in the block.
     /// Returns true iff the field is present.
-    #[allow(dead_code)]
     pub fn field_trigger_rooted(
         &mut self,
         name: &str,
@@ -868,7 +789,6 @@ impl<'a> Validator<'a> {
     ///
     /// Expect no more than one `name` field in the block.
     /// Returns true iff the field is present.
-    #[allow(dead_code)]
     pub fn field_trigger_builder<F>(
         &mut self,
         name: &str,
@@ -900,7 +820,6 @@ impl<'a> Validator<'a> {
     ///
     /// Expect no more than one `name` field in the block.
     /// Returns true iff the field is present.
-    #[allow(dead_code)]
     pub fn field_effect(
         &mut self,
         name: &str,
@@ -929,7 +848,6 @@ impl<'a> Validator<'a> {
     ///
     /// Expect no more than one `name` field in the block.
     /// Returns true iff the field is present.
-    #[allow(dead_code)]
     pub fn field_effect_rooted(
         &mut self,
         name: &str,
@@ -959,7 +877,6 @@ impl<'a> Validator<'a> {
     ///
     /// Expect no more than one `name` field in the block.
     /// Returns true iff the field is present.
-    #[allow(dead_code)]
     pub fn field_effect_builder<F>(
         &mut self,
         name: &str,
@@ -996,7 +913,6 @@ impl<'a> Validator<'a> {
     ///
     /// Expect no more than one `name` field in the block.
     /// Returns true iff the field is present.
-    #[cfg(feature = "jomini")]
     pub fn field_script_value(&mut self, name: &str, sc: &mut ScopeContext) -> bool {
         self.field_check(name, AllowInject::Yes, |_, bv| {
             // TODO: pass max_severity value down
@@ -1007,7 +923,6 @@ impl<'a> Validator<'a> {
     /// Just like [`Validator::field_script_value`], but does not warn if it is an inline script value and the `desc` fields
     /// in it do not contain valid localizations. This is generally used for script values that will never be shown to
     /// the user except in debugging contexts, such as `ai_will_do`.
-    #[cfg(any(feature = "ck3", feature = "vic3", feature = "eu5"))]
     pub fn field_script_value_no_breakdown(&mut self, name: &str, sc: &mut ScopeContext) -> bool {
         self.field_check(name, AllowInject::Yes, |_, bv| {
             // TODO: pass max_severity value down
@@ -1021,7 +936,6 @@ impl<'a> Validator<'a> {
     /// with a key that is further away.
     ///
     /// Does not warn if it is an inline script value and the `desc` fields in it do not contain valid localizations.
-    #[cfg(feature = "jomini")]
     pub fn field_script_value_rooted(&mut self, name: &str, scopes: Scopes) -> bool {
         self.field_check(name, AllowInject::Yes, |key, bv| {
             let mut sc = ScopeContext::new(scopes, key);
@@ -1034,8 +948,6 @@ impl<'a> Validator<'a> {
     /// to be used for the `root` of a `ScopeContext` that is made on the spot. This is a convenient way to associate the
     /// `root` type with the key of this field, for clearer warnings. A passed-in `ScopeContext` would have to be associated
     /// with a key that is further away.
-    #[cfg(feature = "jomini")]
-    #[allow(dead_code)]
     pub fn field_script_value_no_breakdown_rooted(&mut self, name: &str, scopes: Scopes) -> bool {
         self.field_check(name, AllowInject::Yes, |key, bv| {
             let mut sc = ScopeContext::new(scopes, key);
@@ -1047,8 +959,6 @@ impl<'a> Validator<'a> {
     /// Just like [`Validator::field_script_value`], but it takes a closure that uses the field key token
     /// as the input to build and output a [`ScopeContext`]. This is a convenient way to associate the `root` type with the key
     /// of this field, for clearer warnings. A passed-in `ScopeContext` would have to be associated with a key that is further away.
-    #[cfg(feature = "jomini")]
-    #[allow(dead_code)]
     pub fn field_script_value_builder<F>(&mut self, name: &str, mut f: F) -> bool
     where
         F: FnMut(&Token) -> ScopeContext,
@@ -1065,8 +975,6 @@ impl<'a> Validator<'a> {
     /// of this field, for clearer warnings. A passed-in `ScopeContext` would have to be associated with a key that is further away.
     ///
     /// Does not warn if it is an inline script value and the `desc` fields in it do not contain valid localizations.
-    #[cfg(feature = "jomini")]
-    #[allow(dead_code)]
     pub fn field_script_value_no_breakdown_builder<F>(&mut self, name: &str, mut f: F) -> bool
     where
         F: FnMut(&Token) -> ScopeContext,
@@ -1079,7 +987,6 @@ impl<'a> Validator<'a> {
     }
 
     /// Just like [`Validator::field_script_value`], but it can accept a literal `flag:something` value as well as a script value.
-    #[cfg(feature = "jomini")]
     pub fn field_script_value_or_flag(&mut self, name: &str, sc: &mut ScopeContext) -> bool {
         self.field_check(name, AllowInject::Yes, |_, bv| {
             // TODO: pass max_severity value down
@@ -1092,7 +999,6 @@ impl<'a> Validator<'a> {
     }
 
     /// Just like [`Validator::field_script_value`], but it it expects any number of `name` fields.
-    #[cfg(feature = "jomini")]
     pub fn multi_field_script_value(&mut self, name: &str, sc: &mut ScopeContext) -> bool {
         self.multi_field_check(name, |_, bv| {
             // TODO: pass max_severity value down
@@ -1113,40 +1019,6 @@ impl<'a> Validator<'a> {
                 report(ErrorKey::Choice, sev).msg(msg).loc(token).push();
             }
         })
-    }
-
-    /// Just like [`Validator::field_choice`], but expect any number of `name` fields in the block.
-    #[allow(dead_code)] // not currently used
-    pub fn multi_field_choice(&mut self, name: &str, choices: &[&str]) -> bool {
-        let sev = Severity::Error.at_most(self.max_severity);
-        self.multi_field_check(name, |_, bv| {
-            if let Some(token) = bv.expect_value()
-                && !choices.contains(&token.as_str())
-            {
-                let msg = format!("expected one of {}", choices.join(", "));
-                report(ErrorKey::Choice, sev).msg(msg).loc(token).push();
-            }
-        })
-    }
-
-    /// Just like [`Validator::multi_field_choice`], but allow other comparators than `=`
-    #[allow(dead_code)]
-    pub fn multi_field_choice_any_cmp(&mut self, name: &str, choices: &[&str]) -> bool {
-        let mut found = false;
-        let sev = Severity::Error.at_most(self.max_severity);
-        for Field(key, _, bv) in self.block.iter_fields() {
-            if key.is(name) {
-                self.known_fields.push(key.as_str());
-                found = true;
-                if let Some(token) = bv.expect_value()
-                    && !choices.contains(&token.as_str())
-                {
-                    let msg = format!("expected one of {}", choices.join(", "));
-                    report(ErrorKey::Choice, sev).msg(msg).loc(token).push();
-                }
-            }
-        }
-        found
     }
 
     /// Expect field `name`, if present, to be of the form `name = { value value value ... }` with any number of values.
@@ -1188,7 +1060,6 @@ impl<'a> Validator<'a> {
     /// Expect every value to be an entry from the choices array.
     /// Expect no more than one `name` field in the block.
     /// Returns true iff the field is present.
-    #[allow(dead_code)]
     pub fn field_list_choice(&mut self, name: &str, choices: &[&str]) -> bool {
         let sev = Severity::Error.at_most(self.max_severity);
         self.field_validated_list(name, |token, _| {
@@ -1199,17 +1070,7 @@ impl<'a> Validator<'a> {
         })
     }
 
-    #[cfg(feature = "ck3")]
-    pub fn field_icon(&mut self, name: &str, define: &str, suffix: &str) -> bool {
-        self.field_check(name, AllowInject::Yes, |_, bv| {
-            if let Some(token) = bv.expect_value() {
-                self.data.verify_icon(define, token, suffix);
-            }
-        })
-    }
-
     /// Just like [`Validator::field_validated_list`], but expect any number of `name` fields in the block.
-    #[allow(dead_code)]
     pub fn multi_field_validated_list<F>(&mut self, name: &str, mut f: F) -> bool
     where
         F: FnMut(&Token, &Everything),
@@ -1224,7 +1085,6 @@ impl<'a> Validator<'a> {
     }
 
     /// Just like [`Validator::field_list_items`], but expect any number of `name` fields in the block.
-    #[cfg(any(feature = "ck3", feature = "hoi4", feature = "vic3"))]
     pub fn multi_field_list_items(&mut self, name: &str, item: Item) -> bool {
         let sev = self.max_severity;
         self.multi_field_validated_list(name, |token, data| {
@@ -1233,7 +1093,6 @@ impl<'a> Validator<'a> {
     }
 
     /// Just like [`Validator::field_list_choice`], but expect any number of `name` fields in the block.
-    #[allow(dead_code)]
     pub fn multi_field_list_choice(&mut self, name: &str, choices: &[&str]) -> bool {
         let sev = Severity::Error.at_most(self.max_severity);
         self.multi_field_validated_list(name, |token, _| {
@@ -1285,7 +1144,6 @@ impl<'a> Validator<'a> {
     }
 
     /// Just like [`Validator::multi_field_any_cmp`], but takes a validation closure.
-    #[allow(dead_code)]
     pub fn multi_field_validated_any_cmp<F>(&mut self, name: &str, mut f: F) -> bool
     where
         F: FnMut(&BV, &Everything),
@@ -1355,30 +1213,6 @@ impl<'a> Validator<'a> {
         self.field_validated(name, |bv, data| f(bv, data, sc))
     }
 
-    /// Just like [`Validator::field_validated_sc`], but instead of a full [`ScopeContext`] it just gets the scope type
-    /// to be used for the `root` of a [`ScopeContext`] that is made on the spot. This is a convenient way to associate the
-    /// `root` type with the key of this field, for clearer warnings. A passed-in [`ScopeContext`] would have to be associated
-    /// with a key that is further away.
-    #[cfg(feature = "ck3")] // vic3 happens not to use; silence dead code warning
-    pub fn field_validated_rooted<F>(&mut self, name: &str, scopes: Scopes, f: F) -> bool
-    where
-        F: FnMut(&BV, &Everything, &mut ScopeContext),
-    {
-        self.field_validated_build_sc(name, |key| ScopeContext::new(scopes, key), f)
-    }
-
-    #[cfg(feature = "ck3")]
-    pub fn field_validated_build_sc<B, F>(&mut self, name: &str, mut b: B, mut f: F) -> bool
-    where
-        B: FnMut(&Token) -> ScopeContext,
-        F: FnMut(&BV, &Everything, &mut ScopeContext),
-    {
-        self.field_validated_key(name, |key, bv, data| {
-            let mut sc = b(key);
-            f(bv, data, &mut sc);
-        })
-    }
-
     /// Just like [`Validator::field_validated`], but expect any number of `name` fields in the block.
     pub fn multi_field_validated<F>(&mut self, name: &str, mut f: F) -> bool
     where
@@ -1396,26 +1230,7 @@ impl<'a> Validator<'a> {
         found
     }
 
-    /// Just like [`Validator::field_validated_key`], but expect any number of `name` fields in the block.
-    #[cfg(any(feature = "ck3", feature = "eu5"))] // vic3 happens not to use; silence dead code warning
-    pub fn multi_field_validated_key<F>(&mut self, name: &str, mut f: F) -> bool
-    where
-        F: FnMut(&Token, &BV, &Everything),
-    {
-        let mut found = false;
-        for Field(key, cmp, bv) in self.block.iter_fields() {
-            if key.is(name) {
-                self.known_fields.push(key.as_str());
-                self.expect_eq_qeq(key, *cmp);
-                f(key, bv, self.data);
-                found = true;
-            }
-        }
-        found
-    }
-
     /// Just like [`Validator::field_validated_sc`], but expect any number of `name` fields in the block.
-    #[allow(dead_code)]
     pub fn multi_field_validated_sc<F>(
         &mut self,
         name: &str,
@@ -1450,7 +1265,6 @@ impl<'a> Validator<'a> {
     }
 
     /// Just like [`Validator::field_validated_block_sc`], but expect any number of `name` fields in the block.
-    #[allow(dead_code)]
     pub fn multi_field_validated_block_sc<F>(
         &mut self,
         name: &str,
@@ -1492,7 +1306,6 @@ impl<'a> Validator<'a> {
 
     /// Just like [`Validator::multi_field_validated_block`], but warn if the field is redefined in
     /// the same file.
-    #[cfg(feature = "vic3")]
     pub fn multi_warn_field_validated_block<F>(&mut self, name: &str, mut f: F) -> bool
     where
         F: FnMut(&Block, &Everything),
@@ -1540,32 +1353,6 @@ impl<'a> Validator<'a> {
         found.is_some()
     }
 
-    #[allow(dead_code)]
-    pub fn field_validated_block_build_sc<B, F>(&mut self, name: &str, mut b: B, mut f: F) -> bool
-    where
-        B: FnMut(&Token) -> ScopeContext,
-        F: FnMut(&Block, &Everything, &mut ScopeContext),
-    {
-        let mut found = None;
-        for Field(key, cmp, bv) in self.block.iter_fields() {
-            if (self.case_sensitive && key.is(name))
-                || (!self.case_sensitive && key.lowercase_is(name))
-            {
-                self.known_fields.push(key.as_str());
-                if let Some(other) = found {
-                    dup_assign_error(key, other, AllowInject::No);
-                }
-                self.expect_eq_qeq(key, *cmp);
-                if let Some(block) = bv.expect_block() {
-                    let mut sc = b(key);
-                    f(block, self.data, &mut sc);
-                }
-                found = Some(key);
-            }
-        }
-        found.is_some()
-    }
-
     /// Just like [`Validator::field_validated_key_block`], but expect any number of `name` fields in the block.
     pub fn multi_field_validated_key_block<F>(&mut self, name: &str, mut f: F) -> bool
     where
@@ -1598,91 +1385,6 @@ impl<'a> Validator<'a> {
         F: FnMut(&Block, &Everything, &mut ScopeContext),
     {
         self.field_validated_block(name, |b, data| f(b, data, sc))
-    }
-
-    /// Just like [`Validator::field_validated_block_sc`], but instead of a full [`ScopeContext`] it just gets the scope type
-    /// to be used for the `root` of a [`ScopeContext`] that is made on the spot. This is a convenient way to associate the
-    /// `root` type with the key of this field, for clearer warnings. A passed-in [`ScopeContext`] would have to be associated
-    /// with a key that is further away.
-    #[allow(dead_code)]
-    pub fn field_validated_block_rooted<F>(&mut self, name: &str, scopes: Scopes, f: F) -> bool
-    where
-        F: FnMut(&Block, &Everything, &mut ScopeContext),
-    {
-        self.field_validated_block_build_sc(name, |key| ScopeContext::new(scopes, key), f)
-    }
-
-    /// Just like [`Validator::field_validated_block_rooted`], but expect any number of `name` fields in the block.
-    #[cfg(feature = "ck3")] // vic3 happens not to use; silence dead code warning
-    pub fn multi_field_validated_block_rooted<F>(&mut self, name: &str, scopes: Scopes, mut f: F)
-    where
-        F: FnMut(&Block, &Everything, &mut ScopeContext),
-    {
-        for Field(key, cmp, bv) in self.block.iter_fields() {
-            if (self.case_sensitive && key.is(name))
-                || (!self.case_sensitive && key.lowercase_is(name))
-            {
-                self.known_fields.push(key.as_str());
-                self.expect_eq_qeq(key, *cmp);
-                if let Some(block) = bv.expect_block() {
-                    let mut sc = ScopeContext::new(scopes, key);
-                    f(block, self.data, &mut sc);
-                }
-            }
-        }
-    }
-
-    /// Just like [`Validator::field_validated_block_rooted`], but it takes the passed-in `ScopeContext` and associates its
-    /// root with this field's key instead of whatever it was associated with before. This is purely to get better warnings.
-    ///
-    /// TODO: get rid of this in favor of making proper `ScopeContext` to begin with.
-    #[cfg(feature = "ck3")] // vic3 happens not to use; silence dead code warning
-    pub fn field_validated_block_rerooted<F>(
-        &mut self,
-        name: &str,
-        sc: &ScopeContext,
-        scopes: Scopes,
-        mut f: F,
-    ) -> bool
-    where
-        F: FnMut(&Block, &Everything, &mut ScopeContext),
-    {
-        let mut found = None;
-        for Field(key, cmp, bv) in self.block.iter_fields() {
-            if (self.case_sensitive && key.is(name))
-                || (!self.case_sensitive && key.lowercase_is(name))
-            {
-                self.known_fields.push(key.as_str());
-                if let Some(other) = found {
-                    dup_assign_error(key, other, AllowInject::No);
-                }
-                self.expect_eq_qeq(key, *cmp);
-                if let Some(block) = bv.expect_block() {
-                    let mut sc = sc.clone();
-                    sc.change_root(scopes, key);
-                    f(block, self.data, &mut sc);
-                }
-                found = Some(key);
-            }
-        }
-        found.is_some()
-    }
-
-    /// Just like [`Validator::field_block`], but expect any number of `name` fields in the block.
-    #[cfg(feature = "ck3")] // vic3 happens not to use; silence dead code warning
-    pub fn multi_field_block(&mut self, name: &str) -> bool {
-        let mut found = false;
-        for Field(key, cmp, bv) in self.block.iter_fields() {
-            if (self.case_sensitive && key.is(name))
-                || (!self.case_sensitive && key.lowercase_is(name))
-            {
-                self.known_fields.push(key.as_str());
-                self.expect_eq_qeq(key, *cmp);
-                bv.expect_block();
-                found = true;
-            }
-        }
-        found
     }
 
     /// Expect this [`Block`] to be a block with exactly `expect` loose values that are integers.
@@ -1730,7 +1432,6 @@ impl<'a> Validator<'a> {
     }
 
     /// Like [`Validator::req_tokens_numbers_exactly`] but the numbers can have any number of decimals.
-    #[allow(dead_code)]
     pub fn req_tokens_precise_numbers_exactly(&mut self, expect: usize) {
         self.accepted_tokens = true;
         let mut found = 0;
@@ -1747,7 +1448,6 @@ impl<'a> Validator<'a> {
     }
 
     /// Like [`Validator::field_list_numeric_exactly`] but the numbers can have any number of decimals.
-    #[allow(dead_code)]
     pub fn field_list_precise_numeric_exactly(&mut self, name: &str, expect: usize) {
         self.field_validated_block(name, |block, data| {
             let mut vd = Validator::new(block, data);
@@ -1765,7 +1465,6 @@ impl<'a> Validator<'a> {
 
     /// If `name` is present in the block, emit a low-severity warning together with the helpful message `msg`.
     /// This is for harmless but unneeded fields.
-    #[allow(dead_code)]
     pub fn advice_field(&mut self, name: &str, msg: &str) {
         if let Some(key) = self.block.get_key(name) {
             self.known_fields.push(key.as_str());
@@ -1785,7 +1484,6 @@ impl<'a> Validator<'a> {
     /// Expect the block to contain any number of loose sub-blocks (possibly in addition to other things).
     /// Return a vector of those blocks.
     /// TODO: make callers use `validated_blocks` instead.
-    #[allow(dead_code)]
     pub fn blocks(&mut self) -> Vec<&Block> {
         self.accepted_blocks = true;
         self.block.iter_blocks().collect()
@@ -1793,7 +1491,6 @@ impl<'a> Validator<'a> {
 
     /// Expect the block to contain any number of loose sub-blocks (possibly in addition to other things).
     /// Run the closure `f(block, data)` for every sub-block.
-    #[cfg(any(feature = "vic3", feature = "imperator"))] // ck3 happens not to use; silence dead code warning
     pub fn validated_blocks<F>(&mut self, mut f: F)
     where
         F: FnMut(&Block, &Everything),
@@ -1839,7 +1536,6 @@ impl<'a> Validator<'a> {
     }
 
     /// Expect the block to contain any number of `key = value` or `key = { block }` fields where the key is an integer.
-    #[allow(dead_code)]
     pub fn integer_keys<F: FnMut(&Token, &BV)>(&mut self, mut f: F) {
         for Field(key, cmp, bv) in self.block.iter_fields() {
             if key.is_integer() {
@@ -1853,7 +1549,6 @@ impl<'a> Validator<'a> {
     /// Expect the block to contain any number of `key = value` or `key = { block }` fields where the key is a number with up to 5 decimals.
     /// Return them as a vector of (key, bv) pairs.
     /// TODO: make this take a closure.
-    #[cfg(feature = "vic3")] // ck3 happens not to use; silence dead code warning
     pub fn numeric_keys<F: FnMut(&Token, &BV)>(&mut self, mut f: F) {
         for Field(key, cmp, bv) in self.block.iter_fields() {
             if key.is_number() {
@@ -1864,29 +1559,9 @@ impl<'a> Validator<'a> {
         }
     }
 
-    /// Expect the block to contain any number of `key = { block }` fields where the key is a date.
-    /// Run the closure `f(date, block, data)` for every matching field.
-    #[cfg(any(feature = "ck3", feature = "hoi4"))]
-    pub fn validate_history_blocks<F>(&mut self, mut f: F)
-    where
-        F: FnMut(Date, &Token, &Block, &Everything),
-    {
-        for Field(key, cmp, bv) in self.block.iter_fields() {
-            if let Ok(date) = Date::try_from(key) {
-                key.expect_date(); // warn about unusual date formats
-                self.known_fields.push(key.as_str());
-                self.expect_eq_qeq(key, *cmp);
-                if let Some(block) = bv.expect_block() {
-                    f(date, key, block, self.data);
-                }
-            }
-        }
-    }
-
     /// Expect the block to contain any number of `key = value` or `key = { block }`fields
     /// where each key is a unique Item of type itype.
     /// Run the closure `f(key, bv, data)` for every matching block.
-    #[allow(dead_code)]
     pub fn validate_item_key_fields<F>(&mut self, itype: Item, mut f: F)
     where
         F: FnMut(&Token, &BV, &Everything),
@@ -1913,7 +1588,6 @@ impl<'a> Validator<'a> {
     /// Expect the block to contain any number of `key = value` fields
     /// where each key is a unique Item of type itype.
     /// Run the closure `f(key, vd)` for every matching block.
-    #[allow(dead_code)]
     pub fn validate_item_key_values<F>(&mut self, itype: Item, mut f: F)
     where
         F: FnMut(&Token, ValueValidator),
@@ -1931,7 +1605,6 @@ impl<'a> Validator<'a> {
     /// Expect the block to contain any number of `key = { block }` fields
     /// where each key is a unique Item of type itype.
     /// Run the closure `f(key, block, data)` for every matching block.
-    #[allow(dead_code)]
     pub fn validate_item_key_blocks<F>(&mut self, itype: Item, mut f: F)
     where
         F: FnMut(&Token, &Block, &Everything),
