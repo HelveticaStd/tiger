@@ -23,9 +23,9 @@ removed; don't reintroduce per-game code or feature flags. This file is mainly a
 ```sh
 # library check (there are no game feature flags any more)
 cargo check --lib
-# whole workspace incl. the binary (self_update needs openssl)
-nix-shell -p pkg-config openssl --run 'cargo check --workspace --all-targets'
-nix-shell -p pkg-config openssl --run 'cargo build -p vic3-tiger --release'
+# whole workspace incl. the binary
+cargo check --workspace --all-targets
+cargo build -p vic3-tiger --release
 # format (rustfmt.toml: use_small_heuristics = Max)
 nix-shell -p rustfmt --run 'rustfmt --edition 2024 <files>'
 # tests

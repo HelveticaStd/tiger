@@ -48,10 +48,6 @@
             "vic3-tiger"
           ];
 
-          # self_update links against openssl
-          nativeBuildInputs = [ pkgs.pkg-config ];
-          buildInputs = [ pkgs.openssl ];
-
           meta = {
             description = "Validator that checks Victoria 3 mod files for mistakes and warns about them";
             homepage = "https://github.com/amtep/tiger";
@@ -80,8 +76,6 @@
             pkgs.clippy
             pkgs.rustfmt
             pkgs.rust-analyzer
-            pkgs.pkg-config
-            pkgs.openssl
           ];
           env.RUST_SRC_PATH = "${pkgs.rustPlatform.rustLibSrc}";
         };

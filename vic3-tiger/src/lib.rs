@@ -3,7 +3,6 @@
 mod auto;
 mod gamedir;
 mod tiger;
-mod update;
 mod version;
 
 pub use auto::run as auto;
