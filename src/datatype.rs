@@ -90,15 +90,6 @@ impl CodeChain {
             None
         }
     }
-
-    #[cfg(feature = "jomini")]
-    pub fn without_last(&self) -> Self {
-        if self.codes.is_empty() {
-            CodeChain { codes: Box::new([]) }
-        } else {
-            CodeChain { codes: Box::from(&self.codes[..self.codes.len() - 1]) }
-        }
-    }
 }
 
 /// Result from looking up a name in the promotes or functions tables.
@@ -126,6 +117,113 @@ fn validate_custom(token: &Token, data: &Everything, scopes: Scopes, lang: Optio
     if let Some((key, block)) = data.get_key_block(Item::CustomLocalization, token.as_str()) {
         CustomLocalization::validate_custom_call(key, block, data, token, scopes, lang, "", None);
     }
+}
+
+/// Deduce the scope type that a datafunction chain like `GetPlayer.MakeScope` evaluates to.
+/// It's made a bit tricky by the `MakeScope` at the end, which transforms the actual scope type
+/// into just a `Datatype::Scope`, so leave that off the chain.
+// TODO: handle MakeScopeValue calls
+#[cfg(feature = "jomini")]
+pub(crate) fn deduce_scope(
+    codes: &[Code],
+    data: &Everything,
+    context_sc: &mut ScopeContext,
+    dc: &DataContext,
+) -> Scopes {
+    if let Some((last, rest)) = codes.split_last()
+        && last.name.is("MakeScope")
+    {
+        let chain = CodeChain { codes: Box::from(rest) };
+        let rtype =
+            validate_datatypes(&chain, data, context_sc, dc, Datatype::Unknown, None, None, true);
+        scope_from_datatype(rtype).unwrap_or(Scopes::all())
+    } else {
+        Scopes::all()
+    }
+}
+
+/// Add the named scopes from the `AddScope('name', scope)` (and `End`) links in `codes` to `sc`.
+///
+/// Returns false if the links are malformed. If `report_shape` is true, it also reports links
+/// that are neither `AddScope` nor `End`.
+#[cfg(feature = "jomini")]
+pub(crate) fn add_gui_scopes(
+    sc: &mut ScopeContext,
+    codes: &[Code],
+    data: &Everything,
+    context_sc: &mut ScopeContext,
+    dc: &DataContext,
+    report_shape: bool,
+) -> bool {
+    for code in codes {
+        if code.name.is("AddScope") {
+            if code.arguments.len() != 2 {
+                // The caller already warns about this
+                return false;
+            }
+            let scopes = if let CodeArg::Chain(chain) = &code.arguments[1] {
+                deduce_scope(&chain.codes, data, context_sc, dc)
+            } else {
+                Scopes::all()
+            };
+            match &code.arguments[0] {
+                CodeArg::Literal(name) => sc.define_name(name.as_str(), scopes, name),
+                CodeArg::Chain(_) => sc.set_strict_scopes(false),
+            }
+        } else if !code.name.is("End") {
+            if report_shape {
+                warn(ErrorKey::Gui).msg("expected AddScope or End").loc(&code.name).push();
+            }
+            return false;
+        }
+    }
+    true
+}
+
+/// Build the `ScopeContext` that a scope-valued chain prefix (the part before a `.ScriptValue`)
+/// runs script in, if the chain fully determines it. Returns `None` otherwise.
+///
+/// * `GuiScope.SetRoot(root).AddScope('name', scope).End` gives a fresh context rooted at `root`
+///   with just the added named scopes. `SetRoot`, `AddScope` and `End` are all optional.
+/// * In vic3, `X.MakeScope` gives a fresh context rooted at X's scope type with no named scopes,
+///   because it's made from a non-scope datacontext.
+#[cfg(feature = "jomini")]
+fn scope_context_from_chain(
+    codes: &[Code],
+    data: &Everything,
+    context_sc: &mut ScopeContext,
+    dc: &DataContext,
+) -> Option<ScopeContext> {
+    let first = codes.first()?;
+    if first.name.is("GuiScope") {
+        let mut rest = &codes[1..];
+        let mut sc = if let Some(set_root) = rest.first()
+            && set_root.name.is("SetRoot")
+        {
+            rest = &rest[1..];
+            let root = if let Some(CodeArg::Chain(chain)) = set_root.arguments.first() {
+                deduce_scope(&chain.codes, data, context_sc, dc)
+            } else {
+                Scopes::all()
+            };
+            ScopeContext::new(root, &set_root.name)
+        } else {
+            ScopeContext::new_unrooted(Scopes::all(), &first.name)
+        };
+        return add_gui_scopes(&mut sc, rest, data, context_sc, dc, false).then_some(sc);
+    }
+
+    #[cfg(feature = "vic3")]
+    if Game::is_vic3()
+        && codes.len() > 1
+        && let Some(last) = codes.last()
+        && last.name.is("MakeScope")
+    {
+        let root = deduce_scope(codes, data, context_sc, dc);
+        return Some(ScopeContext::new(root, &last.name));
+    }
+
+    None
 }
 
 /// Internal function for validating an argument to a datatype code.
@@ -692,6 +790,20 @@ pub fn validate_datatypes(
                 }
                 validate_argument(&code.arguments[i], data, sc, dc, *arg, lang, format);
             }
+        }
+
+        // `X.ScriptValue('name')` evaluates the script value in the scope context built by X.
+        // When X fully determines that context, check the script value's scope requirements.
+        #[cfg(feature = "jomini")]
+        if Game::is_jomini()
+            && found
+            && !is_first
+            && (code.name.is("ScriptValue") || code.name.is("GetScriptValueDesc"))
+            && code.arguments.len() == 1
+            && let CodeArg::Literal(ref token) = code.arguments[0]
+            && let Some(mut sv_sc) = scope_context_from_chain(&codes[..i], data, sc, dc)
+        {
+            data.script_values.validate_call(token, data, &mut sv_sc);
         }
 
         curtype = rtype;

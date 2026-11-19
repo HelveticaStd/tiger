@@ -1,9 +1,7 @@
 use crate::block::Block;
 use crate::context::ScopeContext;
 use crate::datacontext::DataContext;
-use crate::datatype::{
-    Code, CodeArg, CodeChain, Datatype, scope_from_datatype, validate_datatypes,
-};
+use crate::datatype::{Code, CodeArg, add_gui_scopes, deduce_scope};
 use crate::db::{Db, DbKind};
 use crate::desc::validate_desc;
 use crate::effect::validate_effect;
@@ -118,7 +116,7 @@ impl ScriptedGui {
             let scope = if ghw {
                 Scopes::Character
             } else if let CodeArg::Chain(chain) = &chain.codes[1].arguments[0] {
-                deduce_scope(chain, data, context_sc, dc)
+                deduce_scope(&chain.codes, data, context_sc, dc)
             } else {
                 // TODO: caller will warn about this once argument type is filled in
                 return;
@@ -141,25 +139,8 @@ impl ScriptedGui {
             }
 
             // Get the additional scopes
-            for code in chain.codes.iter().skip(2) {
-                if code.name.is("AddScope") {
-                    if code.arguments.len() != 2 {
-                        // The caller already warns about this
-                        return;
-                    }
-                    let scope = if let CodeArg::Chain(chain) = &code.arguments[1] {
-                        deduce_scope(chain, data, context_sc, dc)
-                    } else {
-                        Scopes::all()
-                    };
-                    match &code.arguments[0] {
-                        CodeArg::Literal(name) => sc.define_name(name.as_str(), scope, name),
-                        CodeArg::Chain(_) => sc.set_strict_scopes(false),
-                    }
-                } else if !code.name.is("End") {
-                    warn(ErrorKey::Gui).msg("expected AddScope or End").loc(&code.name).push();
-                    return;
-                }
+            if !add_gui_scopes(&mut sc, &chain.codes[2..], data, context_sc, dc, true) {
+                return;
             }
             match code.name.as_str() {
                 "BuildTooltip" => {
@@ -216,26 +197,5 @@ impl ScriptedGui {
                 _ => unreachable!(),
             }
         }
-    }
-}
-
-// TODO: handle MakeScopeValue calls
-fn deduce_scope(
-    chain: &CodeChain,
-    data: &Everything,
-    context_sc: &mut ScopeContext,
-    dc: &DataContext,
-) -> Scopes {
-    // Deduce the scope type from the argument chain. It's made a bit
-    // tricky by the MakeScope at the end, which transforms the actual
-    // scope type into just a Datatype::Scope, so leave that off the
-    // chain.
-    if chain.codes.last().is_some_and(|code| code.name.is("MakeScope")) {
-        let chain = chain.without_last();
-        let rtype =
-            validate_datatypes(&chain, data, context_sc, dc, Datatype::Unknown, None, None, true);
-        scope_from_datatype(rtype).unwrap_or(Scopes::all())
-    } else {
-        Scopes::all()
     }
 }
