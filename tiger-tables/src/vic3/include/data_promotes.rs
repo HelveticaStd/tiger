@@ -309,7 +309,7 @@
     ("AccessWarGoal", Vic3(WarGoalPanelPair), Args::Args(&[]), Vic3(WarGoal)),
     ("AccessWarGoalType", Scope, Args::Args(&[]), Vic3(WarGoalType)),
     ("AddList", TopScope, Args::Args(&[DType(Unknown), DType(Unknown)]), TopScope),
-    ("AddScope", TopScope, Args::Args(&[DType(Unknown), DType(Unknown)]), TopScope),
+    ("AddScope", TopScope, Args::Args(&[DType(CString), DType(Scope)]), TopScope),
     ("Amount", Vic3(BrushSettings), Args::Args(&[]), Vic3(BrushFloat)),
     ("CalcLibertyDesireLevel", Vic3(Country), Args::Args(&[]), Vic3(LibertyDesireLevel)),
     ("ChatMessage", Vic3(ChatNotificationMessage), Args::Args(&[]), Vic3(ChatMessage)),
