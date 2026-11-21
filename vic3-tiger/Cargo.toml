@@ -1,6 +1,6 @@
 [package]
 name = "vic3-tiger"
-version = "1.19.2"
+version = "1.19.3"
 edition = "2024"
 license = "GPL-3.0-or-later"
 default-run = "vic3-tiger"
@@ -15,7 +15,7 @@ rust-version = "1.88"
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
 [dependencies]
-tiger-lib = { path = "..", version = "1.19.2" }
+tiger-lib = { path = "..", version = "1.19.3" }
 
 anyhow = "1"
 clap = { version = "4.5", features = ["derive"] }
@@ -26,6 +26,9 @@ steamlocate = "2.0"
 
 [target.'cfg(windows)'.dependencies]
 ansiterm = "0.12.2"
+
+[target.'cfg(not(windows))'.dependencies]
+tikv-jemallocator = "0.6"
 
 [dev-dependencies]
 serde = { version = "1", features = ["derive"] }

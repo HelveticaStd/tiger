@@ -39,6 +39,13 @@
 
           cargoLock.lockFile = ./Cargo.lock;
 
+          # tikv-jemalloc-sys: link the nixpkgs jemalloc (built with the `_rjem_` prefix it expects)
+          # instead of building the vendored copy. Newer nixpkgs require this: the cargo setup hook
+          # points JEMALLOC_OVERRIDE at a nonexistent path unless a package provides it.
+          buildInputs = lib.optionals (!pkgs.stdenv.hostPlatform.isWindows) [
+            pkgs.rust-jemalloc-sys
+          ];
+
           cargoBuildFlags = [
             "-p"
             "vic3-tiger"

@@ -23,7 +23,7 @@ jobs:
     steps:
 
       - name: Checkout sources
-        uses: actions/checkout@v2
+        uses: actions/checkout@v5
 
       - name: Install msrv toolchain
         uses: actions-rust-lang/setup-rust-toolchain@v1
@@ -36,8 +36,8 @@ jobs:
         run: |
           version=v$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[0].version')
           vic3_pkgdir="vic3-tiger-${{ matrix.name }}-$version"
-          echo "::set-output name=version::$version"
-          echo "::set-output name=vic3_pkgdir::$vic3_pkgdir"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "vic3_pkgdir=$vic3_pkgdir" >> "$GITHUB_OUTPUT"
 
       - name: Verify version against tag
         shell: bash

@@ -8,6 +8,12 @@ mod version;
 pub use auto::run as auto;
 pub use tiger::run as tiger;
 
+/// Tiger does a lot of allocation from many threads at once. jemalloc handles that with far
+/// fewer page faults than the system allocator. It doesn't support Windows.
+#[cfg(not(windows))]
+#[global_allocator]
+static GLOBAL: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
+
 /// Full name of the game.
 const GAME_NAME: &str = "Victoria 3";
 /// Shortened name of the game.
