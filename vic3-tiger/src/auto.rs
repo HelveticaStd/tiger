@@ -1,4 +1,5 @@
 use std::fs::{DirEntry, File, read_dir};
+use std::io::{BufWriter, Write};
 use std::mem::forget;
 use std::path::{Path, PathBuf};
 
@@ -95,7 +96,7 @@ fn validate_mod(game: &Path, workshop: Option<&Path>, modpath: &Path, logdir: &P
     let output_filename =
         format!("{GAME_NAME_SHORT}-tiger-{}.log", modpath.file_name().unwrap().to_string_lossy());
     let output_file = &logdir.join(output_filename);
-    let mut output = File::create(output_file)?;
+    let mut output = BufWriter::new(File::create(output_file)?);
     eprintln!("Writing error reports to {} ...", output_file.display());
     eprintln!("This will take a few seconds.");
 
@@ -112,6 +113,7 @@ fn validate_mod(game: &Path, workshop: Option<&Path>, modpath: &Path, logdir: &P
     everything.load_output_settings(false);
     everything.load_config_filtering_rules();
     if emit_reports(&mut output, false, false, false) {
+        output.flush()?;
         bail!("Invalid config");
     }
 
@@ -119,6 +121,7 @@ fn validate_mod(game: &Path, workshop: Option<&Path>, modpath: &Path, logdir: &P
     everything.validate_all();
     everything.check_rivers();
     emit_reports(&mut output, false, false, true);
+    output.flush()?;
 
     // Properly dropping `everything` takes a noticeable amount of time, and we're exiting anyway.
     forget(everything);

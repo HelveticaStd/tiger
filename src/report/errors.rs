@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex, MutexGuard};
 
 use encoding_rs::{UTF_8, WINDOWS_1252};
+use rayon::iter::{IntoParallelIterator, ParallelIterator};
 
 use crate::helpers::{TigerHashMap, TigerHashSet};
 use crate::macros::MACRO_MAP;
@@ -201,6 +202,9 @@ impl Errors<'_> {
     ) -> bool {
         let reports = self.flatten_reports(consolidate);
         let result = !reports.is_empty();
+        self.cache.preload_lines(
+            reports.iter().flat_map(|(_, pointers, _)| pointers.iter().map(|p| p.loc)),
+        );
         if json {
             _ = writeln!(output, "[");
             let mut first = true;
@@ -277,14 +281,7 @@ impl Cache {
             linecache.insert(fullpath.to_path_buf(), lines);
             return line;
         }
-        let bytes = read(fullpath).ok()?;
-        // Try decoding it as UTF-8. If that succeeds without errors, use it, otherwise fall back
-        // to WINDOWS_1252. The decode method will do BOM stripping.
-        let contents = match UTF_8.decode(&bytes) {
-            (contents, _, false) => contents,
-            (_, _, true) => WINDOWS_1252.decode(&bytes).0,
-        };
-        let contents = contents.into_owned().leak();
+        let contents = read_source(fullpath)?;
         filecache.insert(fullpath.to_path_buf(), contents);
 
         let lines: Vec<_> = contents.lines().collect();
@@ -292,6 +289,54 @@ impl Cache {
         linecache.insert(fullpath.to_path_buf(), lines);
         line
     }
+
+    /// Fill the caches used by [`Cache::get_line`] for all the given locations, reading and
+    /// splitting the files in parallel. This leaves the caches exactly as a series of `get_line`
+    /// calls for those locations would, but is much faster when there are many files.
+    fn preload_lines(&self, locs: impl Iterator<Item = Loc>) {
+        let mut filecache = self.filecache.borrow_mut();
+        let mut linecache = self.linecache.borrow_mut();
+
+        let mut seen = TigerHashSet::default();
+        let todo: Vec<(&'static Path, Option<&'static str>)> = locs
+            .filter(|loc| loc.line != 0)
+            .map(Loc::fullpath)
+            .filter(|fullpath| !linecache.contains_key(*fullpath) && seen.insert(*fullpath))
+            .map(|fullpath| (fullpath, filecache.get(fullpath).copied()))
+            .collect();
+
+        let loaded: Vec<_> = todo
+            .into_par_iter()
+            .filter_map(|(fullpath, cached)| {
+                let (contents, from_disk) = match cached {
+                    Some(contents) => (contents, false),
+                    // If the file can't be read, leave it to get_line to fail on it again.
+                    None => (read_source(fullpath)?, true),
+                };
+                let lines: Vec<_> = contents.lines().collect();
+                Some((fullpath, contents, from_disk, lines))
+            })
+            .collect();
+
+        for (fullpath, contents, from_disk, lines) in loaded {
+            if from_disk {
+                filecache.insert(fullpath.to_path_buf(), contents);
+            }
+            linecache.insert(fullpath.to_path_buf(), lines);
+        }
+    }
+}
+
+/// Read a script file for showing its lines in reports.
+fn read_source(fullpath: &Path) -> Option<&'static str> {
+    let bytes = read(fullpath).ok()?;
+    // Try decoding it as UTF-8. If that succeeds without errors, use it, otherwise fall back
+    // to WINDOWS_1252. The decode method will do BOM stripping.
+    let contents = match UTF_8.decode(&bytes) {
+        (contents, _, false) => contents,
+        (_, _, true) => WINDOWS_1252.decode(&bytes).0,
+    };
+    Some(contents.into_owned().leak())
 }
 
 #[derive(Debug, Clone)]

@@ -394,8 +394,9 @@ impl Fileset {
 
     pub fn finalize(&mut self) {
         // This sorts by pathname but where pathnames are equal it places `Mod` entries after `Vanilla` entries
-        // and `LoadedMod` entries between them in order
-        self.files.sort();
+        // and `LoadedMod` entries between them in order.
+        // `par_sort` is a stable sort, so the result is the same as with `sort`.
+        self.files.par_sort();
 
         // When there are identical paths, only keep the last entry of them.
         for entry in self.files.drain(..) {

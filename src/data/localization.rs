@@ -64,6 +64,10 @@ pub struct Localization {
     mod_langs: BitArr!(for Language::COUNT, in u16),
     /// Database of all localizations, indexed first by language and then by localization key.
     locas: Languages,
+    /// Loaded files waiting to be inserted into `locas` by `finalize`, per language, in the
+    /// order `handle_file` received them. The languages are independent of each other, so
+    /// `finalize` can insert them in parallel.
+    pending: [Vec<(FileEntry, Vec<LocaEntry>)>; Language::COUNT],
 }
 
 /// List of languages that are supported by the game engine.
@@ -645,37 +649,60 @@ impl FileHandler<(Language, Vec<LocaEntry>)> for Localization {
 
     fn handle_file(&mut self, entry: &FileEntry, loaded: (Language, Vec<LocaEntry>)) {
         let (filelang, vec) = loaded;
-        let hash = &mut self.locas[filelang];
-        if hash.is_empty() {
-            // empirically ~290k for each lang in a large game
-            hash.reserve(300_000);
-        }
-
         if entry.kind() == FileKind::Mod {
             self.mod_langs.set(filelang.to_idx(), true);
         }
+        self.pending[filelang.to_idx()].push((entry.clone(), vec));
+    }
 
-        for loca in vec {
-            match hash.entry(loca.key.as_str()) {
-                Entry::Occupied(mut occupied_entry) => {
-                    let other = occupied_entry.get();
-                    // Files are handled in path order, so either one may be the vanilla entry
-                    let identical = other.orig.is_some()
-                        && other.orig.as_ref().map(Token::as_str)
-                            == loca.orig.as_ref().map(Token::as_str);
-                    identical_override_untidy(&loca.key, &other.key, identical, "localization");
-                    identical_override_untidy(&other.key, &loca.key, identical, "localization");
-                    // other.key and loca.key are in the other order than usual here,
-                    // because in loca the older definition overrides the later one.
-                    if is_replace_path(entry.path()) {
-                        occupied_entry.insert(loca);
-                    } else if other.key.loc.kind == entry.kind() && other.orig != loca.orig {
-                        dup_error(&other.key, &loca.key, "localization");
+    fn finalize(&mut self) {
+        rayon::scope(|s| {
+            for (hash, pending) in self.locas.0.iter_mut().zip(self.pending.iter_mut()) {
+                let pending = std::mem::take(pending);
+                if pending.is_empty() {
+                    continue;
+                }
+                s.spawn(move |_| {
+                    for (entry, vec) in pending {
+                        insert_locas(hash, &entry, vec);
                     }
+                });
+            }
+        });
+    }
+}
+
+/// Insert the localization entries loaded from one file into the hash for its language.
+fn insert_locas(
+    hash: &mut TigerHashMap<&'static str, LocaEntry>,
+    entry: &FileEntry,
+    vec: Vec<LocaEntry>,
+) {
+    if hash.is_empty() {
+        // empirically ~290k for each lang in a large game
+        hash.reserve(300_000);
+    }
+
+    for loca in vec {
+        match hash.entry(loca.key.as_str()) {
+            Entry::Occupied(mut occupied_entry) => {
+                let other = occupied_entry.get();
+                // Files are handled in path order, so either one may be the vanilla entry
+                let identical = other.orig.is_some()
+                    && other.orig.as_ref().map(Token::as_str)
+                        == loca.orig.as_ref().map(Token::as_str);
+                identical_override_untidy(&loca.key, &other.key, identical, "localization");
+                identical_override_untidy(&other.key, &loca.key, identical, "localization");
+                // other.key and loca.key are in the other order than usual here,
+                // because in loca the older definition overrides the later one.
+                if is_replace_path(entry.path()) {
+                    occupied_entry.insert(loca);
+                } else if other.key.loc.kind == entry.kind() && other.orig != loca.orig {
+                    dup_error(&other.key, &loca.key, "localization");
                 }
-                Entry::Vacant(vacant_entry) => {
-                    vacant_entry.insert(loca);
-                }
+            }
+            Entry::Vacant(vacant_entry) => {
+                vacant_entry.insert(loca);
             }
         }
     }
@@ -687,6 +714,7 @@ impl Default for Localization {
             check_langs: bitarr![u16, Lsb0; 1; Language::COUNT],
             mod_langs: bitarr![u16, Lsb0; 0; Language::COUNT],
             locas: Languages(std::array::from_fn(|_| TigerHashMap::default())),
+            pending: std::array::from_fn(|_| Vec::new()),
         }
     }
 }

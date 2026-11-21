@@ -232,6 +232,10 @@ impl<'input> Lexer<'input> {
 
     /// Apply the pending line-ignores to the current line.
     fn apply_line_ignores(&mut self) {
+        // This is called for every token, so avoid the path lookup in the common case.
+        if self.pending_line_ignores.is_empty() {
+            return;
+        }
         let line = self.loc.line;
         let path = self.loc.pathname();
         for filter in self.pending_line_ignores.drain(..) {
@@ -248,6 +252,9 @@ impl<'input> Lexer<'input> {
 
     /// Check which open block-ignores can now be closed and registered.
     fn close_block_ignores(&mut self) {
+        if self.active_block_ignores.is_empty() {
+            return;
+        }
         let path = self.loc.pathname();
         while let Some((depth, line, filter)) = self.active_block_ignores.last() {
             if self.brace_depth == *depth {

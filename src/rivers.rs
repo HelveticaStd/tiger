@@ -143,6 +143,51 @@ impl Rivers {
         vec
     }
 
+    /// Return the coordinates of all pixels that are not `FIRST_IGNORE..`, in column-major order
+    /// (by x, then by y), which is the order `validate` must visit them in.
+    ///
+    /// The pixels are stored row-major and the coding pixels are sparse, so this scans the image
+    /// in memory order and then sorts the hits by column, rather than walking the image
+    /// column by column.
+    fn coding_pixels_column_major(&self) -> Vec<(u32, u32)> {
+        let width = self.width as usize;
+        if width == 0 || self.height == 0 {
+            return Vec::new();
+        }
+        if self.pixels.len() < width * self.height as usize {
+            // Not one byte per pixel. Walk the image the slow way, which accesses the pixels
+            // exactly like the column-by-column loop did.
+            return (0..self.width)
+                .flat_map(|x| (0..self.height).map(move |y| (x, y)))
+                .filter(|&(x, y)| self.pixel(x, y) < RiverPixels::FIRST_IGNORE)
+                .collect();
+        }
+        let mut hits = Vec::new();
+        let mut column_counts = vec![0usize; width];
+        for (y, row) in (0..self.height).zip(self.pixels.chunks_exact(width)) {
+            for ((x, &p), count) in (0..self.width).zip(row).zip(&mut column_counts) {
+                if p < RiverPixels::FIRST_IGNORE {
+                    hits.push((x, y));
+                    *count += 1;
+                }
+            }
+        }
+        // Counting sort by x. The hits are already in increasing y order, and this is stable.
+        let mut next = 0;
+        for count in &mut column_counts {
+            let start = next;
+            next += *count;
+            *count = start;
+        }
+        let mut sorted = vec![(0, 0); hits.len()];
+        for hit in hits {
+            let slot = &mut column_counts[hit.0 as usize];
+            sorted[*slot] = hit;
+            *slot += 1;
+        }
+        sorted
+    }
+
     #[inline]
     fn pixel(&self, x: u32, y: u32) -> u8 {
         let idx = (x + self.width * y) as usize;
@@ -243,90 +288,86 @@ impl Rivers {
         let mut river_neighbors = Vec::new();
 
         let mut bad_problem = false;
-        // TODO: multi-thread this
-        for x in 0..self.width {
-            for y in 0..self.height {
-                match self.pixel(x, y) {
-                    RiverPixels::SOURCE => {
-                        self.river_neighbors(x, y, &mut river_neighbors);
-                        if river_neighbors.len() == 1 {
-                            specials.insert((x, y), false);
-                        } else {
-                            let msg =
-                                format!("({x}, {y}) river source (green) not at source of a river");
-                            warn(ErrorKey::Rivers).msg(msg).loc(entry).push();
-                            bad_problem = true;
-                        }
+        for (x, y) in self.coding_pixels_column_major() {
+            match self.pixel(x, y) {
+                RiverPixels::SOURCE => {
+                    self.river_neighbors(x, y, &mut river_neighbors);
+                    if river_neighbors.len() == 1 {
+                        specials.insert((x, y), false);
+                    } else {
+                        let msg =
+                            format!("({x}, {y}) river source (green) not at source of a river");
+                        warn(ErrorKey::Rivers).msg(msg).loc(entry).push();
+                        bad_problem = true;
                     }
-                    RiverPixels::TRIBUTARY => {
-                        self.river_neighbors(x, y, &mut river_neighbors);
-                        if river_neighbors.len() >= 2 {
-                            specials.insert((x, y), false);
-                        } else {
-                            let msg = format!(
-                                "({x}, {y}) river tributary (red) not joining another river",
-                            );
-                            warn(ErrorKey::Rivers).msg(msg).loc(entry).push();
-                            bad_problem = true;
-                        }
+                }
+                RiverPixels::TRIBUTARY => {
+                    self.river_neighbors(x, y, &mut river_neighbors);
+                    if river_neighbors.len() >= 2 {
+                        specials.insert((x, y), false);
+                    } else {
+                        let msg =
+                            format!("({x}, {y}) river tributary (red) not joining another river");
+                        warn(ErrorKey::Rivers).msg(msg).loc(entry).push();
+                        bad_problem = true;
                     }
-                    RiverPixels::SPLIT => {
-                        self.river_neighbors(x, y, &mut river_neighbors);
-                        if river_neighbors.len() >= 2 {
-                            specials.insert((x, y), false);
-                        } else {
-                            let msg = format!(
-                                "({x}, {y}) river split (yellow) not splitting off from a river",
-                            );
-                            warn(ErrorKey::Rivers).msg(msg).loc(entry).push();
-                            bad_problem = true;
-                        }
+                }
+                RiverPixels::SPLIT => {
+                    self.river_neighbors(x, y, &mut river_neighbors);
+                    if river_neighbors.len() >= 2 {
+                        specials.insert((x, y), false);
+                    } else {
+                        let msg = format!(
+                            "({x}, {y}) river split (yellow) not splitting off from a river"
+                        );
+                        warn(ErrorKey::Rivers).msg(msg).loc(entry).push();
+                        bad_problem = true;
                     }
-                    RiverPixels::FIRST_NORMAL..=RiverPixels::LAST_NORMAL => {
-                        self.river_neighbors(x, y, &mut river_neighbors);
-                        if river_neighbors.len() <= 2 {
-                            let mut found = false;
-                            for &coords in &river_neighbors {
-                                if let Some(&other_end) = river_segments.get(&coords) {
-                                    found = true;
-                                    if let Some(&third_end) = river_segments.get(&(x, y)) {
-                                        // This can only happen if we're on the second iteration.
-                                        // It means the pixel borders two segments, and joins them.
-                                        // First make sure it's not a single segment in a loop
-                                        // though.
-                                        if third_end == (x, y) {
-                                            let msg = format!("({x}, {y}) river forms a loop");
-                                            warn(ErrorKey::Rivers).msg(msg).loc(entry).push();
-                                            bad_problem = true;
-                                        } else {
-                                            river_segments.insert(other_end, third_end);
-                                            river_segments.insert(third_end, other_end);
-                                            river_segments.remove(&(x, y));
-                                            river_segments.remove(&coords);
-                                        }
+                }
+                RiverPixels::FIRST_NORMAL..=RiverPixels::LAST_NORMAL => {
+                    self.river_neighbors(x, y, &mut river_neighbors);
+                    if river_neighbors.len() <= 2 {
+                        let mut found = false;
+                        for &coords in &river_neighbors {
+                            if let Some(&other_end) = river_segments.get(&coords) {
+                                found = true;
+                                if let Some(&third_end) = river_segments.get(&(x, y)) {
+                                    // This can only happen if we're on the second iteration.
+                                    // It means the pixel borders two segments, and joins them.
+                                    // First make sure it's not a single segment in a loop
+                                    // though.
+                                    if third_end == (x, y) {
+                                        let msg = format!("({x}, {y}) river forms a loop");
+                                        warn(ErrorKey::Rivers).msg(msg).loc(entry).push();
+                                        bad_problem = true;
                                     } else {
-                                        // Extend the neighboring segment to include this pixel.
-                                        river_segments.insert((x, y), other_end);
-                                        river_segments.insert(other_end, (x, y));
+                                        river_segments.insert(other_end, third_end);
+                                        river_segments.insert(third_end, other_end);
+                                        river_segments.remove(&(x, y));
                                         river_segments.remove(&coords);
                                     }
+                                } else {
+                                    // Extend the neighboring segment to include this pixel.
+                                    river_segments.insert((x, y), other_end);
+                                    river_segments.insert(other_end, (x, y));
+                                    river_segments.remove(&coords);
                                 }
                             }
-                            if !found {
-                                // Start a new single-pixel segment.
-                                river_segments.insert((x, y), (x, y));
-                            }
-                        } else {
-                            let msg = format!(
-                                "({x}, {y}) river pixel has {} neighbors",
-                                river_neighbors.len()
-                            );
-                            warn(ErrorKey::Rivers).msg(msg).loc(entry).push();
-                            bad_problem = true;
                         }
+                        if !found {
+                            // Start a new single-pixel segment.
+                            river_segments.insert((x, y), (x, y));
+                        }
+                    } else {
+                        let msg = format!(
+                            "({x}, {y}) river pixel has {} neighbors",
+                            river_neighbors.len()
+                        );
+                        warn(ErrorKey::Rivers).msg(msg).loc(entry).push();
+                        bad_problem = true;
                     }
-                    RiverPixels::FIRST_IGNORE.. => (),
                 }
+                RiverPixels::FIRST_IGNORE.. => (),
             }
         }
         if !bad_problem {

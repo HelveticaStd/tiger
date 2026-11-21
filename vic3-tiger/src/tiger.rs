@@ -1,4 +1,4 @@
-use std::io::stdout;
+use std::io::{BufWriter, Write, stdout};
 use std::{mem::forget, path::PathBuf};
 
 use anyhow::{Result, bail};
@@ -161,11 +161,15 @@ pub fn run(current_version: &'static str, bin_name: &'static str) -> Result<()> 
     everything.load_output_settings(true);
     everything.load_config_filtering_rules();
 
-    let mut output = stdout();
+    // Buffer the output: the report writers do many small writes, and `Stdout` is line buffered.
+    // Flush after each `emit_reports` so the output stays ordered with respect to stderr.
+    let mut output = BufWriter::new(stdout());
 
     if !args.json && emit_reports(&mut output, false, args.consolidate, false) {
+        output.flush()?;
         bail!("Invalid config");
     }
+    output.flush()?;
 
     // We must apply the --no-color flag AFTER loading and applying the config,
     // because we want it to override the config.
@@ -189,6 +193,7 @@ pub fn run(current_version: &'static str, bin_name: &'static str) -> Result<()> 
     }
 
     let any_printed = emit_reports(&mut output, args.json, args.consolidate, true);
+    output.flush()?;
 
     if !args.json && !any_printed {
         eprintln!("No problems found.");

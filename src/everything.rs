@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::RwLock;
 
 use anyhow::Result;
+use rayon::iter::{IntoParallelRefIterator, ParallelIterator};
 use rayon::{Scope, scope};
 use strum::IntoEnumIterator;
 use thiserror::Error;
@@ -289,16 +290,23 @@ impl Everything {
         }
     }
 
-    fn load_pdx_files(&mut self, loader: &ItemLoader) {
+    /// Read and parse the files for one [`ItemLoader`], and split them into the items to add.
+    /// The items are returned in the order they should be added to the database.
+    fn read_pdx_items(
+        fileset: &Fileset,
+        parser: &ParserMemory,
+        loader: &ItemLoader,
+    ) -> Vec<(Token, Block)> {
         let path = PathBuf::from(loader.itype().path());
         let recursive = loader.recursive();
         let expect_count = path.components().count() + 1;
-        for mut block in self.fileset.filter_map_under(&path, |entry| {
+        let mut items = Vec::new();
+        for mut block in fileset.filter_map_under(&path, |entry| {
             // It's <= expect_count because some loader paths are files not directories
             if (recursive || entry.path().components().count() <= expect_count)
                 && entry.filename().to_string_lossy().ends_with(loader.extension())
             {
-                PdxFile::read_encoded(entry, loader.encoding(), &self.parser)
+                PdxFile::read_encoded(entry, loader.encoding(), parser)
             } else {
                 None
             }
@@ -308,18 +316,29 @@ impl Everything {
                 // unwrap is safe here because of the ends_with check above.
                 let key = fname.strip_suffix(loader.extension()).unwrap();
                 let key = Token::new(key, block.loc);
-                (loader.adder())(&mut self.database, key, block);
+                items.push((key, block));
             } else {
-                for (key, block) in block.drain_definitions_warn() {
-                    (loader.adder())(&mut self.database, key, block);
-                }
+                items.extend(block.drain_definitions_warn());
             }
         }
+        items
     }
 
     fn load_all_normal_pdx_files(&mut self) {
-        for loader in inventory::iter::<ItemLoader> {
-            self.load_pdx_files(loader);
+        // Most loaders only have a few files, so parse the files for all of them in parallel
+        // instead of one loader at a time. The items are then added to the database in the
+        // same order as before: loader by loader, file by file.
+        let loaders: Vec<&ItemLoader> = inventory::iter::<ItemLoader>.into_iter().collect();
+        let fileset = &self.fileset;
+        let parser = &self.parser;
+        let loaded: Vec<Vec<(Token, Block)>> = loaders
+            .par_iter()
+            .map(|loader| Self::read_pdx_items(fileset, parser, loader))
+            .collect();
+        for (loader, items) in loaders.into_iter().zip(loaded) {
+            for (key, block) in items {
+                (loader.adder())(&mut self.database, key, block);
+            }
         }
     }
 
