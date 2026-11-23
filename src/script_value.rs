@@ -203,6 +203,16 @@ fn validate_inner(
                         let msg = "cannot use `any_` iterators in a script value";
                         err(ErrorKey::Validation).msg(msg).loc(token).push();
                     }
+                    let it_name_lc = Lowercase::new(it_name.as_str());
+                    if data.scripted_lists.exists(it_name.as_str())
+                        && crate::vic3::tables::iterators::iterator(&it_name_lc, &it_name, data)
+                            .is_none()
+                    {
+                        // TODO: remove when the game fixes this
+                        let msg = "scripted lists do not work in script values";
+                        let info = "this is a bug in the current game version (last verified: 1.15.2)";
+                        warn(ErrorKey::Bugs).msg(msg).info(info).loc(token).push();
+                    }
                     sc.expect(inscopes, &Reason::Token(token.clone()), data);
                     if let Some(block) = bv.expect_block() {
                         precheck_iterator_fields(ltype, it_name.as_str(), block, data, sc);
