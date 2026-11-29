@@ -753,7 +753,7 @@ impl GuiValidation {
             min => NumberOrInt32,
             min_dist_from_screen_edge => Integer,
             min_height => Integer,
-            min_width => Integer,
+            min_width => NumberOrInt32,
             minimumsize => TwoNumberOrPercent,
             mipmaplodbias => Integer,
             mirror => ChoiceSet(&["horizontal", "vertical"]),
