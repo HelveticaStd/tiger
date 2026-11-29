@@ -19,7 +19,7 @@ const GAME_NAME: &str = "Victoria 3";
 /// Shortened name of the game.
 const GAME_NAME_SHORT: &str = "Vic3";
 /// Latest supported game version.
-const GAME_VERSION: &str = "1.15.1 (Ivan-Chai)";
+const GAME_VERSION: &str = "1.15.2 (Ivan-Chai)";
 /// Steam app ID of the game.
 const APP_ID: u32 = 529_340;
 /// A file that should be present if this is the correct game directory.

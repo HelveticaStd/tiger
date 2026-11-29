@@ -36,7 +36,7 @@ cargo test --lib
 
 | What | Where |
 |---|---|
-| Version string checked against the game | `vic3-tiger/src/lib.rs` (`"1.15.1 (Ivan-Chai)"`) |
+| Version string checked against the game | `vic3-tiger/src/lib.rs` (`"1.15.2 (Ivan-Chai)"`) |
 | Triggers, effects, event targets, iterators | `src/vic3/tables/{triggers,effects,targets,iterators}.rs` |
 | Triggers/targets that take an argument, `name(arg)` | 4-tuples in a separate table near the end of `triggers.rs`, and in `targets.rs` |
 | On_action scopes | `src/vic3/tables/on_action.rs` (a script-format string) |
