@@ -494,9 +494,10 @@ pub fn validate_trigger_rhs(
             && bv.get_value().is_some()
         {
             let scopes = sc.scopes(data);
+            let narrow = !sc.is_this_from_variable();
             sc.close();
             if let Some(token) = bv.expect_value() {
-                validate_target_ok_this(token, data, sc, scopes);
+                validate_target_internal(token, data, sc, scopes, narrow);
             }
         } else if sc.can_be(Scopes::Value, data) {
             sc.close();
@@ -513,8 +514,9 @@ pub fn validate_trigger_rhs(
     match bv {
         BV::Value(t) => {
             let scopes = sc.scopes(data);
+            let narrow = !sc.is_this_from_variable();
             sc.close();
-            validate_target_ok_this(t, data, sc, scopes);
+            validate_target_internal(t, data, sc, scopes, narrow);
         }
         BV::Block(b) => {
             sc.finalize_builder();
@@ -825,7 +827,8 @@ fn match_trigger_bv(
                         let target_scopes = name.as_ref().map_or(Scopes::all_but_none(), |name| {
                             sc.local_list_scopes(name.as_str(), data)
                         });
-                        let outscopes = validate_target_ok_this(value, data, sc, target_scopes);
+                        let outscopes =
+                            validate_target_ok_this_weak(value, data, sc, target_scopes);
                         if let Some(ref name) = name {
                             sc.define_or_expect_local_list(name, outscopes, data);
                         }
@@ -842,7 +845,8 @@ fn match_trigger_bv(
                         let target_scopes = name.as_ref().map_or(Scopes::all_but_none(), |name| {
                             data.global_list_scopes.scopes(name.as_str())
                         });
-                        let outscopes = validate_target_ok_this(value, data, sc, target_scopes);
+                        let outscopes =
+                            validate_target_ok_this_weak(value, data, sc, target_scopes);
                         if let Some(ref name) = name {
                             data.global_list_scopes.expect(name.as_str(), name, outscopes);
                         }
@@ -859,7 +863,8 @@ fn match_trigger_bv(
                         let target_scopes = name.as_ref().map_or(Scopes::all_but_none(), |name| {
                             data.variable_list_scopes.scopes(name.as_str())
                         });
-                        let outscopes = validate_target_ok_this(value, data, sc, target_scopes);
+                        let outscopes =
+                            validate_target_ok_this_weak(value, data, sc, target_scopes);
                         if let Some(ref name) = name {
                             data.variable_list_scopes.expect(name.as_str(), name, outscopes);
                         }
@@ -1091,6 +1096,33 @@ pub fn validate_target_ok_this(
     sc: &mut ScopeContext,
     outscopes: Scopes,
 ) -> Scopes {
+    validate_target_internal(token, data, sc, outscopes, true)
+}
+
+/// Like [`validate_target_ok_this`], but never narrows the target's source to `outscopes`.
+///
+/// Use it when `outscopes` is itself only a deduction, such as the scope types of a variable.
+/// Variable scope types are deduced globally in an order that depends on validation order, so
+/// narrowing from them makes reports unstable and spreads wrong deductions.
+pub fn validate_target_ok_this_weak(
+    token: &Token,
+    data: &Everything,
+    sc: &mut ScopeContext,
+    outscopes: Scopes,
+) -> Scopes {
+    validate_target_internal(token, data, sc, outscopes, false)
+}
+
+/// Like [`validate_target_ok_this`], but `narrow` says whether the target's source (a named
+/// scope, `root`, etc.) may be narrowed to `outscopes`. Pass false when `outscopes` is itself a
+/// weak deduction, such as the scope types of a variable on the other side of a comparison.
+fn validate_target_internal(
+    token: &Token,
+    data: &Everything,
+    sc: &mut ScopeContext,
+    outscopes: Scopes,
+    narrow: bool,
+) -> Scopes {
     if token.is_number() {
         if !outscopes.intersects(Scopes::Value | Scopes::None) {
             let msg = format!("expected {outscopes}");
@@ -1181,6 +1213,15 @@ pub fn validate_target_ok_this(
         let opt_loc = (part.loc() != because.token().loc).then(|| because.token());
         let msg2 = format!("scope was {}", because.msg());
         warn(ErrorKey::Scopes).msg(msg).loc(part).opt_loc_msg(opt_loc, msg2).push();
+    } else if narrow
+        && !outscopes.contains(final_scopes)
+        && (outscopes | Scopes::None) != Scopes::all()
+        && !sc.is_this_from_variable()
+    {
+        // Narrow the target's source, e.g. a named scope or `root`, to what is expected here.
+        // Skip it when only `none` is excluded, as with `exists = root`: that tests whether the
+        // target is set, so it's no evidence that it always is.
+        sc.expect(outscopes, &Reason::Token(token.clone()), data);
     }
     sc.close();
     final_scopes

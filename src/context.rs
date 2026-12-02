@@ -357,7 +357,7 @@ impl ScopeContext {
         if let Some((idx, t)) = self.scope_names.get_mut(name) {
             *t = temp;
             let idx = *idx;
-            Self::break_chains_to(&mut self.named, idx);
+            self.break_chains_to(idx);
             self.named[idx] = ScopeEntry::Scope(scopes, reason);
         } else {
             self.scope_names.insert(name, (self.named.len(), temp));
@@ -464,7 +464,7 @@ impl ScopeContext {
         temp: Temporary,
     ) {
         if let Some(&(idx, _)) = self.scope_list_names.get(name) {
-            Self::break_chains_to(&mut self.named, idx);
+            self.break_chains_to(idx);
             self.named[idx] = ScopeEntry::Scope(scopes, reason);
         } else {
             self.scope_list_names.insert(name, (self.named.len(), temp));
@@ -487,30 +487,50 @@ impl ScopeContext {
 
     /// This is like [`Self::define_name()`], but `scope:name` is declared equal to the current `this`.
     pub fn save_current_scope(&mut self, name: &'static str, temp: Temporary) {
-        if let Some((idx, t)) = self.scope_names.get_mut(name) {
+        let idx = if let Some((idx, t)) = self.scope_names.get_mut(name) {
             *t = temp;
             let idx = *idx;
-            Self::break_chains_to(&mut self.named, idx);
-            let entry = self.resolve_backrefs(THIS);
             // Guard against `scope:foo = { save_scope_as = foo }`
-            if let ScopeEntry::Named(i) = entry
+            if let ScopeEntry::Named(i) = self.resolve_backrefs(THIS)
                 && *i == idx
             {
                 // Leave the scope as its original value
                 return;
             }
-            self.named[idx] = entry.clone();
+            self.break_chains_to(idx);
+            idx
         } else {
-            self.scope_names.insert(name, (self.named.len(), temp));
-            self.named.push(self.resolve_backrefs(THIS).clone());
+            let idx = self.named.len();
+            self.scope_names.insert(name, (idx, temp));
+            self.named.push(ScopeEntry::default()); // placeholder, set below
             self.is_input.push(None);
+            idx
+        };
+        let this = self.resolve_backrefs_mut(THIS);
+        if matches!(this, ScopeEntry::Rootref | ScopeEntry::Named(_)) {
+            // `this` is already a reference, so the named scope can share it.
+            #[allow(clippy::indexing_slicing)]
+            {
+                self.named[idx] = this.clone();
+            }
+        } else {
+            // Move the entry into the named scope and make `this` refer to it, so that narrowing
+            // either one narrows both. This matters in unrooted contexts (script values, scripted
+            // triggers and effects), where `this` is not a `Rootref`: there, a script value that
+            // does `save_temporary_scope_as = ig` and then uses `scope:ig` as an interest group
+            // must be known to expect an interest group as `this`.
+            let entry = std::mem::replace(this, ScopeEntry::Named(idx));
+            #[allow(clippy::indexing_slicing)]
+            {
+                self.named[idx] = entry;
+            }
         }
     }
 
     /// Sets a local variable to the provided scope type
     pub fn set_local_variable(&mut self, name: &Token, scope: Scopes) {
         if let Some(&idx) = self.local_names.get(name.as_str()) {
-            Self::break_chains_to(&mut self.named, idx);
+            self.break_chains_to(idx);
             self.named[idx] = ScopeEntry::Scope(scope, Reason::Token(name.clone()));
         } else {
             self.local_names.insert(name.as_str(), self.named.len());
@@ -626,15 +646,25 @@ impl ScopeContext {
 
     /// Cut `idx` out of any [`ScopeEntry::Named`] chains. This avoids infinite loops.
     #[doc(hidden)]
-    fn break_chains_to(named: &mut [ScopeEntry], idx: usize) {
-        for i in 0..named.len() {
+    /// This covers the scope levels too, since [`Self::save_current_scope()`] can make them refer
+    /// to a named scope.
+    #[allow(clippy::indexing_slicing)]
+    fn break_chains_to(&mut self, idx: usize) {
+        for i in 0..self.named.len() {
             if i == idx {
                 continue;
             }
-            if let ScopeEntry::Named(ni) = named[i]
+            if let ScopeEntry::Named(ni) = self.named[i]
                 && ni == idx
             {
-                named[i] = named[idx].clone();
+                self.named[i] = self.named[idx].clone();
+            }
+        }
+        for entry in &mut self.scope_stack {
+            if let ScopeEntry::Named(ni) = *entry
+                && ni == idx
+            {
+                *entry = self.named[idx].clone();
             }
         }
     }
@@ -1216,6 +1246,24 @@ impl ScopeContext {
         }
     }
 
+    /// Return true iff `this` in the current scope level ultimately comes from a variable or
+    /// variable list. Their scope types are deduced globally, in an order that depends on
+    /// validation order, so narrowing them from weak evidence makes reports unstable.
+    pub fn is_this_from_variable(&self) -> bool {
+        let mut entry = self.resolve_backrefs(THIS);
+        loop {
+            match entry {
+                #[allow(clippy::indexing_slicing)] // invariant guarantees no panic
+                ScopeEntry::Named(idx) => entry = &self.named[*idx],
+                ScopeEntry::GlobalVar(_, _)
+                | ScopeEntry::GlobalList(_, _)
+                | ScopeEntry::Var(_, _)
+                | ScopeEntry::VarList(_, _) => return true,
+                _ => return false,
+            }
+        }
+    }
+
     /// Record that the `this` in the current scope level is one of the scope types `scopes`, and
     /// if this is new information, record `token` as the reason we think that.
     /// Emit an error if what we already know about `this` is incompatible with `scopes`.
@@ -1321,7 +1369,7 @@ impl ScopeContext {
                 } else {
                     // Their scopes now become our scopes.
                     self.scope_names.get_mut(name).unwrap().1 = otemp;
-                    Self::break_chains_to(&mut self.named, idx);
+                    self.break_chains_to(idx);
                     self.named[idx] = ScopeEntry::Scope(s, reason.clone());
                 }
             } else if self.strict_scopes && other.is_input[oidx].is_some() {
@@ -1357,7 +1405,7 @@ impl ScopeContext {
                 } else {
                     // Their lists now become our lists.
                     self.scope_list_names.get_mut(name).unwrap().1 = otemp;
-                    Self::break_chains_to(&mut self.named, idx);
+                    self.break_chains_to(idx);
                     self.named[idx] = ScopeEntry::Scope(s, reason.clone());
                 }
             } else if self.strict_scopes && other.is_input[oidx].is_some() {
@@ -1386,7 +1434,7 @@ impl ScopeContext {
                     self.expect_named3(idx, s, reason, key, &report, data);
                 } else {
                     // Their variables now become our variables
-                    Self::break_chains_to(&mut self.named, idx);
+                    self.break_chains_to(idx);
                     self.named[idx] = ScopeEntry::Scope(s, reason.clone());
                 }
             } else if self.strict_scopes && other.is_input[oidx].is_some() {
@@ -1415,7 +1463,7 @@ impl ScopeContext {
                     self.expect_named3(idx, s, reason, key, &report, data);
                 } else {
                     // Their lists now become our lists.
-                    Self::break_chains_to(&mut self.named, idx);
+                    self.break_chains_to(idx);
                     self.named[idx] = ScopeEntry::Scope(s, reason.clone());
                 }
             } else if self.strict_scopes && other.is_input[oidx].is_some() {

@@ -13,7 +13,7 @@ use crate::script_value::validate_script_value;
 use crate::special_tokens::SpecialTokens;
 use crate::token::Token;
 use crate::tooltipped::Tooltipped;
-use crate::trigger::{validate_target_ok_this, validate_trigger_key_bv};
+use crate::trigger::{validate_target_ok_this_weak, validate_trigger_key_bv};
 use crate::validate::{validate_identifier, validate_optional_duration};
 use crate::validator::{Validator, ValueValidator};
 
@@ -39,7 +39,7 @@ pub fn validate_add_to_list(
             {
                 validate_identifier(name, "list name", Severity::Error);
                 let target_scopes = sc.local_list_scopes(name.as_str(), data);
-                let outscopes = validate_target_ok_this(&target, data, sc, target_scopes);
+                let outscopes = validate_target_ok_this_weak(&target, data, sc, target_scopes);
                 sc.define_or_expect_list(name, outscopes, data, temp);
             }
         }
@@ -67,15 +67,15 @@ pub fn validate_add_to_variable_list(
         // the target itself refers to other variables.
         if key.as_str().contains("_local_") {
             let target_scopes = sc.local_list_scopes(name.as_str(), data);
-            let outscopes = validate_target_ok_this(&target, data, sc, target_scopes);
+            let outscopes = validate_target_ok_this_weak(&target, data, sc, target_scopes);
             sc.define_or_expect_local_list(name, outscopes, data);
         } else if key.as_str().contains("_global_") {
             let target_scopes = data.global_list_scopes.scopes(name.as_str());
-            let outscopes = validate_target_ok_this(&target, data, sc, target_scopes);
+            let outscopes = validate_target_ok_this_weak(&target, data, sc, target_scopes);
             data.global_list_scopes.expect(name.as_str(), name, outscopes);
         } else {
             let target_scopes = data.variable_list_scopes.scopes(name.as_str());
-            let outscopes = validate_target_ok_this(&target, data, sc, target_scopes);
+            let outscopes = validate_target_ok_this_weak(&target, data, sc, target_scopes);
             data.variable_list_scopes.expect(name.as_str(), name, outscopes);
         }
     }
@@ -290,15 +290,18 @@ pub fn validate_set_variable(
                     if let Some(name) = &name {
                         if key.as_str().contains("_local_") {
                             let target_scopes = sc.local_variable_scopes(name.as_str(), data);
-                            let outscopes = validate_target_ok_this(token, data, sc, target_scopes);
+                            let outscopes =
+                                validate_target_ok_this_weak(token, data, sc, target_scopes);
                             sc.set_local_variable(name, outscopes);
                         } else if key.as_str().contains("_global_") {
                             let target_scopes = data.global_scopes.scopes(name.as_str());
-                            let outscopes = validate_target_ok_this(token, data, sc, target_scopes);
+                            let outscopes =
+                                validate_target_ok_this_weak(token, data, sc, target_scopes);
                             data.global_scopes.expect(name.as_str(), name, outscopes);
                         } else {
                             let target_scopes = data.variable_scopes.scopes(name.as_str());
-                            let outscopes = validate_target_ok_this(token, data, sc, target_scopes);
+                            let outscopes =
+                                validate_target_ok_this_weak(token, data, sc, target_scopes);
                             data.variable_scopes.expect(name.as_str(), name, outscopes);
                         }
                     }
