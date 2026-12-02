@@ -5,9 +5,10 @@ use std::thread::panicking;
 
 use crate::everything::Everything;
 use crate::helpers::{ActionOrEvent, TigerHashMap, stringify_choices};
-use crate::report::{ErrorKey, ReportBuilderFull, err, warn};
+use crate::macros::{MACRO_MAP, MacroMapIndex};
+use crate::report::{ErrorKey, ReportBuilderFull, err, untidy, warn};
 use crate::scopes::Scopes;
-use crate::token::Token;
+use crate::token::{Loc, Token};
 
 /// When reporting an unknown scope, list alternative scope names if there are not more than this.
 const MAX_SCOPE_NAME_LIST: usize = 6;
@@ -63,6 +64,15 @@ pub struct ScopeContext {
     /// If `strict_scopes` is false, then the `ScopeContext` will assume any name might be a valid
     /// scope name that we just don't know about yet.
     strict_scopes: bool,
+
+    /// Is this the scope context of the body of a scripted trigger, scripted effect, or named
+    /// script value? Those are expected to depend only on their calling scope and saved scopes,
+    /// so using `root` in them is reported as untidy.
+    scripted_body: bool,
+    /// If the scripted body is a macro expansion, this is the link index of its call site.
+    /// Tokens in the body text are linked to it; tokens substituted from macro arguments are not,
+    /// because they come from the caller, so a `root` passed in as an argument isn't reported.
+    scripted_body_call: Option<MacroMapIndex>,
 
     /// A special flag for scope contexts that are known to be wrong. It's used for the
     /// `scope_override` config file feature. If `no_warn` is set then this `ScopeContext` will not
@@ -234,6 +244,8 @@ impl ScopeContext {
             is_unrooted: false,
             prev_levels: 0,
             strict_scopes: true,
+            scripted_body: false,
+            scripted_body_call: None,
             no_warn: false,
             source: token,
             traceback: Vec::new(),
@@ -260,6 +272,8 @@ impl ScopeContext {
             is_unrooted: true,
             prev_levels: 0,
             strict_scopes: true,
+            scripted_body: false,
+            scripted_body_call: None,
             no_warn: false,
             source: token,
             traceback: Vec::new(),
@@ -275,6 +289,14 @@ impl ScopeContext {
     /// unknown scope names.
     pub fn set_strict_scopes(&mut self, strict: bool) {
         self.strict_scopes = strict;
+    }
+
+    /// Mark this `ScopeContext` as the body of a scripted trigger, scripted effect, or named script
+    /// value, which makes uses of `root` in it be reported as untidy.
+    /// `macro_call` is the loc of the call site if the body is a macro expansion.
+    pub fn set_scripted_body(&mut self, macro_call: Option<Loc>) {
+        self.scripted_body = true;
+        self.scripted_body_call = macro_call.map(|loc| MACRO_MAP.get_or_insert_loc(loc));
     }
 
     /// Return whether this `ScopeContext` has strict scopes set to true.
@@ -312,6 +334,7 @@ impl ScopeContext {
         new_sc.scope_stack = vec![ScopeEntry::Rootref];
         new_sc.prev_levels = 0;
         new_sc.is_unrooted = false;
+        new_sc.scripted_body = false;
         new_sc.traceback.push(trace);
         new_sc.wipe_temporaries();
         Some(new_sc)
@@ -758,7 +781,16 @@ impl ScopeContext {
     }
 
     /// Replace the `this` in a temporary scope level with a reference to `root`.
-    pub fn replace_root(&mut self) {
+    /// `token` is the `root` token itself, used for reporting.
+    pub fn replace_root(&mut self, token: &Token) {
+        if self.scripted_body
+            && !self.no_warn
+            && (token.loc.link_idx.is_none() || token.loc.link_idx == self.scripted_body_call)
+        {
+            let msg = "`root` used in a scripted trigger, scripted effect, or script value";
+            let info = "these are expected to depend only on their calling scope and saved scopes; using `root` makes it unclear where they can be used";
+            untidy(ErrorKey::Scopes).msg(msg).info(info).loc(token).push();
+        }
         *self.scope_stack.last_mut().unwrap() = ScopeEntry::Rootref;
     }
 

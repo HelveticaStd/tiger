@@ -409,7 +409,7 @@ pub fn validate_trigger_key_bv(
                         break; // force last part
                     }
                 } else if part_lc == "root" {
-                    sc.replace_root();
+                    sc.replace_root(part);
                 } else if part_lc == "prev" {
                     if !part_flags.contains(PartFlags::First) {
                         warn_not_first(part);
@@ -1163,7 +1163,7 @@ fn validate_target_internal(
                         break; // force last part
                     }
                 } else if part_lc == "root" {
-                    sc.replace_root();
+                    sc.replace_root(part);
                 } else if part_lc == "prev" {
                     if !part_flags.contains(PartFlags::First) {
                         warn_not_first(part);

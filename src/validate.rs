@@ -535,7 +535,7 @@ pub fn validate_scope_chain(
                         return false;
                     }
                 } else if part_lc == "root" {
-                    sc.replace_root();
+                    sc.replace_root(part);
                 } else if part_lc == "prev" {
                     if !part_flags.contains(PartFlags::First) {
                         warn_not_first(part);

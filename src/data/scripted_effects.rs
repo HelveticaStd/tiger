@@ -159,6 +159,7 @@ impl Effect {
         if !self.cached_compat(key, &[], tooltipped, sc, data, special_tokens, &mut has_tooltip) {
             let mut our_sc = ScopeContext::new_unrooted(Scopes::all(), &self.key);
             our_sc.set_strict_scopes(false);
+            our_sc.set_scripted_body(None);
             if self.scope_override.is_some() {
                 our_sc.set_no_warn(true);
             }
@@ -231,6 +232,7 @@ impl Effect {
         {
             let mut our_sc = ScopeContext::new_unrooted(Scopes::all(), &self.key);
             our_sc.set_strict_scopes(false);
+            our_sc.set_scripted_body(Some(key.loc));
             if self.scope_override.is_some() {
                 our_sc.set_no_warn(true);
             }
