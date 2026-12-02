@@ -172,9 +172,14 @@ impl DbKind for LawGroup {
         vd.field_trigger_rooted("change_allowed_trigger", Tooltipped::Yes, Scopes::Country);
         vd.field_trigger_rooted("enable", Tooltipped::No, Scopes::Country);
 
+        vd.field_numeric("regime_change_min_progressiveness_difference");
+        vd.replaced_field(
+            "affected_by_regime_change",
+            "`regime_change_min_progressiveness_difference`",
+        );
+
         // undocumented
 
-        vd.field_bool("affected_by_regime_change");
         vd.field_item("linked_social_hierarchy", Item::SocialHierarchy);
         vd.field_numeric("ideological_opinion_impact");
     }
