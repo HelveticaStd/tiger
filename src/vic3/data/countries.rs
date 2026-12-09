@@ -149,7 +149,7 @@ impl DbKind for CountryRank {
 
         vd.field_list_items("valid_country_types", Item::CountryType);
 
-        vd.field_validated_block("modifier", |block, data| {
+        vd.multi_field_validated_block("modifier", |block, data| {
             let vd = Validator::new(block, data);
             validate_modifs(block, data, ModifKinds::Country, vd);
         });

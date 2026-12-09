@@ -39,13 +39,13 @@ impl DbKind for ProductionMethod {
             });
         });
 
-        vd.field_validated_block("country_modifiers", |block, data| {
+        vd.multi_field_validated_block("country_modifiers", |block, data| {
             validate_modifier_block(block, data, ModifKinds::Country);
         });
-        vd.field_validated_block("state_modifiers", |block, data| {
+        vd.multi_field_validated_block("state_modifiers", |block, data| {
             validate_modifier_block(block, data, ModifKinds::State);
         });
-        vd.field_validated_block("building_modifiers", |block, data| {
+        vd.multi_field_validated_block("building_modifiers", |block, data| {
             validate_modifier_block(block, data, ModifKinds::Building);
         });
         vd.field_list_items("timed_modifiers", Item::Modifier);
@@ -83,19 +83,19 @@ impl DbKind for ProductionMethod {
 
 fn validate_modifier_block(block: &Block, data: &Everything, kinds: ModifKinds) {
     let mut vd = Validator::new(block, data);
-    vd.field_validated_block("workforce_scaled", |block, data| {
+    vd.multi_field_validated_block("workforce_scaled", |block, data| {
         let vd = Validator::new(block, data);
         validate_modifs(block, data, kinds, vd);
     });
-    vd.field_validated_block("level_scaled", |block, data| {
+    vd.multi_field_validated_block("level_scaled", |block, data| {
         let vd = Validator::new(block, data);
         validate_modifs(block, data, kinds, vd);
     });
-    vd.field_validated_block("throughput_scaled", |block, data| {
+    vd.multi_field_validated_block("throughput_scaled", |block, data| {
         let vd = Validator::new(block, data);
         validate_modifs(block, data, kinds, vd);
     });
-    vd.field_validated_block("unscaled", |block, data| {
+    vd.multi_field_validated_block("unscaled", |block, data| {
         let vd = Validator::new(block, data);
         validate_modifs(block, data, kinds, vd);
     });

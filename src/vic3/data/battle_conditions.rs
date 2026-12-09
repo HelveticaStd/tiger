@@ -45,7 +45,7 @@ impl DbKind for BattleCondition {
         data.verify_exists_implied(Item::Localization, &loca, key);
 
         vd.field_item("icon", Item::File);
-        vd.field_validated_block("modifier", |block, data| {
+        vd.multi_field_validated_block("modifier", |block, data| {
             let vd = Validator::new(block, data);
             validate_modifs(block, data, ModifKinds::UnitCombat | ModifKinds::Battle, vd);
         });
@@ -93,7 +93,7 @@ impl DbKind for NavalBattleCondition {
         vd.field_script_value_no_breakdown_builder("period", sc_builder);
         vd.field_script_value_no_breakdown_builder("intensity", sc_builder);
 
-        vd.field_validated_block("modifier", |block, data| {
+        vd.multi_field_validated_block("modifier", |block, data| {
             let vd = Validator::new(block, data);
             validate_modifs(block, data, ModifKinds::Ship, vd);
         });

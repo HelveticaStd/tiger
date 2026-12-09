@@ -98,7 +98,7 @@ impl DbKind for PowerBlocIdentity {
         vd.field_item("icon", Item::File);
         vd.field_item("background", Item::File);
 
-        vd.field_validated_block("power_bloc_modifier", |block, data| {
+        vd.multi_field_validated_block("power_bloc_modifier", |block, data| {
             let vd = Validator::new(block, data);
             validate_modifs(block, data, ModifKinds::PowerBloc, vd);
         });
@@ -107,7 +107,7 @@ impl DbKind for PowerBlocIdentity {
             "docs say participant_modifier but it's member_modifier",
         );
         for field in &["member_modifier", "leader_modifier", "non_leader_modifier"] {
-            vd.field_validated_block(field, |block, data| {
+            vd.multi_field_validated_block(field, |block, data| {
                 let vd = Validator::new(block, data);
                 validate_modifs(block, data, ModifKinds::Country, vd);
             });

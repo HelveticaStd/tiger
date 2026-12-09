@@ -156,7 +156,7 @@ impl DbKind for BuildingType {
         vd.field_trigger_rooted("can_have_country_monopoly", Tooltipped::Yes, Scopes::Country);
 
         vd.field_integer("construction_points");
-        vd.field_validated_block("construction_modifier", |block, data| {
+        vd.multi_field_validated_block("construction_modifier", |block, data| {
             let vd = Validator::new(block, data);
             validate_modifs(block, data, ModifKinds::Building, vd);
         });

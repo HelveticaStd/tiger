@@ -70,7 +70,7 @@ impl DbKind for LegitimacyLevel {
         data.verify_exists(Item::Localization, key);
 
         vd.field_integer_range("threshold", 0..=100);
-        vd.field_validated_block("modifier", |block, data| {
+        vd.multi_field_validated_block("modifier", |block, data| {
             let vd = Validator::new(block, data);
             validate_modifs(block, data, ModifKinds::Country, vd);
         });
@@ -102,7 +102,7 @@ impl DbKind for LibertyDesireLevel {
         let mut vd = Validator::new(block, data);
         vd.field_integer("threshold");
         vd.field_list_items("valid_sway_wargoals_against_overlord", Item::WarGoalType);
-        vd.field_validated_block("modifier", |block, data| {
+        vd.multi_field_validated_block("modifier", |block, data| {
             let vd = Validator::new(block, data);
             validate_modifs(block, data, ModifKinds::Country, vd);
         });

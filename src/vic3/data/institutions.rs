@@ -45,7 +45,7 @@ impl DbKind for Institution {
             validate_desc,
         );
 
-        vd.field_validated_block("modifier", |block, data| {
+        vd.multi_field_validated_block("modifier", |block, data| {
             let vd = Validator::new(block, data);
             validate_modifs(block, data, ModifKinds::Country, vd);
         });

@@ -1304,31 +1304,6 @@ impl<'a> Validator<'a> {
         found.is_some()
     }
 
-    /// Just like [`Validator::multi_field_validated_block`], but warn if the field is redefined in
-    /// the same file.
-    pub fn multi_warn_field_validated_block<F>(&mut self, name: &str, mut f: F) -> bool
-    where
-        F: FnMut(&Block, &Everything),
-    {
-        let mut found: Option<&Token> = None;
-        for Field(key, cmp, bv) in self.block.iter_fields() {
-            if (self.case_sensitive && key.is(name))
-                || (!self.case_sensitive && key.lowercase_is(name))
-            {
-                self.known_fields.push(key.as_str());
-                if let Some(other) = found {
-                    dup_assign_error(key, other, AllowInject::Yes);
-                }
-                self.expect_eq_qeq(key, *cmp);
-                if let Some(block) = bv.expect_block() {
-                    f(block, self.data);
-                }
-                found = Some(key);
-            }
-        }
-        found.is_some()
-    }
-
     /// Just like [`Validator::field_validated_block`], but the closure is `f(key, block, data)`.
     pub fn field_validated_key_block<F>(&mut self, name: &str, mut f: F) -> bool
     where

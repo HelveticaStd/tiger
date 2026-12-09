@@ -77,7 +77,7 @@ impl DbKind for CompanyType {
         vd.field_trigger_rooted("attainable", Tooltipped::Yes, Scopes::Country);
         vd.field_trigger_rooted("possible", Tooltipped::Yes, Scopes::Country);
 
-        vd.multi_warn_field_validated_block("prosperity_modifier", |block, data| {
+        vd.multi_field_validated_block("prosperity_modifier", |block, data| {
             let vd = Validator::new(block, data);
             validate_modifs(block, data, ModifKinds::Country, vd);
         });

@@ -47,11 +47,11 @@ impl DbKind for NavalMissionType {
             &["none", "hostile", "neutral", "allies", "non_allies", "all"],
         );
 
-        vd.field_validated_block("modifier", |block, data| {
+        vd.multi_field_validated_block("modifier", |block, data| {
             let vd = Validator::new(block, data);
             validate_modifs(block, data, ModifKinds::MilitaryFormation, vd);
         });
-        vd.field_validated_block("command_modifier", |block, data| {
+        vd.multi_field_validated_block("command_modifier", |block, data| {
             let vd = Validator::new(block, data);
             validate_modifs(block, data, ModifKinds::Character, vd);
         });

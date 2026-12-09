@@ -121,12 +121,12 @@ impl DbKind for CommanderRank {
         // ways than promotion.
         vd.field_integer_range("rank_value", 1..);
 
-        vd.field_validated_block("character_modifier", |block, data| {
+        vd.multi_field_validated_block("character_modifier", |block, data| {
             let vd = Validator::new(block, data);
             validate_modifs(block, data, ModifKinds::Character, vd);
         });
         for field in &["general_modifier", "admiral_modifier"] {
-            vd.field_validated_block(field, |block, data| {
+            vd.multi_field_validated_block(field, |block, data| {
                 let vd = Validator::new(block, data);
                 validate_modifs(
                     block,
@@ -136,11 +136,11 @@ impl DbKind for CommanderRank {
                 );
             });
         }
-        vd.field_validated_block("country_modifier", |block, data| {
+        vd.multi_field_validated_block("country_modifier", |block, data| {
             let vd = Validator::new(block, data);
             validate_modifs(block, data, ModifKinds::Country, vd);
         });
-        vd.field_validated_block("interest_group_modifier", |block, data| {
+        vd.multi_field_validated_block("interest_group_modifier", |block, data| {
             let vd = Validator::new(block, data);
             validate_modifs(block, data, ModifKinds::InterestGroup, vd);
         });

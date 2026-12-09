@@ -34,7 +34,7 @@ impl DbKind for Decree {
         data.verify_exists_implied(Item::Localization, &loca, key);
 
         vd.field_item("texture", Item::File);
-        vd.field_validated_block("modifier", |block, data| {
+        vd.multi_field_validated_block("modifier", |block, data| {
             let vd = Validator::new(block, data);
             validate_modifs(block, data, ModifKinds::State, vd);
         });

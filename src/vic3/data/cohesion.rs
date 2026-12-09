@@ -34,7 +34,7 @@ impl DbKind for CohesionLevel {
 
         vd.field_numeric("ai_unification_support_score");
 
-        vd.field_validated_block("modifier", |block, data| {
+        vd.multi_field_validated_block("modifier", |block, data| {
             let vd = Validator::new(block, data);
             validate_modifs(block, data, ModifKinds::PowerBloc, vd);
         });

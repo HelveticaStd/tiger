@@ -59,15 +59,15 @@ impl DbKind for MobilizationOption {
             vd.field_effect_rooted(field, Tooltipped::Yes, Scopes::MilitaryFormation);
         }
 
-        vd.field_validated_block("upkeep_modifier", |block, data| {
+        vd.multi_field_validated_block("upkeep_modifier", |block, data| {
             let vd = Validator::new(block, data);
             validate_modifs(block, data, ModifKinds::Goods, vd);
         });
-        vd.field_validated_block("upkeep_modifier_unscaled", |block, data| {
+        vd.multi_field_validated_block("upkeep_modifier_unscaled", |block, data| {
             let vd = Validator::new(block, data);
             validate_modifs(block, data, ModifKinds::Goods, vd);
         });
-        vd.field_validated_block("unit_modifier", |block, data| {
+        vd.multi_field_validated_block("unit_modifier", |block, data| {
             let vd = Validator::new(block, data);
             validate_modifs(block, data, ModifKinds::MilitaryFormation, vd);
         });

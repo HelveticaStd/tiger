@@ -33,12 +33,12 @@ impl DbKind for Amendment {
 
         vd.field_list_items("allowed_laws", Item::LawType);
 
-        vd.field_validated_block("modifier", |block, data| {
+        vd.multi_field_validated_block("modifier", |block, data| {
             let vd = Validator::new(block, data);
             validate_modifs(block, data, ModifKinds::Country, vd);
         });
 
-        vd.field_validated_block("sponsor_modifier", |block, data| {
+        vd.multi_field_validated_block("sponsor_modifier", |block, data| {
             let vd = Validator::new(block, data);
             validate_modifs(block, data, ModifKinds::InterestGroup, vd);
         });
@@ -50,14 +50,14 @@ impl DbKind for Amendment {
             "tax_modifier_high",
             "tax_modifier_very_high",
         ] {
-            vd.field_validated_block(tax_modifier, |block, data| {
+            vd.multi_field_validated_block(tax_modifier, |block, data| {
                 let vd = Validator::new(block, data);
                 validate_modifs(block, data, ModifKinds::Country, vd);
             });
         }
 
         vd.field_item("institution", Item::Institution);
-        vd.field_validated_block("institution_modifier", |block, data| {
+        vd.multi_field_validated_block("institution_modifier", |block, data| {
             let vd = Validator::new(block, data);
             validate_modifs(block, data, ModifKinds::Country, vd);
         });

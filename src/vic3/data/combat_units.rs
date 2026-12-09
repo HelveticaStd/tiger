@@ -131,7 +131,7 @@ impl DbKind for CombatUnitExperienceLevel {
         vd.field_integer("level");
         vd.field_item("icon", Item::File);
         vd.field_integer("needed_experience");
-        vd.field_validated_block("unit_modifier", |block, data| {
+        vd.multi_field_validated_block("unit_modifier", |block, data| {
             let vd = Validator::new(block, data);
             validate_modifs(block, data, ModifKinds::Unit, vd);
         });

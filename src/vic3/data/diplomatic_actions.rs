@@ -282,7 +282,7 @@ fn validate_pact(block: &Block, data: &Everything, sc: &mut ScopeContext) {
     // undocumented
 
     for field in &["first_modifier", "second_modifier"] {
-        vd.field_validated_block(field, |block, data| {
+        vd.multi_field_validated_block(field, |block, data| {
             let vd = Validator::new(block, data);
             validate_modifs(block, data, ModifKinds::Country, vd);
         });
@@ -296,7 +296,7 @@ fn validate_pact(block: &Block, data: &Everything, sc: &mut ScopeContext) {
         "second_foreign_pro_country_lobby_member_modifier",
         "second_foreign_anti_country_lobby_member_modifier",
     ] {
-        vd.field_validated_block(field, |block, data| {
+        vd.multi_field_validated_block(field, |block, data| {
             let vd = Validator::new(block, data);
             validate_modifs(block, data, ModifKinds::InterestGroup, vd);
         });

@@ -48,7 +48,7 @@ impl DbKind for HarvestConditionType {
         vd.field_script_value("range", &mut sc);
         vd.field_script_value("duration", &mut sc);
 
-        vd.field_validated_block("modifier", |block, data| {
+        vd.multi_field_validated_block("modifier", |block, data| {
             let vd = Validator::new(block, data);
             validate_modifs(block, data, ModifKinds::State, vd);
         });

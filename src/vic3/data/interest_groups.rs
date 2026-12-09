@@ -132,7 +132,7 @@ impl DbKind for InterestGroupTrait {
         vd.field_item("min_approval", Item::Approval);
         vd.field_item("max_approval", Item::Approval);
 
-        vd.field_validated_block("modifier", |block, data| {
+        vd.multi_field_validated_block("modifier", |block, data| {
             let vd = Validator::new(block, data);
             validate_modifs(block, data, ModifKinds::Country, vd);
         });

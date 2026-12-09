@@ -54,7 +54,7 @@ impl DbKind for ShipType {
         let loca = format!("{key}_desc");
         data.verify_exists_implied(Item::Localization, &loca, key);
 
-        vd.field_validated_block("modifier", |block, data| {
+        vd.multi_field_validated_block("modifier", |block, data| {
             let vd = Validator::new(block, data);
             validate_modifs(block, data, ModifKinds::Ship, vd);
         });
@@ -74,7 +74,7 @@ impl DbKind for ShipType {
             let vd = Validator::new(block, data);
             validate_modifs(block, data, ModifKinds::Goods, vd);
         });
-        vd.field_validated_block("distance_to_port_modifier", |block, data| {
+        vd.multi_field_validated_block("distance_to_port_modifier", |block, data| {
             let vd = Validator::new(block, data);
             validate_modifs(block, data, ModifKinds::Ship, vd);
         });
@@ -145,7 +145,7 @@ impl DbKind for ShipVeterancyLevel {
 
         vd.field_item("icon", Item::File);
         vd.field_numeric("experience_threshold");
-        vd.field_validated_block("modifier", |block, data| {
+        vd.multi_field_validated_block("modifier", |block, data| {
             let vd = Validator::new(block, data);
             validate_modifs(block, data, ModifKinds::Ship, vd);
         });

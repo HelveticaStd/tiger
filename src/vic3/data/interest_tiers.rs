@@ -38,7 +38,7 @@ impl DbKind for InterestTierType {
         vd.field_numeric("min_involvement");
         vd.field_numeric("max_involvement");
 
-        vd.field_validated_block("state_modifier", |block, data| {
+        vd.multi_field_validated_block("state_modifier", |block, data| {
             let vd = Validator::new(block, data);
             validate_modifs(block, data, ModifKinds::State, vd);
         });

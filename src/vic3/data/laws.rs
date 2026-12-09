@@ -57,11 +57,11 @@ impl DbKind for LawType {
         vd.field_numeric("progressiveness");
         vd.field_bool("limited_to_frontier_colonization"); // undocumented
 
-        vd.field_validated_block("modifier", |block, data| {
+        vd.multi_field_validated_block("modifier", |block, data| {
             let vd = Validator::new(block, data);
             validate_modifs(block, data, ModifKinds::Country, vd);
         });
-        vd.field_validated_block("acceptance_modifier", |block, data| {
+        vd.multi_field_validated_block("acceptance_modifier", |block, data| {
             let vd = Validator::new(block, data);
             validate_modifs(block, data, ModifKinds::Country, vd);
         });
@@ -96,7 +96,7 @@ impl DbKind for LawType {
         vd.field_script_value_rooted("pop_support", Scopes::Pop);
 
         vd.field_item("institution", Item::Institution);
-        vd.field_validated_block("institution_modifier", |block, data| {
+        vd.multi_field_validated_block("institution_modifier", |block, data| {
             let vd = Validator::new(block, data);
             validate_modifs(block, data, ModifKinds::Country, vd);
         });
@@ -111,7 +111,7 @@ impl DbKind for LawType {
             "tax_modifier_high",
             "tax_modifier_very_high",
         ] {
-            vd.field_validated_block(field, |block, data| {
+            vd.multi_field_validated_block(field, |block, data| {
                 let vd = Validator::new(block, data);
                 validate_modifs(block, data, ModifKinds::Country, vd);
             });
