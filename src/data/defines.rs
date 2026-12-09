@@ -16,7 +16,7 @@ pub struct Defines {
 
 impl Defines {
     pub fn load_item(&mut self, group: Token, name: Token, bv: &BV) {
-        let key = format!("{}|{}", &group, &name);
+        let key = format!("{group}|{name}");
         if let Some(other) = self.defines.get(&key)
             && other.name.loc.kind >= name.loc.kind
             && !bv.equivalent(&other.bv)
@@ -84,7 +84,7 @@ impl Define {
         let defines_map = &crate::vic3::tables::defines::DEFINES_MAP;
 
         // TODO: save key instead of reconstructing it here?
-        let key = format!("{}|{}", &self.group, &self.name);
+        let key = format!("{}|{}", self.group, self.name);
         if let Some(dt) = defines_map.get(&*key) {
             dt.validate(&self.bv, data);
         } else {
@@ -123,9 +123,9 @@ impl Define {
                 }
             };
             if let Some(define_type) = defines_map.get(&*key) {
-                eprintln!("    (\"{}|{}\", DefineType::{define_type:?}),", &self.group, &self.name);
+                eprintln!("    (\"{}|{}\", DefineType::{define_type:?}),", self.group, self.name);
             } else {
-                eprintln!("    (\"{}|{}\", {define_type}),", &self.group, &self.name);
+                eprintln!("    (\"{}|{}\", {define_type}),", self.group, self.name);
             }
         }
     }

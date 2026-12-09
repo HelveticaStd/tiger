@@ -89,15 +89,11 @@ impl DbKind for JournalEntry {
             for (flag, slot) in
                 [("timeout", &mut timeout_outcome), ("invalid_outcome", &mut invalid_outcome)]
             {
-                if let Some(token) = flags.iter().find(|t| t.is(flag)) {
-                    if let Some(prev) = slot.replace(token.clone()) {
-                        let msg = format!("at most one outcome can have the `{flag}` flag");
-                        err(ErrorKey::Validation)
-                            .msg(msg)
-                            .loc(token)
-                            .loc_msg(prev, "previous")
-                            .push();
-                    }
+                if let Some(token) = flags.iter().find(|t| t.is(flag))
+                    && let Some(prev) = slot.replace(token.clone())
+                {
+                    let msg = format!("at most one outcome can have the `{flag}` flag");
+                    err(ErrorKey::Validation).msg(msg).loc(token).loc_msg(prev, "previous").push();
                 }
             }
         });

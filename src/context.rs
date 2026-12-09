@@ -1537,13 +1537,7 @@ impl Drop for ScopeContext {
 /// It should be limited to names that are so obvious that it's extremely unlikely that anyone
 /// would use them for a different type.
 fn scope_type_from_name(mut name: &str) -> Option<Scopes> {
-    if let Some(real_name) = name.strip_prefix("scope:") {
-        name = real_name;
-    } else if let Some(real_name) = name.strip_prefix("local_var:") {
-        name = real_name;
-    } else {
-        return None;
-    }
+    name = name.strip_prefix("scope:").or_else(|| name.strip_prefix("local_var:"))?;
 
     // Due to differences in state vs state_region, law vs law_type, etc, less can be deduced
     // with certainty for vic3.

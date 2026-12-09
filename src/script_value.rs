@@ -210,7 +210,8 @@ fn validate_inner(
                     {
                         // TODO: remove when the game fixes this
                         let msg = "scripted lists do not work in script values";
-                        let info = "this is a bug in the current game version (last verified: 1.15.2)";
+                        let info =
+                            "this is a bug in the current game version (last verified: 1.15.2)";
                         warn(ErrorKey::Bugs).msg(msg).info(info).loc(token).push();
                     }
                     sc.expect(inscopes, &Reason::Token(token.clone()), data);

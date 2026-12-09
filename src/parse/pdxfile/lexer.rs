@@ -157,13 +157,13 @@ pub struct Lexer<'input> {
 
 impl<'input> Lexer<'input> {
     pub fn new(inputs: &'input [Token]) -> Self {
-        assert!(!inputs.is_empty());
+        let first = inputs.first().expect("lexer inputs must not be empty");
 
         Lexer {
             inputs,
             inputs_index: 0,
-            loc: inputs[0].loc,
-            iter: inputs[0].as_str().char_indices().peekable(),
+            loc: first.loc,
+            iter: first.as_str().char_indices().peekable(),
             brace_depth: 0,
             in_calc: false,
             pending_line_ignores: Vec::new(),

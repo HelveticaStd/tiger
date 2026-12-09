@@ -457,7 +457,7 @@ pub fn validate_datatypes(
         // If it's still not found, warn and exit.
         if !found {
             // TODO: If there is a Custom of the same name, suggest that
-            let msg = format!("unknown datafunction {}", &code.name);
+            let msg = format!("unknown datafunction {}", code.name);
             if let Some(alternative) = lookup_alternative(code.name.as_str()) {
                 let info = format!("did you mean {alternative}?");
                 warn(ErrorKey::Datafunctions).msg(msg).info(info).loc(&code.name).push();

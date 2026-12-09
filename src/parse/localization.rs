@@ -423,10 +423,10 @@ pub struct ValueParser<'a> {
 // TODO: some duplication of helper functions between `LocaParser` and `ValueParser`
 impl<'a> ValueParser<'a> {
     pub fn new(content: Vec<&'a Token>) -> Self {
-        assert!(!content.is_empty());
+        let loc = content.first().expect("value parser content must not be empty").loc;
 
         Self {
-            loc: content[0].loc,
+            loc,
             offset: 0,
             content_iters: content.iter().map(|t| t.as_str().chars().peekable()).collect(),
             content,
