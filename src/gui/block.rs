@@ -16,8 +16,8 @@ use crate::token::Token;
 enum GuiItem {
     /// A property assignment.
     Property(WidgetProperty, Token, BV),
-    /// A contained widget.
-    Widget(Arc<GuiBlock>),
+    /// A contained widget, with the key it was declared with.
+    Widget(Token, Arc<GuiBlock>),
     /// A set of specific properties for action tooltips.
     /// A property which contains other properties. It can have `Subst` blocks too.
     ComplexProperty(Arc<GuiBlock>),
@@ -146,7 +146,7 @@ impl GuiBlock {
                                     templates,
                                 );
                                 gui.substnames.extend(guiblock.substnames.iter().cloned());
-                                gui.items.push(GuiItem::Widget(guiblock));
+                                gui.items.push(GuiItem::Widget(key.clone(), guiblock));
                             }
                         } else if let Ok(prop) = WidgetProperty::try_from(&key_lc) {
                             let validation = GuiValidation::from_property(prop);
@@ -281,7 +281,7 @@ impl GuiBlock {
         for item in &mut self.items {
             match item {
                 GuiItem::Property(_, _, _) | GuiItem::Override(_, _) => (),
-                GuiItem::Widget(gui)
+                GuiItem::Widget(_, gui)
                 | GuiItem::ComplexProperty(gui)
                 | GuiItem::WidgetProperty(gui) => {
                     *gui = Self::apply_override_arc(gui, name, overrideblock);
@@ -333,9 +333,19 @@ impl GuiBlock {
                 GuiItem::Subst(_, gui_block) => {
                     gui_block.validate(container, data, dc);
                 }
-                GuiItem::Widget(gui_block)
-                | GuiItem::ComplexProperty(gui_block)
-                | GuiItem::WidgetProperty(gui_block) => {
+                GuiItem::Widget(key, gui_block) => {
+                    if container
+                        == Some(PropertyContainer::BuiltinWidget(BuiltinWidget::flowcontainer))
+                        && let Some(PropertyContainer::BuiltinWidget(
+                            inner @ (BuiltinWidget::vbox | BuiltinWidget::hbox),
+                        )) = gui_block.container
+                    {
+                        let msg = format!("{inner} inside a flowcontainer");
+                        err(ErrorKey::Crash).msg(msg).loc(key).push();
+                    }
+                    gui_block.validate(None, data, dc);
+                }
+                GuiItem::ComplexProperty(gui_block) | GuiItem::WidgetProperty(gui_block) => {
                     gui_block.validate(None, data, dc);
                 }
                 GuiItem::Override(_, _) => (),
