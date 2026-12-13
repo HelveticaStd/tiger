@@ -88,6 +88,30 @@
         };
       });
 
+      homeManagerModules.default =
+        {
+          config,
+          lib,
+          pkgs,
+          ...
+        }:
+        let
+          cfg = config.programs.vic3-tiger;
+        in
+        {
+          options.programs.vic3-tiger = {
+            enable = lib.mkEnableOption "vic3-tiger, a validator for Victoria 3 mods";
+            package = lib.mkOption {
+              type = lib.types.package;
+              default = self.packages.${pkgs.stdenv.hostPlatform.system}.vic3-tiger;
+              defaultText = lib.literalExpression "vic3-tiger.packages.\${pkgs.stdenv.hostPlatform.system}.vic3-tiger";
+              description = "The vic3-tiger package to install.";
+            };
+          };
+
+          config = lib.mkIf cfg.enable { home.packages = [ cfg.package ]; };
+        };
+
       formatter = forAllSystems (pkgs: pkgs.nixfmt);
     };
 }
