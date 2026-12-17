@@ -21,6 +21,7 @@ use crate::validate::{
     validate_inside_iterator, validate_iterator_fields, validate_scope_chain,
 };
 use crate::validator::{Validator, ValueValidator};
+use crate::variables::VarKind;
 
 /// Look up an effect name token in the effects table.
 /// `name` is the token. `data` is used in special cases to verify the name dynamically.
@@ -327,6 +328,12 @@ pub fn validate_effect_field(
                     validate_identifier(token, kind, Severity::Error);
                 }
             }
+            Effect::Variable(kind) => {
+                if let Some(token) = bv.expect_value() {
+                    validate_identifier(token, &kind.to_string(), Severity::Error);
+                    data.verify_variable_exists(kind, token);
+                }
+            }
             Effect::Removed(version, explanation) => {
                 let msg = format!("`{key}` was removed in {version}");
                 warn(ErrorKey::Removed).msg(msg).info(explanation).loc(key).push();
@@ -582,4 +589,6 @@ pub enum Effect {
     /// The effect takes a single word.
     /// The parameter is a description of what kind of identifier is expected.
     Identifier(&'static str),
+    /// The effect takes the name of a variable, list or map that should be set somewhere.
+    Variable(VarKind),
 }

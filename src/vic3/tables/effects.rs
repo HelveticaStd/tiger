@@ -7,6 +7,7 @@ use crate::helpers::TigerHashMap;
 use crate::item::Item;
 use crate::scopes::*;
 use crate::token::Token;
+use crate::variables::VarKind;
 use crate::vic3::effect_validation::*;
 use crate::vic3::tables::misc::STATE_TYPES;
 
@@ -195,8 +196,8 @@ const SCOPE_EFFECT: &[(Scopes, &str, Effect)] = &[
     (Scopes::None, "clamp_variable", Vb(validate_clamp_variable)),
     (Scopes::Country, "clear_debt", Boolean),
     (Scopes::Country, "clear_enactment_modifier", Yes),
-    (Scopes::None, "clear_global_variable_list", Identifier("list name")),
-    (Scopes::None, "clear_global_variable_map", Identifier("variable map name")),
+    (Scopes::None, "clear_global_variable_list", Variable(VarKind::GlobalList)),
+    (Scopes::None, "clear_global_variable_map", Variable(VarKind::GlobalMap)),
     (Scopes::None, "clear_local_variable_list", Identifier("list name")),
     (Scopes::None, "clear_local_variable_map", Identifier("variable map name")),
     (Scopes::Container, "clear_name", Yes),
@@ -205,8 +206,8 @@ const SCOPE_EFFECT: &[(Scopes, &str, Effect)] = &[
     (Scopes::None, "clear_saved_scope", Identifier("scope name")),
     (Scopes::Country, "clear_scaled_debt", ScriptValue),
     (Scopes::Container, "clear_tags", Yes),
-    (Scopes::None, "clear_variable_list", Identifier("list name")),
-    (Scopes::None, "clear_variable_map", Identifier("variable map name")),
+    (Scopes::None, "clear_variable_list", Variable(VarKind::List)),
+    (Scopes::None, "clear_variable_map", Variable(VarKind::Map)),
     (Scopes::Country, "complete_objective_subgoal", Item(Item::ObjectiveSubgoal)),
     (Scopes::State, "convert_population", TargetValue("target", Scopes::Religion, "value")),
     (Scopes::Country, "copy_laws", Scope(Scopes::Country)),
@@ -332,7 +333,7 @@ const SCOPE_EFFECT: &[(Scopes, &str, Effect)] = &[
     (Scopes::all_but_none(), "remove_from_list", Vv(validate_remove_from_list)),
     (Scopes::None, "remove_from_local_variable_map", Vb(validate_variable_map)),
     (Scopes::None, "remove_from_variable_map", Vb(validate_variable_map)),
-    (Scopes::None, "remove_global_variable", Identifier("variable name")),
+    (Scopes::None, "remove_global_variable", Variable(VarKind::GlobalVariable)),
     (Scopes::StateRegion, "remove_homeland", Scope(Scopes::Culture)),
     (Scopes::InterestGroup, "remove_ideology", Item(Item::Ideology)),
     (Scopes::Party, "remove_ig_from_party", Scope(Scopes::InterestGroup)),
@@ -373,7 +374,7 @@ const SCOPE_EFFECT: &[(Scopes, &str, Effect)] = &[
     (Scopes::Country, "remove_taxed_goods", Scope(Scopes::Goods)),
     (Scopes::Culture, "remove_tradition_trait", Item(Item::TraditionTrait)),
     (Scopes::Character, "remove_trait", Item(Item::CharacterTrait)),
-    (Scopes::None, "remove_variable", Identifier("variable name")),
+    (Scopes::None, "remove_variable", Variable(VarKind::Variable)),
     (Scopes::DiplomaticPlay, "remove_war_goal", Vb(validate_remove_war_goal)),
     (Scopes::Country, "renege_treaty_ports_with", Scope(Scopes::Country)),
     (Scopes::Character, "replace_character_roles", Vb(validate_replace_character_roles)),

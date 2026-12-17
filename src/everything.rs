@@ -49,7 +49,7 @@ use crate::rivers::Rivers;
 use crate::scopes::Scopes;
 use crate::token::{Loc, Token};
 use crate::variable_scopes::VariableScopes;
-use crate::variables::Variables;
+use crate::variables::{VarKind, Variables};
 use crate::vic3::data::{
     buy_packages::BuyPackage, history::History, provinces::Vic3Provinces,
     strategic_regions::StrategicRegion, terrain::TerrainMask,
@@ -376,6 +376,7 @@ impl Everything {
             });
 
             self.database.add_subitems();
+            self.effects.add_macro_effects(&mut self.variables);
             self.triggers.scan_variables(&mut self.variables);
             self.effects.scan_variables(&mut self.variables);
             self.on_actions.scan_variables(&mut self.variables);
@@ -387,6 +388,7 @@ impl Everything {
             self.script_values.scan_variables(&mut self.variables);
             self.music.scan_variables(&mut self.variables);
             self.database.scan_variables(&mut self.variables);
+            self.variables.scan_macro_calls(&self.parser.pdxfile);
         });
     }
 
@@ -519,6 +521,18 @@ impl Everything {
             }
             _ => (),
         }
+    }
+
+    /// Warn if the variable, list or map `name` is never set anywhere in the mod or vanilla.
+    pub(crate) fn verify_variable_exists(&self, kind: VarKind, name: &Token) {
+        let script_value = kind == VarKind::Variable
+            && self.item_exists(Item::ScriptValue, name.as_str())
+            && !self.variables.exists(kind, name.as_str());
+        let info = script_value.then_some(
+            "there is a script value with that name; script values are used without `var:`, \
+             or with `ScriptValue('...')` in localization",
+        );
+        self.variables.verify_exists(kind, name, info);
     }
 
     pub(crate) fn verify_exists(&self, itype: Item, token: &Token) {

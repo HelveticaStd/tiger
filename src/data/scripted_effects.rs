@@ -57,6 +57,14 @@ impl Effects {
         }
     }
 
+    /// Tell the variables registry which scripted effects take macro parameters, so that it can
+    /// expand their calls.
+    pub fn add_macro_effects(&self, registry: &mut Variables) {
+        for (name, item) in &self.effects {
+            registry.add_macro_effect(name, &item.block);
+        }
+    }
+
     pub fn exists(&self, key: &str) -> bool {
         self.effects.contains_key(key)
     }

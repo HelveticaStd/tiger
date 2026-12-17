@@ -16,6 +16,7 @@ use crate::tooltipped::Tooltipped;
 use crate::trigger::{validate_target_ok_this_weak, validate_trigger_key_bv};
 use crate::validate::{validate_identifier, validate_optional_duration};
 use crate::validator::{Validator, ValueValidator};
+use crate::variables::VarKind;
 
 pub fn validate_add_to_list(
     key: &Token,
@@ -62,6 +63,9 @@ pub fn validate_add_to_variable_list(
         && let Some(name) = vd.field_value("name")
     {
         validate_identifier(name, "list name", Severity::Error);
+        if key.starts_with("remove_") {
+            verify_variable_read(key, name, data);
+        }
         // It would be better if the step from scopes() to expect() could be done atomically for
         // the global and normal variables, but unfortunately that could lead to deadlocks if
         // the target itself refers to other variables.
@@ -87,7 +91,7 @@ pub fn validate_add_to_variable_list(
 pub fn validate_variable_map(
     key: &Token,
     _block: &Block,
-    _data: &Everything,
+    data: &Everything,
     sc: &mut ScopeContext,
     mut vd: Validator,
     _tooltipped: Tooltipped,
@@ -96,6 +100,9 @@ pub fn validate_variable_map(
     vd.req_field("key");
     if let Some(name) = vd.field_value("name") {
         validate_identifier(name, "variable map name", Severity::Error);
+        if !key.starts_with("add_") {
+            verify_variable_read(key, name, data);
+        }
     }
     vd.field_target_ok_this("key", sc, Scopes::all_but_none());
     if key.starts_with("add_") {
@@ -117,6 +124,8 @@ pub fn validate_change_variable(
     vd.req_field("name");
     if let Some(name) = vd.field_value("name") {
         validate_identifier(name, "variable name", Severity::Error);
+        // change_variable does not create the variable, so it should be set somewhere else.
+        verify_variable_read(key, name, data);
         if key.as_str().contains("_local_") {
             sc.expect_local(name, Scopes::Value, data);
         } else if key.as_str().contains("_global_") {
@@ -146,6 +155,7 @@ pub fn validate_clamp_variable(
     vd.req_field("name");
     if let Some(name) = vd.field_value("name") {
         validate_identifier(name, "variable name", Severity::Error);
+        verify_variable_read(key, name, data);
         if key.as_str().contains("_local_") {
             sc.expect_local(name, Scopes::Value, data);
         } else if key.as_str().contains("_global_") {
@@ -219,6 +229,7 @@ pub fn validate_round_variable(
     vd.req_field("nearest");
     if let Some(name) = vd.field_value("name") {
         validate_identifier(name, "variable name", Severity::Error);
+        verify_variable_read(key, name, data);
         if key.as_str().contains("_local_") {
             sc.expect_local(name, Scopes::Value, data);
         } else if key.as_str().contains("_global_") {
@@ -387,5 +398,13 @@ pub fn validate_trigger_event(
             vd.field_bool("popup");
             validate_optional_duration(&mut vd, sc);
         }
+    }
+}
+
+/// Warn if the variable, list or map read by effect `key` is never set anywhere.
+/// The namespace is deduced from the effect name. Local variables are skipped.
+pub fn verify_variable_read(key: &Token, name: &Token, data: &Everything) {
+    if let Some(kind) = VarKind::from_key(key.as_str()) {
+        data.verify_variable_exists(kind, name);
     }
 }

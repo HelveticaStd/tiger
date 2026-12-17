@@ -20,6 +20,7 @@ use crate::report::err;
 use crate::report::{ErrorKey, warn};
 use crate::scopes::Scopes;
 use crate::token::Token;
+use crate::variables::VarKind;
 
 /// A [`CodeChain`] represents the full string between `[` and `]` in gui and localization (except for
 /// the trailing format).
@@ -532,6 +533,16 @@ pub fn validate_datatypes(
             if data.defines.get_bv(&key).is_none() {
                 let msg = format!("{key} not defined in common/defines/");
                 err(ErrorKey::MissingItem).msg(msg).loc(token2).push();
+            }
+        }
+
+        if code.arguments.len() == 1
+            && let CodeArg::Literal(ref token) = code.arguments[0]
+        {
+            if code.name.is("Var") || code.name.is("GetVariable") {
+                data.verify_variable_exists(VarKind::Variable, token);
+            } else if code.name.is("GetGlobalVariable") {
+                data.verify_variable_exists(VarKind::GlobalVariable, token);
             }
         }
 

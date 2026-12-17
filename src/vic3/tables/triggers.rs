@@ -6,6 +6,7 @@ use crate::item::Item;
 use crate::scopes::*;
 use crate::token::Token;
 use crate::trigger::Trigger;
+use crate::variables::VarKind;
 use crate::vic3::tables::misc::*;
 
 use Trigger::*;
@@ -509,7 +510,7 @@ const TRIGGER: &[(Scopes, &str, Trigger)] = &[
     (
         Scopes::None,
         "global_variable_map_size",
-        Block(&[("name", Identifier("variable map name")), ("value", CompareValue)]),
+        Block(&[("name", Variable(VarKind::GlobalMap)), ("value", CompareValue)]),
     ),
     (
         Scopes::Country,
@@ -521,7 +522,7 @@ const TRIGGER: &[(Scopes, &str, Trigger)] = &[
     (
         Scopes::None,
         "global_variable_list_size",
-        Block(&[("name", Identifier("list name")), ("value", CompareValue)]),
+        Block(&[("name", Variable(VarKind::GlobalList)), ("value", CompareValue)]),
     ),
     (Scopes::Country, "gold_reserves", CompareValue),
     (Scopes::Country, "gold_reserves_limit", CompareValue),
@@ -659,9 +660,9 @@ const TRIGGER: &[(Scopes, &str, Trigger)] = &[
     (Scopes::None, "has_gameplay_dlc", UncheckedTodo),
     (Scopes::Country, "has_global_highest_gdp", Boolean),
     (Scopes::Country, "has_global_highest_innovation", Boolean),
-    (Scopes::None, "has_global_variable", Identifier("variable name")),
-    (Scopes::None, "has_global_variable_list", Identifier("list name")),
-    (Scopes::None, "has_global_variable_map", Identifier("variable map name")),
+    (Scopes::None, "has_global_variable", Variable(VarKind::GlobalVariable)),
+    (Scopes::None, "has_global_variable_list", Variable(VarKind::GlobalList)),
+    (Scopes::None, "has_global_variable_map", Variable(VarKind::GlobalMap)),
     (Scopes::Country, "has_government_clout", CompareValue),
     (Scopes::Country, "has_government_type", Item(Item::GovernmentType)),
     (Scopes::StateRegion, "has_harvest_condition", Item(Item::HarvestConditionType)),
@@ -873,9 +874,9 @@ const TRIGGER: &[(Scopes, &str, Trigger)] = &[
     (Scopes::None, "has_unification_candidate", UncheckedTodo), // No examples in vanilla
     (Scopes::NewCombatUnit, "has_unit_type", Scope(Scopes::CombatUnitType)),
     (Scopes::Country, "has_unreachable_ship_construction_fleet", Boolean),
-    (Scopes::None, "has_variable", Identifier("variable name")),
-    (Scopes::None, "has_variable_list", Identifier("list name")),
-    (Scopes::None, "has_variable_map", Identifier("variable map name")),
+    (Scopes::None, "has_variable", Variable(VarKind::Variable)),
+    (Scopes::None, "has_variable_list", Variable(VarKind::List)),
+    (Scopes::None, "has_variable_map", Variable(VarKind::Map)),
     (Scopes::War, "has_war_exhaustion", Removed("1.14", "replaced with `has_war_support_change`")),
     (Scopes::War, "has_war_goal", Item(Item::WarGoalType)),
     (Scopes::War, "has_war_goal_at_risk_of_being_dropped", Removed("1.15", "")),
@@ -1095,7 +1096,7 @@ const TRIGGER: &[(Scopes, &str, Trigger)] = &[
         Scopes::None,
         "is_key_in_global_variable_map",
         Block(&[
-            ("name", Identifier("variable map name")),
+            ("name", Variable(VarKind::GlobalMap)),
             ("target", ScopeOkThis(Scopes::all_but_none())),
         ]),
     ),
@@ -1110,10 +1111,7 @@ const TRIGGER: &[(Scopes, &str, Trigger)] = &[
     (
         Scopes::None,
         "is_key_in_variable_map",
-        Block(&[
-            ("name", Identifier("variable map name")),
-            ("target", ScopeOkThis(Scopes::all_but_none())),
-        ]),
+        Block(&[("name", Variable(VarKind::Map)), ("target", ScopeOkThis(Scopes::all_but_none()))]),
     ),
     (Scopes::Country, "is_land_adjacent_to_state", Scope(Scopes::State)),
     (Scopes::Theater, "is_land_theater", Boolean),
@@ -1284,7 +1282,7 @@ const TRIGGER: &[(Scopes, &str, Trigger)] = &[
         Scopes::None,
         "is_value_in_global_variable_map",
         Block(&[
-            ("name", Identifier("variable map name")),
+            ("name", Variable(VarKind::GlobalMap)),
             ("target", ScopeOkThis(Scopes::all_but_none())),
         ]),
     ),
@@ -1299,10 +1297,7 @@ const TRIGGER: &[(Scopes, &str, Trigger)] = &[
     (
         Scopes::None,
         "is_value_in_variable_map",
-        Block(&[
-            ("name", Identifier("variable map name")),
-            ("target", ScopeOkThis(Scopes::all_but_none())),
-        ]),
+        Block(&[("name", Variable(VarKind::Map)), ("target", ScopeOkThis(Scopes::all_but_none()))]),
     ),
     (Scopes::Country, "is_violating_sovereignty_of", Scope(Scopes::Country)),
     (Scopes::Front, "is_vulnerable_front", Scope(Scopes::Country)),
@@ -2115,12 +2110,12 @@ const TRIGGER: &[(Scopes, &str, Trigger)] = &[
     (
         Scopes::None,
         "variable_list_size",
-        Block(&[("name", Identifier("list name")), ("value", CompareValue)]),
+        Block(&[("name", Variable(VarKind::List)), ("value", CompareValue)]),
     ),
     (
         Scopes::None,
         "variable_map_size",
-        Block(&[("name", Identifier("variable map name")), ("value", CompareValue)]),
+        Block(&[("name", Variable(VarKind::Map)), ("value", CompareValue)]),
     ),
     (Scopes::War, "war_duration_months", CompareValue),
     (

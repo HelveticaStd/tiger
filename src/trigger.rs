@@ -28,6 +28,7 @@ use crate::validate::{
     validate_inside_iterator, validate_iterator_fields,
 };
 use crate::validator::Validator;
+use crate::variables::VarKind;
 
 /// Look up a trigger token that evaluates to a trigger value.
 ///
@@ -790,7 +791,16 @@ fn match_trigger_bv(
                     } else if (token.starts_with("global_var:") || token.starts_with("var:"))
                         && !multipart
                     {
-                        // nothing
+                        // exists = var:name checks if the variable was set. It should still be
+                        // set somewhere, or else the check is pointless.
+                        if let Some((prefix, name)) = token.split_once(':') {
+                            let kind = if prefix.is("global_var") {
+                                VarKind::GlobalVariable
+                            } else {
+                                VarKind::Variable
+                            };
+                            data.verify_variable_exists(kind, &name);
+                        }
                     } else if token.starts_with("flag:") {
                         // exists = flag:$REASON$ is used in vanilla just to shut up their error.log,
                         // so accept it silently even though it's a no-op.
@@ -841,6 +851,9 @@ fn match_trigger_bv(
                     vd.req_field("name");
                     vd.req_field("target");
                     let name = vd.field_value("name").cloned();
+                    if let Some(name) = &name {
+                        data.verify_variable_exists(VarKind::GlobalList, name);
+                    }
                     for value in vd.multi_field_value("target") {
                         let target_scopes = name.as_ref().map_or(Scopes::all_but_none(), |name| {
                             data.global_list_scopes.scopes(name.as_str())
@@ -859,6 +872,9 @@ fn match_trigger_bv(
                     vd.req_field("name");
                     vd.req_field("target");
                     let name = vd.field_value("name").cloned();
+                    if let Some(name) = &name {
+                        data.verify_variable_exists(VarKind::List, name);
+                    }
                     for value in vd.multi_field_value("target") {
                         let target_scopes = name.as_ref().map_or(Scopes::all_but_none(), |name| {
                             data.variable_list_scopes.scopes(name.as_str())
@@ -1055,6 +1071,12 @@ fn match_trigger_bv(
         Trigger::Identifier(kind) => {
             if let Some(token) = bv.expect_value() {
                 validate_identifier(token, kind, Severity::Error);
+            }
+        }
+        Trigger::Variable(kind) => {
+            if let Some(token) = bv.expect_value() {
+                validate_identifier(token, &kind.to_string(), Severity::Error);
+                data.verify_variable_exists(*kind, token);
             }
         }
         Trigger::Removed(msg, info) => {
@@ -1502,8 +1524,10 @@ pub fn validate_argument_scope(
         }
         sc.replace_local_variable(arg.as_str(), part);
     } else if func.lowercase_is("global_var") {
+        data.verify_variable_exists(VarKind::GlobalVariable, arg);
         sc.replace_global_variable(arg.as_str(), part);
     } else if func.lowercase_is("var") {
+        data.verify_variable_exists(VarKind::Variable, arg);
         sc.replace_variable(arg.as_str(), part);
     } else {
         sc.replace(outscopes, part.clone());
@@ -1610,6 +1634,8 @@ pub enum Trigger {
     BlockOrCompareValue(&'static [(&'static str, Trigger)]),
     /// trigger takes a single word
     Identifier(&'static str),
+    /// trigger takes the name of a variable, list or map that should be set somewhere
+    Variable(VarKind),
 
     Removed(&'static str, &'static str),
 

@@ -22,6 +22,7 @@ use crate::trigger::{
     validate_trigger_internal, warn_not_first,
 };
 use crate::validator::Validator;
+use crate::variables::VarKind;
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum ListType {
@@ -334,6 +335,7 @@ pub fn validate_inside_iterator(
             sc.replace_list_entry(token);
         }
         if let Some(token) = vd.field_value("variable") {
+            data.verify_variable_exists(VarKind::List, token);
             sc.replace_variable_list_entry(token);
         }
     } else if name == "in_local_list" {
@@ -347,6 +349,7 @@ pub fn validate_inside_iterator(
         vd.req_field("variable");
         vd.ban_field("list", || format!("{listtype}_in_list"));
         if let Some(token) = vd.field_value("variable") {
+            data.verify_variable_exists(VarKind::GlobalList, token);
             sc.replace_global_list_entry(token);
         }
     } else if VARIABLE_MAP_ITERATORS.contains(&name.as_str()) {
@@ -356,6 +359,9 @@ pub fn validate_inside_iterator(
         vd.ban_field("list", || format!("{listtype}_in_list"));
         if let Some(token) = vd.field_value("variable") {
             validate_identifier(token, "variable map name", Severity::Error);
+            if let Some(kind) = VarKind::from_key(name.as_str()) {
+                data.verify_variable_exists(kind, token);
+            }
         }
     } else {
         vd.ban_field("list", || format!("{listtype}_in_list"));
