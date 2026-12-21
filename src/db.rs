@@ -18,9 +18,11 @@ use crate::helpers::{TigerHashMap, TigerHashSet, identical_override_untidy};
 use crate::item::Item;
 use crate::item::ItemExt;
 use crate::lowercase::Lowercase;
-use crate::report::{ErrorKey, err};
+use crate::parse::inject::{InjectAnnotation, take_inject_annotation};
+use crate::report::{ErrorKey, err, untidy, warn};
 use crate::token::Token;
 use crate::variables::Variables;
+use crate::vic3::item::modifier_block_paths;
 
 pub type FlagValidator = fn(&Token, &Everything);
 
@@ -66,7 +68,7 @@ impl Db {
             match prefix.as_str() {
                 "INJECT" => {
                     if let Some(other) = self.database[item as usize].get_mut(name.as_str()) {
-                        other.inject(block, kind);
+                        inject_into(item, &key, other, block, kind);
                     } else {
                         let msg = "injecting into a non-existing item";
                         err(ErrorKey::Prefixes).msg(msg).loc(name).push();
@@ -84,7 +86,7 @@ impl Db {
                 }
                 "TRY_INJECT" => {
                     if let Some(other) = self.database[item as usize].get_mut(name.as_str()) {
-                        other.inject(block, kind);
+                        inject_into(item, &key, other, block, kind);
                     }
                 }
                 "TRY_REPLACE" => {
@@ -103,7 +105,7 @@ impl Db {
                 }
                 "INJECT_OR_CREATE" => {
                     if let Some(other) = self.database[item as usize].get_mut(name.as_str()) {
-                        other.inject(block, kind);
+                        inject_into(item, &key, other, block, kind);
                     } else {
                         self.add_inner2(item, name, block, kind);
                     }
@@ -273,6 +275,154 @@ impl DbEntry {
     fn inject(&mut self, mut block: Block, kind: Box<dyn DbKind>) {
         self.block.append(&mut block);
         self.kind.merge_in(kind);
+    }
+}
+
+/// The annotation on one injected modifier block, with the annotated modifiers that the block
+/// actually contains.
+struct AnnotatedBlock {
+    path: &'static [&'static str],
+    annotation: InjectAnnotation,
+    present: Vec<bool>,
+}
+
+/// Inject `block` into `other`. For items with modifier blocks, check the summed modifier values
+/// against the `#tiger-inject` annotations on the injected modifier blocks, and point out sums
+/// that have no annotation.
+fn inject_into(item: Item, key: &Token, other: &mut DbEntry, block: Block, kind: Box<dyn DbKind>) {
+    let paths = modifier_block_paths(item);
+    if paths.is_empty() {
+        other.inject(block, kind);
+        return;
+    }
+    // This has to be collected before injecting, because injecting empties `block`.
+    let mut annotated = Vec::new();
+    for path in paths {
+        let existing_blocks = blocks_at_path(&other.key, &other.block, path);
+        for (block_key, injected_block) in blocks_at_path(key, &block, path) {
+            let annotation = take_inject_annotation(block_key.loc);
+            check_unannotated_sums(&existing_blocks, injected_block, annotation.as_ref());
+            if let Some(annotation) = annotation {
+                let present = annotation
+                    .values
+                    .iter()
+                    .map(|(name, _)| {
+                        injected_block.iter_assignments().any(|(k, _)| k.is(name.as_str()))
+                    })
+                    .collect();
+                annotated.push(AnnotatedBlock { path, annotation, present });
+            }
+        }
+    }
+    other.inject(block, kind);
+    for AnnotatedBlock { path, annotation, present } in annotated {
+        let merged: Vec<&Block> =
+            blocks_at_path(&other.key, &other.block, path).into_iter().map(|(_, b)| b).collect();
+        for ((name, expected), present) in annotation.values.iter().zip(present) {
+            if present {
+                check_inject_total(name, expected, &merged);
+            } else {
+                let msg = format!("`{name}` is not in the annotated modifier block");
+                err(ErrorKey::InjectedValue).msg(msg).loc(name).push();
+            }
+        }
+    }
+}
+
+/// Return the `(key, block)` pairs reached by following the field names in `path` from `block`,
+/// which is the item block with key `key`. Each field can occur more than once, so there can be
+/// multiple results.
+fn blocks_at_path<'a>(
+    key: &'a Token,
+    block: &'a Block,
+    path: &[&str],
+) -> Vec<(&'a Token, &'a Block)> {
+    let mut blocks = vec![(key, block)];
+    for field in path {
+        blocks = blocks
+            .into_iter()
+            .flat_map(|(_, b)| b.iter_definitions().filter(|(k, _)| k.is(field)))
+            .collect();
+    }
+    blocks
+}
+
+/// Report numeric modifiers in `injected` that are summed with a value already in the
+/// corresponding `existing` modifier blocks, without being listed in `annotation`.
+fn check_unannotated_sums(
+    existing: &[(&Token, &Block)],
+    injected: &Block,
+    annotation: Option<&InjectAnnotation>,
+) {
+    for (name, value) in injected.iter_assignments() {
+        if value.get_fixed_number().is_none()
+            || annotation.is_some_and(|a| a.values.iter().any(|(k, _)| k.is(name.as_str())))
+        {
+            continue;
+        }
+        if let Some((_, original)) = existing.iter().find_map(|(_, b)| {
+            b.iter_assignments().find(|(k, v)| k.is(name.as_str()) && v.is_number())
+        }) {
+            let msg = format!("injected `{name}` missing sum annotation");
+            let info = format!(
+                "Add `#tiger-inject({name} = <total>)` on the line before the injected modifier block."
+            );
+            untidy(ErrorKey::InjectedValue)
+                .msg(msg)
+                .info(info)
+                .loc(name)
+                .loc_msg(original, "existing value")
+                .push();
+        }
+    }
+}
+
+/// Compare the `expected` total of modifier `name` from a `#tiger-inject` annotation with the sum
+/// of its values in the `merged` modifier blocks.
+fn check_inject_total(name: &Token, expected: &Token, merged: &[&Block]) {
+    // The annotation parser only accepts values for which this succeeds.
+    let Some(expected_fixed) = expected.get_fixed_number() else { return };
+    let fields: Vec<&Token> = merged
+        .iter()
+        .flat_map(|b| b.iter_assignments())
+        .filter(|(k, _)| k.is(name.as_str()))
+        .map(|(_, v)| v)
+        .collect();
+    let mut total = 0;
+    for value in &fields {
+        if let Some(v) = value.get_fixed_number() {
+            total += v;
+        } else {
+            let msg = format!("cannot check the total of `{name}` because this is not a number");
+            warn(ErrorKey::InjectedValue).msg(msg).loc(*value).push();
+            return;
+        }
+    }
+    if total != expected_fixed {
+        let msg = format!(
+            "`{name}` totals {} after injection, but the annotation expects {expected}",
+            format_fixed(total)
+        );
+        let info = "The values of the modifier block that was injected into may have changed.";
+        let mut report =
+            err(ErrorKey::InjectedValue).msg(msg).info(info).loc_msg(name, "expected total");
+        for value in fields {
+            report = report.loc_msg(value, "summed value");
+        }
+        report.push();
+    }
+}
+
+/// Format a fixed-point number from [`Token::get_fixed_number`] as a decimal.
+fn format_fixed(v: i64) -> String {
+    let sign = if v < 0 { "-" } else { "" };
+    let whole = v.unsigned_abs() / 100_000;
+    let fraction = v.unsigned_abs() % 100_000;
+    if fraction == 0 {
+        format!("{sign}{whole}")
+    } else {
+        let fraction = format!("{fraction:05}");
+        format!("{sign}{whole}.{}", fraction.trim_end_matches('0'))
     }
 }
 

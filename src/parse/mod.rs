@@ -2,6 +2,7 @@
 
 pub mod cob;
 pub mod ignore;
+pub mod inject;
 pub mod json;
 pub mod localization;
 pub mod pdxfile;

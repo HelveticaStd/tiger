@@ -5,6 +5,7 @@ use std::str::CharIndices;
 use crate::block::Comparator;
 use crate::block::Eq::Single;
 use crate::parse::ignore::{IgnoreFilter, IgnoreSize, parse_comment};
+use crate::parse::inject::{InjectAnnotation, parse_inject_comment, register_inject_annotation};
 use crate::parse::pdxfile::{CharExt, Cob};
 use crate::report::{ErrorKey, err, register_ignore_filter, untidy, warn};
 use crate::token::{Loc, Token};
@@ -153,6 +154,8 @@ pub struct Lexer<'input> {
     active_block_ignores: Vec<(usize, u32, IgnoreFilter)>,
     /// Track the nested begin/end ignore ranges.
     active_range_ignores: Vec<(u32, IgnoreFilter)>,
+    /// `tiger-inject` annotations targeting the next non-blank non-comment line.
+    pending_inject_annotations: Vec<InjectAnnotation>,
 }
 
 impl<'input> Lexer<'input> {
@@ -170,6 +173,7 @@ impl<'input> Lexer<'input> {
             pending_block_ignores: Vec::new(),
             active_block_ignores: Vec::new(),
             active_range_ignores: Vec::new(),
+            pending_inject_annotations: Vec::new(),
         }
     }
 
@@ -230,16 +234,19 @@ impl<'input> Lexer<'input> {
         true
     }
 
-    /// Apply the pending line-ignores to the current line.
+    /// Apply the pending line-ignores and inject annotations to the current line.
     fn apply_line_ignores(&mut self) {
         // This is called for every token, so avoid the path lookup in the common case.
-        if self.pending_line_ignores.is_empty() {
+        if self.pending_line_ignores.is_empty() && self.pending_inject_annotations.is_empty() {
             return;
         }
         let line = self.loc.line;
         let path = self.loc.pathname();
         for filter in self.pending_line_ignores.drain(..) {
             register_ignore_filter(path, line..=line, filter);
+        }
+        for annotation in self.pending_inject_annotations.drain(..) {
+            register_inject_annotation(path, line, annotation);
         }
     }
 
@@ -516,11 +523,15 @@ impl Iterator for Lexer<'_> {
                         comment.add_char(c);
                         self.consume();
                     }
-                    let s = if matches!(comment, Cob::Uninit) {
-                        ""
+                    let comment = if matches!(comment, Cob::Uninit) {
+                        Token::from_static_str("", self.loc)
                     } else {
-                        comment.take_to_token().as_str()
+                        comment.take_to_token()
                     };
+                    let s = comment.as_str();
+                    if let Some(annotation) = parse_inject_comment(&comment) {
+                        self.pending_inject_annotations.push(annotation);
+                    }
                     if let Some(spec) = parse_comment(s) {
                         match spec.size {
                             IgnoreSize::Line => self.pending_line_ignores.push(spec.filter),

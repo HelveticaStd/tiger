@@ -40,6 +40,7 @@ use crate::item::{Item, ItemExt, ItemLoader};
 use crate::lowercase::Lowercase;
 use crate::macros::MACRO_MAP;
 use crate::parse::ParserMemory;
+use crate::parse::inject::report_unused_inject_annotations;
 use crate::parse::json::parse_json_file;
 use crate::pdxfile::PdxFile;
 use crate::report::err;
@@ -390,6 +391,7 @@ impl Everything {
             self.database.scan_variables(&mut self.variables);
             self.variables.scan_macro_calls(&self.parser.pdxfile);
         });
+        report_unused_inject_annotations();
     }
 
     fn validate_all_inner<'a>(&'a self, s: &Scope<'a>) {

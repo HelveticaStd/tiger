@@ -127,3 +127,115 @@ pub fn injectable(itype: Item) -> bool {
                 | Item::PortraitAnimation
     )
 }
+
+const TAX_MODIFIERS: [&[&str]; 5] = [
+    &["tax_modifier_very_low"],
+    &["tax_modifier_low"],
+    &["tax_modifier_medium"],
+    &["tax_modifier_high"],
+    &["tax_modifier_very_high"],
+];
+
+/// Returns the paths to the modifier blocks of an injectable item type, for checking the values
+/// that an `INJECT:` sums. Each path is a sequence of field names leading from the item's block to
+/// a modifier block. The empty path means the item's block is itself a modifier block.
+///
+/// These are the modifier blocks that the item validators accept multiple times
+/// (`multi_field_validated_block`), because injecting adds another instance of the field.
+pub fn modifier_block_paths(itype: Item) -> &'static [&'static [&'static str]] {
+    match itype {
+        Item::Modifier => &[&[]],
+        Item::Amendment => &[
+            &["modifier"],
+            &["sponsor_modifier"],
+            TAX_MODIFIERS[0],
+            TAX_MODIFIERS[1],
+            TAX_MODIFIERS[2],
+            TAX_MODIFIERS[3],
+            TAX_MODIFIERS[4],
+            &["institution_modifier"],
+        ],
+        Item::BattleCondition
+        | Item::CohesionLevel
+        | Item::CountryRank
+        | Item::Decree
+        | Item::HarvestConditionType
+        | Item::Institution
+        | Item::InterestGroupTrait
+        | Item::LegitimacyLevel
+        | Item::LibertyDesireLevel
+        | Item::StateTrait
+        | Item::Technology
+        | Item::TerrainLabel => &[&["modifier"]],
+        Item::BuildingType => &[&["construction_modifier"]],
+        Item::CharacterRole => &[&["character_modifier"]],
+        Item::CharacterTrait => &[
+            &["character_modifier"],
+            &["command_modifier"],
+            &["country_modifier"],
+            &["agitator_modifier"],
+            &["interest_group_modifier"],
+            &["executive_modifier"],
+        ],
+        Item::CombatUnit => &[&["battle_modifier"], &["upkeep_modifier"], &["formation_modifier"]],
+        Item::CombatUnitExperienceLevel => &[&["unit_modifier"]],
+        Item::CommanderRank => &[
+            &["character_modifier"],
+            &["general_modifier"],
+            &["admiral_modifier"],
+            &["country_modifier"],
+            &["interest_group_modifier"],
+        ],
+        Item::CompanyType => &[&["prosperity_modifier"]],
+        Item::DiplomaticAction => &[
+            &["pact", "first_modifier"],
+            &["pact", "second_modifier"],
+            &["pact", "first_foreign_pro_country_lobby_member_modifier"],
+            &["pact", "first_foreign_anti_country_lobby_member_modifier"],
+            &["pact", "second_foreign_pro_country_lobby_member_modifier"],
+            &["pact", "second_foreign_anti_country_lobby_member_modifier"],
+        ],
+        Item::LawType => &[
+            &["modifier"],
+            &["acceptance_modifier"],
+            &["institution_modifier"],
+            TAX_MODIFIERS[0],
+            TAX_MODIFIERS[1],
+            TAX_MODIFIERS[2],
+            TAX_MODIFIERS[3],
+            TAX_MODIFIERS[4],
+        ],
+        Item::MobilizationOption => {
+            &[&["upkeep_modifier"], &["upkeep_modifier_unscaled"], &["unit_modifier"]]
+        }
+        Item::PowerBlocIdentity => &[
+            &["power_bloc_modifier"],
+            &["member_modifier"],
+            &["leader_modifier"],
+            &["non_leader_modifier"],
+        ],
+        Item::Principle => &[
+            &["power_bloc_modifier"],
+            &["member_modifier"],
+            &["leader_modifier"],
+            &["non_leader_modifier"],
+            &["institution_modifier"],
+        ],
+        Item::ProductionMethod => &[
+            &["country_modifiers", "workforce_scaled"],
+            &["country_modifiers", "level_scaled"],
+            &["country_modifiers", "throughput_scaled"],
+            &["country_modifiers", "unscaled"],
+            &["state_modifiers", "workforce_scaled"],
+            &["state_modifiers", "level_scaled"],
+            &["state_modifiers", "throughput_scaled"],
+            &["state_modifiers", "unscaled"],
+            &["building_modifiers", "workforce_scaled"],
+            &["building_modifiers", "level_scaled"],
+            &["building_modifiers", "throughput_scaled"],
+            &["building_modifiers", "unscaled"],
+        ],
+        Item::TreatyArticle => &[&["source_modifier"], &["target_modifier"], &["mutual_modifier"]],
+        _ => &[],
+    }
+}

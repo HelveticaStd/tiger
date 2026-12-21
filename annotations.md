@@ -55,3 +55,30 @@ You can add key and text to begin directives but not to end directives.
 The directives above will work in script files, gui files, and localization files.
 
 Of course, block directives have no meaning in localization files.
+
+## Injected modifier values
+
+Injecting into an item sums the values of modifiers that appear in the same kind of modifier block in both the original and the injection. This applies to static modifiers, whose whole block is a modifier block, and to modifier blocks inside other items, such as a law's `modifier = { ... }`. To pin down the expected totals, put the comment
+```#tiger-inject(modifier_foo = 3, modifier_bar = -0.5)```
+on the line before the injected modifier block. For a static modifier, that is the line before the `INJECT:` (or `TRY_INJECT:` / `INJECT_OR_CREATE:`) item. For a modifier block inside another item, it is the line before that block's field.
+
+One comment can list several modifiers of the same block, separated by commas: `#tiger-inject(modifier_foo = 3, modifier_bar = -0.5)` sets an expected total for both `modifier_foo` and `modifier_bar`. Each listed modifier is checked on its own.
+
+For example, if vanilla has `modifier_foo = 2` in a law's `modifier` block and `modifier_foo = 0.5` in its `institution_modifier` block:
+
+```
+INJECT:law_example = {
+    #tiger-inject(modifier_foo = 3)
+    modifier = {
+        modifier_foo = 1
+    }
+    #tiger-inject(modifier_foo = 0.25)
+    institution_modifier = {
+        modifier_foo = -0.25
+    }
+}
+```
+
+Tiger reports an error when the summed value of a listed modifier differs from the stated total, for example after a game update changes the vanilla value. It also reports a listed modifier that the annotated block doesn't contain, and a `tiger-inject` comment that isn't followed by an injected modifier block. These reports use the key `injected-value`.
+
+When an injection sums a modifier with a value already in the corresponding modifier block and the modifier isn't listed in that block's `tiger-inject` comment, tiger reports it as untidy. Modifiers that the injection adds to the block for the first time aren't reported.
