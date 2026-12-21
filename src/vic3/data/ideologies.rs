@@ -3,7 +3,7 @@ use crate::db::{Db, DbKind};
 use crate::everything::Everything;
 use crate::helpers::stringify_choices;
 use crate::item::{Item, ItemLoader};
-use crate::report::{ErrorKey, warn};
+use crate::report::{ErrorKey, err, warn};
 use crate::scopes::Scopes;
 use crate::token::Token;
 use crate::tooltipped::Tooltipped;
@@ -71,4 +71,47 @@ impl DbKind for Ideology {
             });
         });
     }
+
+    fn has_property(
+        &self,
+        _key: &Token,
+        block: &Block,
+        property: &str,
+        _data: &Everything,
+    ) -> bool {
+        property == "character_ideology" && block.field_value_is("character_ideology", "yes")
+    }
+}
+
+/// Report an error if `ideology` names an ideology that exists but is not a character ideology.
+/// `ideology` may also be an `i:` or `ideology:` target; other targets are not checked.
+pub fn verify_character_ideology(ideology: &Token, data: &Everything) {
+    if is_character_ideology(ideology, data) == Some(false) {
+        let msg = format!("`{}` is not a character ideology", ideology_name(ideology));
+        err(ErrorKey::WrongUse).msg(msg).loc(ideology).push();
+    }
+}
+
+/// Report an error if `ideology` names a character ideology.
+/// `ideology` may also be an `i:` or `ideology:` target; other targets are not checked.
+pub fn verify_non_character_ideology(ideology: &Token, data: &Everything) {
+    if is_character_ideology(ideology, data) == Some(true) {
+        let msg = format!("`{}` is a character ideology", ideology_name(ideology));
+        err(ErrorKey::WrongUse).msg(msg).loc(ideology).push();
+    }
+}
+
+/// Strip an `i:` or `ideology:` prefix from `ideology`.
+fn ideology_name(ideology: &Token) -> Token {
+    ideology
+        .strip_prefix("i:")
+        .or_else(|| ideology.strip_prefix("ideology:"))
+        .unwrap_or_else(|| ideology.clone())
+}
+
+/// Whether `ideology` is a character ideology, or `None` if it isn't a known ideology.
+fn is_character_ideology(ideology: &Token, data: &Everything) -> Option<bool> {
+    let name = ideology_name(ideology);
+    data.item_exists(Item::Ideology, name.as_str())
+        .then(|| data.item_has_property(Item::Ideology, name.as_str(), "character_ideology"))
 }

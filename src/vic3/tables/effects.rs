@@ -82,7 +82,7 @@ const SCOPE_EFFECT: &[(Scopes, &str, Effect)] = &[
     (Scopes::Culture, "add_fervor", ScriptValue),
     (Scopes::Country, "add_fervor_target_modifier", Vb(validate_add_culture_modifier)),
     (Scopes::StateRegion, "add_homeland", ScopeOrItem(Scopes::Culture, Item::Culture)),
-    (Scopes::InterestGroup, "add_ideology", Item(Item::Ideology)),
+    (Scopes::InterestGroup, "add_ideology", Vv(validate_add_ideology)),
     (Scopes::Party, "add_ig_to_party", Scope(Scopes::InterestGroup)),
     (Scopes::StateGoods, "add_imports", ScriptValue),
     (Scopes::DiplomaticPlay, "add_initiator_backers", Vb(validate_addremove_backers)),
@@ -432,7 +432,7 @@ const SCOPE_EFFECT: &[(Scopes, &str, Effect)] = &[
     (Scopes::State, "set_hub_name", Vb(validate_set_hub_name)),
     // Not knowing the state at compile time means the localizations can't be checked.
     (Scopes::State, "set_hub_names", UncheckedTodo),
-    (Scopes::Character, "set_ideology", Scope(Scopes::Ideology)),
+    (Scopes::Character, "set_ideology", Vv(validate_set_ideology)),
     (
         Scopes::InterestGroup,
         "set_ig_bolstering",

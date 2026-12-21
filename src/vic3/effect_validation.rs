@@ -20,6 +20,7 @@ use crate::validate::{
 };
 use crate::validator::{Validator, ValueValidator};
 use crate::vic3::data::buildings::BuildingType;
+use crate::vic3::data::ideologies::{verify_character_ideology, verify_non_character_ideology};
 use crate::vic3::tables::misc::{LOBBY_FORMATION_REASON, STATE_TYPES, STRATA, TARIFF_LEVELS};
 use crate::vic3::validate::validate_treaty_article;
 
@@ -430,6 +431,9 @@ pub fn validate_create_character(
         }
     });
     vd.field_item_or_target("ideology", sc, Item::Ideology, Scopes::Ideology);
+    if let Some(ideology) = block.get_field_value("ideology") {
+        verify_character_ideology(ideology, data);
+    }
     vd.field_item_or_target("holding_type", sc, Item::BuildingType, Scopes::BuildingType);
     vd.field_item_or_target("interest_group", sc, Item::InterestGroup, Scopes::InterestGroup);
     vd.field_item("home_region", Item::StateRegion);
@@ -1407,6 +1411,26 @@ pub fn validate_add_character_role(
         err(ErrorKey::MissingItem).msg(msg).loc(role).push();
     }
     vvd.accept();
+}
+
+pub fn validate_add_ideology(
+    _key: &Token,
+    mut vvd: ValueValidator,
+    _sc: &mut ScopeContext,
+    _tooltipped: Tooltipped,
+) {
+    vvd.item(Item::Ideology);
+    verify_non_character_ideology(vvd.value(), vvd.data());
+}
+
+pub fn validate_set_ideology(
+    _key: &Token,
+    mut vvd: ValueValidator,
+    sc: &mut ScopeContext,
+    _tooltipped: Tooltipped,
+) {
+    verify_character_ideology(vvd.value(), vvd.data());
+    vvd.target(sc, Scopes::Ideology);
 }
 
 pub fn validate_temporary_hostilities(

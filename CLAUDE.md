@@ -110,7 +110,9 @@ Local helper scripts live in `update-scripts/`.
 - Before calling a report a false positive, check vanilla itself. Many are genuine vanilla
   mistakes. Examples found so far: wrong sound path folders in `gui/map_markers.gui`, GUI
   properties written without `=` (`size { .. }`, `text ".."`), duplicate `dlc` fields in events,
-  progress bars with both `default` and `default_bad`.
+  progress bars with both `default` and `default_bad`, `set_ideology` with interest group
+  ideologies on IG leaders (`agitators_law_events.txt`, `heavenly_kingdom_events.txt`; the game
+  accepts it but it is virtually never intended).
 - To check whether a vanilla mistake is new, use the game's git history
   (`git -C <game>/game show <commit>:<path>`).
 - `add_modifier`'s `multiplier` is evaluated with `this` = root (a game bug tiger models in

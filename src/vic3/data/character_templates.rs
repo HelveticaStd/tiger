@@ -7,6 +7,7 @@ use crate::scopes::Scopes;
 use crate::token::Token;
 use crate::tooltipped::Tooltipped;
 use crate::validator::Validator;
+use crate::vic3::data::ideologies::verify_character_ideology;
 
 #[derive(Clone, Debug)]
 pub struct CharacterTemplate {}
@@ -95,7 +96,10 @@ impl DbKind for CharacterTemplate {
             vd.maybe_item(Item::InterestGroup);
             vd.target(&mut sc, Scopes::InterestGroup);
         });
-        vd.field_item("ideology", Item::Ideology);
+        if let Some(ideology) = vd.field_value("ideology") {
+            data.verify_exists(Item::Ideology, ideology);
+            verify_character_ideology(ideology, data);
+        }
 
         vd.field_bool("is_general");
         vd.field_bool("is_admiral");
