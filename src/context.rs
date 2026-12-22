@@ -472,7 +472,7 @@ impl ScopeContext {
     /// saved in it are also available in the later branches.
     pub fn branch_condition_done(&mut self) {
         if let Some(point) = self.branch_points.last_mut() {
-            point.base = self.scope_names.clone();
+            point.base.clone_from(&self.scope_names);
         }
     }
 

@@ -40,7 +40,7 @@ jobs:
         shell: bash
         run: |
           mkdir ${{ steps.version.outputs.pkgdir }}
-          cp -p README.md filter.md TODO.md CONTRIBUTORS.md LICENSE vic3-tiger.conf target/release/vic3-tiger${{ matrix.extension }} target/release/vic3-tiger-auto${{ matrix.extension }} ${{ steps.version.outputs.pkgdir }}
+          cp -p README.md filter.md CONTRIBUTORS.md LICENSE vic3-tiger.conf target/release/vic3-tiger${{ matrix.extension }} target/release/vic3-tiger-auto${{ matrix.extension }} ${{ steps.version.outputs.pkgdir }}
 
       - name: Archive .zip
         uses: vimtor/action-zip@v1

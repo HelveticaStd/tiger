@@ -158,11 +158,11 @@ fn validate_event_option(
     vd.field_trigger("trigger", Tooltipped::No, sc);
     // undocumented
     vd.field_trigger("show_as_unavailable", Tooltipped::No, sc);
-    if let Some(key) = block.get_key("show_as_unavailable") {
-        if block.get_field_bool("highlighted_option") != Some(true) {
-            let msg = "`show_as_unavailable` does not display the trigger tooltip without `highlighted_option = yes`";
-            untidy(ErrorKey::Tooltip).msg(msg).loc(key).push();
-        }
+    if let Some(key) = block.get_key("show_as_unavailable")
+        && block.get_field_bool("highlighted_option") != Some(true)
+    {
+        let msg = "`show_as_unavailable` does not display the trigger tooltip without `highlighted_option = yes`";
+        untidy(ErrorKey::Tooltip).msg(msg).loc(key).push();
     }
 
     vd.field_bool("default_option");

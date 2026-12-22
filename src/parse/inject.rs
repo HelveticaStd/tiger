@@ -21,8 +21,10 @@ pub struct InjectAnnotation {
 }
 
 /// Annotations by the file and line of the item or modifier block they precede.
-static ANNOTATIONS: LazyLock<Mutex<TigerHashMap<(&'static Path, u32), Vec<InjectAnnotation>>>> =
-    LazyLock::new(|| Mutex::new(TigerHashMap::default()));
+type AnnotationMap = TigerHashMap<(&'static Path, u32), Vec<InjectAnnotation>>;
+
+static ANNOTATIONS: LazyLock<Mutex<AnnotationMap>> =
+    LazyLock::new(|| Mutex::new(AnnotationMap::default()));
 
 /// Parse a comment (without the leading `#`) as a `tiger-inject` annotation.
 /// Returns `None` if it is not one. Malformed annotations are reported.

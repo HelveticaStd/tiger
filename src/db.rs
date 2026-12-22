@@ -414,6 +414,7 @@ fn check_inject_total(name: &Token, expected: &Token, merged: &[&Block]) {
 }
 
 /// Format a fixed-point number from [`Token::get_fixed_number`] as a decimal.
+#[allow(clippy::integer_division)]
 fn format_fixed(v: i64) -> String {
     let sign = if v < 0 { "-" } else { "" };
     let whole = v.unsigned_abs() / 100_000;
