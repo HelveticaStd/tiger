@@ -84,7 +84,17 @@ impl DbKind for JournalEntry {
 
         let mut timeout_outcome = None;
         let mut invalid_outcome = None;
+        let mut has_outcomes = false;
         vd.multi_field_validated_block("outcome", |block, data| {
+            // A journal entry ends with only one of its outcomes
+            for sc in [&mut sc, &mut country_sc] {
+                if has_outcomes {
+                    sc.next_branch();
+                } else {
+                    sc.start_branches();
+                }
+            }
+            has_outcomes = true;
             let flags = validate_outcome(block, data, &mut sc, &mut country_sc, sc_context);
             for (flag, slot) in
                 [("timeout", &mut timeout_outcome), ("invalid_outcome", &mut invalid_outcome)]
@@ -97,6 +107,10 @@ impl DbKind for JournalEntry {
                 }
             }
         });
+        if has_outcomes {
+            sc.finish_branches(false, data);
+            country_sc.finish_branches(false, data);
+        }
         if let Some(token) = block.get_key("timeout") {
             if timeout_outcome.is_none() && !block.field_value_is("timeout", "0") {
                 let msg = "journal entry has a `timeout` but no outcome with `flags = { timeout }`";
@@ -318,6 +332,7 @@ fn validate_outcome(
         vd.req_field("trigger");
     }
     vd.field_trigger("trigger", Tooltipped::Yes, sc);
+    sc.branch_condition_done();
     vd.field_effect("effect", Tooltipped::Yes, sc);
     if sc_context == Scopes::None {
         vd.field_effect("effect_all_involved", Tooltipped::No, country_sc);

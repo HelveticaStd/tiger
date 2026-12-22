@@ -155,8 +155,11 @@ impl DbKind for DiplomaticAction {
                 sc
             });
         }
+        sc.start_branches();
         vd.field_effect("accept_effect", Tooltipped::Yes, &mut sc);
+        sc.next_branch();
         vd.field_effect("decline_effect", Tooltipped::Yes, &mut sc);
+        sc.finish_branches(false, data);
         vd.advice_field("effect", "the docs say effect but the field is called accept_effect");
         vd.field_validated_block_sc("pact", &mut sc, validate_pact);
         vd.field_validated_block_sc("ai", &mut sc, validate_ai);

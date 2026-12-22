@@ -3,8 +3,9 @@
 use std::borrow::Cow;
 use std::thread::panicking;
 
+use crate::block::BV;
 use crate::everything::Everything;
-use crate::helpers::{ActionOrEvent, TigerHashMap, stringify_choices};
+use crate::helpers::{ActionOrEvent, TigerHashMap, TigerHashSet, stringify_choices};
 use crate::macros::{MACRO_MAP, MacroMapIndex};
 use crate::report::{ErrorKey, ReportBuilderFull, err, untidy, warn};
 use crate::scopes::Scopes;
@@ -12,6 +13,9 @@ use crate::token::{Loc, Token};
 
 /// When reporting an unknown scope, list alternative scope names if there are not more than this.
 const MAX_SCOPE_NAME_LIST: usize = 6;
+
+/// Maps the names of named scopes to indices into the `ScopeContext::named` vector.
+type ScopeNames = TigerHashMap<&'static str, (usize, Temporary)>;
 
 /// The `ScopeContext` represents what we know about the scopes leading to the `Block`
 /// currently being validated.
@@ -28,7 +32,7 @@ pub struct ScopeContext {
     root: ScopeEntry,
 
     /// Names of named scopes; the values are indices into the `named` vector.
-    scope_names: TigerHashMap<&'static str, (usize, Temporary)>,
+    scope_names: ScopeNames,
     /// Names of named lists; the values are indices into the `named` vector.
     scope_list_names: TigerHashMap<&'static str, (usize, Temporary)>,
     /// Names of local variables; the values are indices into the `named` vector.
@@ -45,6 +49,23 @@ pub struct ScopeContext {
     /// Same indices as `named`, is a token iff the named scope is expected to be set on entry to the current scope context.
     /// Invariant: `named` and `is_input` are the same length.
     is_input: Vec<Option<Token>>,
+
+    /// Where the script saved a named scope, by index into `named`. Named scopes that were supplied
+    /// by the game engine or by the caller, or that are only known from an `exists` check, are not here.
+    saved_at: TigerHashMap<usize, Token>,
+
+    /// The sets of mutually exclusive branches that are being validated, with the innermost one last.
+    branch_points: Vec<BranchPoint>,
+
+    /// How many iterators or `while` loops are we inside of, in this scope context?
+    loop_depth: usize,
+
+    /// Named scopes for which the script checked that they do not exist.
+    checked_absent: TigerHashSet<&'static str>,
+
+    /// Input scopes that are also saved by this scope context, but in a different branch than the one
+    /// that needs them. If the script runs in a loop, an earlier iteration may have saved them.
+    sibling_inputs: TigerHashSet<&'static str>,
 
     /// Is this scope level a level in progress? `is_builder` is used when evaluating scope chains
     /// like `root.liege.primary_title`. It affects the handling of `prev`, because the builder
@@ -85,6 +106,17 @@ pub struct ScopeContext {
     /// A history of the actions and events that were triggered on the way from `source` to the
     /// current context.
     traceback: Vec<ActionOrEvent>,
+}
+
+/// A point where the script chooses at most one out of several branches, such as an `if`/`else` sequence.
+#[derive(Clone, Debug)]
+struct BranchPoint {
+    /// The named scopes that are known when entering the next branch.
+    base: ScopeNames,
+    /// The named scopes that were known at the end of each branch that has been validated.
+    finished: Vec<ScopeNames>,
+    /// Can the branches be executed more than once?
+    in_loop: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -240,6 +272,11 @@ impl ScopeContext {
             local_list_names: TigerHashMap::default(),
             named: Vec::new(),
             is_input: Vec::new(),
+            saved_at: TigerHashMap::default(),
+            branch_points: Vec::new(),
+            loop_depth: 0,
+            checked_absent: TigerHashSet::default(),
+            sibling_inputs: TigerHashSet::default(),
             is_builder: false,
             is_unrooted: false,
             prev_levels: 0,
@@ -268,6 +305,11 @@ impl ScopeContext {
             local_list_names: TigerHashMap::default(),
             named: Vec::new(),
             is_input: Vec::new(),
+            saved_at: TigerHashMap::default(),
+            branch_points: Vec::new(),
+            loop_depth: 0,
+            checked_absent: TigerHashSet::default(),
+            sibling_inputs: TigerHashSet::default(),
             is_builder: false,
             is_unrooted: true,
             prev_levels: 0,
@@ -335,6 +377,8 @@ impl ScopeContext {
         new_sc.prev_levels = 0;
         new_sc.is_unrooted = false;
         new_sc.scripted_body = false;
+        new_sc.branch_points.clear();
+        new_sc.loop_depth = 0;
         new_sc.traceback.push(trace);
         new_sc.wipe_temporaries();
         Some(new_sc)
@@ -369,24 +413,28 @@ impl ScopeContext {
         }
     }
 
+    /// Make `scope:name` refer to a new entry in `named`, and return the index of that entry.
+    ///
+    /// The previous entry, if any, is left alone because other branches may still refer to it.
+    /// `saved_at` is the place in the script where the scope was saved, if it was saved by script.
     #[doc(hidden)]
-    fn define_name_internal(
+    fn bind_scope_name(
         &mut self,
         name: &'static str,
-        scopes: Scopes,
-        reason: Reason,
+        entry: ScopeEntry,
         temp: Temporary,
-    ) {
-        if let Some((idx, t)) = self.scope_names.get_mut(name) {
-            *t = temp;
-            let idx = *idx;
-            self.break_chains_to(idx);
-            self.named[idx] = ScopeEntry::Scope(scopes, reason);
-        } else {
-            self.scope_names.insert(name, (self.named.len(), temp));
-            self.named.push(ScopeEntry::Scope(scopes, reason));
-            self.is_input.push(None);
+        saved_at: Option<Token>,
+    ) -> usize {
+        let idx = self.named.len();
+        let old = self.scope_names.insert(name, (idx, temp));
+        self.named.push(entry);
+        // Overwriting an input scope doesn't change that it was needed as input.
+        #[allow(clippy::indexing_slicing)] // invariant guarantees no panic
+        self.is_input.push(old.and_then(|(old_idx, _)| self.is_input[old_idx].clone()));
+        if let Some(token) = saved_at {
+            self.saved_at.insert(idx, token);
         }
+        idx
     }
 
     /// Declare that this `ScopeContext` contains a named scope of the given name and type,
@@ -394,7 +442,8 @@ impl ScopeContext {
     ///
     /// The associated `token` will be used in error reports related to this named scope.
     pub fn define_name<T: Into<Token>>(&mut self, name: &'static str, scopes: Scopes, token: T) {
-        self.define_name_internal(name, scopes, Reason::Builtin(token.into()), Temporary::No);
+        let entry = ScopeEntry::Scope(scopes, Reason::Builtin(token.into()));
+        self.bind_scope_name(name, entry, Temporary::No, None);
     }
 
     /// Declare that this `ScopeContext` contains a named scope of the given name and type,
@@ -409,7 +458,150 @@ impl ScopeContext {
         token: T,
         temp: Temporary,
     ) {
-        self.define_name_internal(name, scopes, Reason::Token(token.into()), temp);
+        let token = token.into();
+        let entry = ScopeEntry::Scope(scopes, Reason::Token(token.clone()));
+        self.bind_scope_name(name, entry, temp, Some(token));
+    }
+
+    /// Start validating a set of mutually exclusive branches, and enter the first one.
+    ///
+    /// Call [`Self::next_branch()`] between branches and [`Self::finish_branches()`] at the end.
+    pub fn start_branches(&mut self) {
+        self.branch_points.push(BranchPoint {
+            base: self.scope_names.clone(),
+            finished: Vec::new(),
+            in_loop: self.loop_depth > 0,
+        });
+    }
+
+    /// Declare that the condition of the current branch has been validated and its body comes next.
+    ///
+    /// The condition is evaluated before any later branch is tried, so the named scopes that are
+    /// saved in it are also available in the later branches.
+    pub fn branch_condition_done(&mut self) {
+        if let Some(point) = self.branch_points.last_mut() {
+            point.base = self.scope_names.clone();
+        }
+    }
+
+    /// Leave the current branch and enter the next one. The named scopes that were saved in the
+    /// body of the current branch will not be available there.
+    pub fn next_branch(&mut self) {
+        let point = self.branch_points.last_mut().expect("matching start_branches");
+        let mut names = point.base.clone();
+        for (&name, &binding) in &self.scope_names {
+            // If the script checked that the scope does not exist, then the other branches are
+            // the ones where it does exist.
+            if !self.saved_at.contains_key(&binding.0)
+                || point.in_loop
+                || self.checked_absent.contains(name)
+            {
+                names.entry(name).or_insert(binding);
+            }
+        }
+        point.finished.push(std::mem::replace(&mut self.scope_names, names));
+    }
+
+    /// Leave the last branch. A named scope is considered to be available from here on if it is
+    /// available at the end of any of the branches.
+    ///
+    /// `exhaustive` is true iff one of the branches is always executed.
+    pub fn finish_branches(&mut self, exhaustive: bool, data: &Everything) {
+        let point = self.branch_points.pop().expect("matching start_branches");
+        let mut outcomes = point.finished;
+        outcomes.push(std::mem::take(&mut self.scope_names));
+        if !exhaustive {
+            outcomes.push(point.base);
+        }
+
+        let mut bindings: TigerHashMap<&'static str, Vec<(usize, Temporary)>> =
+            TigerHashMap::default();
+        for (name, binding) in outcomes.into_iter().flatten() {
+            bindings.entry(name).or_default().push(binding);
+        }
+        for (name, mut bindings) in bindings {
+            if bindings.iter().any(|(_, temp)| *temp != Temporary::Wiped) {
+                bindings.retain(|(_, temp)| *temp != Temporary::Wiped);
+            }
+            let temp = if bindings.iter().any(|(_, temp)| *temp == Temporary::No) {
+                Temporary::No
+            } else {
+                bindings[0].1
+            };
+            let mut indices: Vec<usize> = bindings.into_iter().map(|(idx, _)| idx).collect();
+            indices.sort_unstable();
+            indices.dedup();
+            let idx = self.join_named(&indices, data);
+            self.scope_names.insert(name, (idx, temp));
+        }
+    }
+
+    /// Return the index of a `named` entry that can stand for any of the entries in `indices`.
+    /// `indices` must not be empty.
+    #[doc(hidden)]
+    #[allow(clippy::indexing_slicing)]
+    fn join_named(&mut self, indices: &[usize], data: &Everything) -> usize {
+        let input = indices.iter().copied().find(|&idx| self.is_input[idx].is_some());
+        let origin = self.named_origin(indices[0]);
+        if indices.iter().all(|&idx| self.named_origin(idx) == origin) {
+            return input.unwrap_or(indices[0]);
+        }
+
+        let mut scopes = Scopes::empty();
+        for &idx in indices {
+            scopes |= self.resolve_named(idx, data).0;
+        }
+        let last = indices[indices.len() - 1];
+        let reason = self.resolve_named(last, data).1.clone();
+        let saved_at = indices.iter().rev().find_map(|idx| self.saved_at.get(idx)).cloned();
+
+        let joined = self.named.len();
+        self.named.push(ScopeEntry::Scope(scopes, reason));
+        self.is_input.push(input.and_then(|idx| self.is_input[idx].clone()));
+        if let Some(token) = saved_at {
+            self.saved_at.insert(joined, token);
+        }
+        joined
+    }
+
+    /// Return the index of the `named` entry that ultimately determines the scope type of the entry
+    /// at `idx`, or `None` if that is `root`.
+    #[doc(hidden)]
+    #[allow(clippy::indexing_slicing)]
+    fn named_origin(&self, mut idx: usize) -> Option<usize> {
+        loop {
+            match self.named[idx] {
+                ScopeEntry::Named(i) => idx = i,
+                ScopeEntry::Rootref => return None,
+                _ => return Some(idx),
+            }
+        }
+    }
+
+    /// If `scope:name` was saved in a branch that excludes the current one, return the place where
+    /// it was saved.
+    #[doc(hidden)]
+    fn saved_in_other_branch(&self, name: &str) -> Option<&Token> {
+        self.branch_points
+            .iter()
+            .rev()
+            .flat_map(|point| &point.finished)
+            .find_map(|names| names.get(name).and_then(|(idx, _)| self.saved_at.get(idx)))
+    }
+
+    /// Declare that the script being validated next may be executed repeatedly.
+    pub fn enter_loop(&mut self) {
+        self.loop_depth += 1;
+    }
+
+    /// Leave the loop entered with [`Self::enter_loop()`].
+    pub fn exit_loop(&mut self) {
+        self.loop_depth -= 1;
+    }
+
+    /// This is called when the script checks that `scope:name` does not exist.
+    pub fn absent_scope(&mut self, name: &'static str) {
+        self.checked_absent.insert(name);
     }
 
     /// Look up a named scope and return its scope types if it's known.
@@ -442,9 +634,8 @@ impl ScopeContext {
     /// It records `name` as "known", but with no scope type information, and records that the
     /// caller is expected to provide this scope.
     ///
-    /// The `ScopeContext` is not smart enough to track optionally existing scopes. It assumes
-    /// that if you do `exists` on a scope, then from that point on it exists. Improving this would
-    /// be a big project.
+    /// The `ScopeContext` only tracks which branch a scope was saved in. It assumes that if you do
+    /// `exists` on a scope, then from that point on it exists.
     pub fn exists_scope<T: Into<Token>>(&mut self, name: &'static str, token: T) {
         if !self.scope_names.contains_key(name) {
             let idx = self.named.len();
@@ -508,46 +699,34 @@ impl ScopeContext {
         self.define_list_internal(name, scopes, Reason::Builtin(token.into()), Temporary::No);
     }
 
-    /// This is like [`Self::define_name()`], but `scope:name` is declared equal to the current `this`.
-    pub fn save_current_scope(&mut self, name: &'static str, temp: Temporary) {
-        let idx = if let Some((idx, t)) = self.scope_names.get_mut(name) {
-            *t = temp;
-            let idx = *idx;
+    /// This is like [`Self::define_name_token()`], but `scope:name` is declared equal to the current `this`.
+    pub fn save_current_scope(&mut self, name: &Token, temp: Temporary) {
+        let saved_at = name.clone();
+        let name = name.as_str();
+        if let Some(&(idx, _)) = self.scope_names.get(name) {
             // Guard against `scope:foo = { save_scope_as = foo }`
             if let ScopeEntry::Named(i) = self.resolve_backrefs(THIS)
                 && *i == idx
             {
                 // Leave the scope as its original value
+                self.scope_names.insert(name, (idx, temp));
                 return;
             }
-            self.break_chains_to(idx);
-            idx
-        } else {
-            let idx = self.named.len();
-            self.scope_names.insert(name, (idx, temp));
-            self.named.push(ScopeEntry::default()); // placeholder, set below
-            self.is_input.push(None);
-            idx
-        };
+        }
+        let new_idx = self.named.len();
         let this = self.resolve_backrefs_mut(THIS);
-        if matches!(this, ScopeEntry::Rootref | ScopeEntry::Named(_)) {
+        let entry = if matches!(this, ScopeEntry::Rootref | ScopeEntry::Named(_)) {
             // `this` is already a reference, so the named scope can share it.
-            #[allow(clippy::indexing_slicing)]
-            {
-                self.named[idx] = this.clone();
-            }
+            this.clone()
         } else {
             // Move the entry into the named scope and make `this` refer to it, so that narrowing
             // either one narrows both. This matters in unrooted contexts (script values, scripted
             // triggers and effects), where `this` is not a `Rootref`: there, a script value that
             // does `save_temporary_scope_as = ig` and then uses `scope:ig` as an interest group
             // must be known to expect an interest group as `this`.
-            let entry = std::mem::replace(this, ScopeEntry::Named(idx));
-            #[allow(clippy::indexing_slicing)]
-            {
-                self.named[idx] = entry;
-            }
-        }
+            std::mem::replace(this, ScopeEntry::Named(new_idx))
+        };
+        self.bind_scope_name(name, entry, temp, Some(saved_at));
     }
 
     /// Sets a local variable to the provided scope type
@@ -902,21 +1081,32 @@ impl ScopeContext {
             self.named.push(ScopeEntry::deduce(token));
             if self.strict_scopes {
                 if !self.no_warn {
-                    let msg = format!("scope:{name} might not be available here");
-                    let mut builder = err(ErrorKey::StrictScopes).weak().msg(msg);
-                    if self.scope_names.len() <= MAX_SCOPE_NAME_LIST && !self.scope_names.is_empty()
-                    {
-                        let mut names: Vec<_> = self.scope_names.keys().copied().collect();
-                        names.sort_unstable();
-                        let info = format!("available names are {}", stringify_choices(&names));
-                        builder = builder.info(info);
+                    if let Some(saved_at) = self.saved_in_other_branch(name) {
+                        let msg = format!("`scope:{name}` is not available in this branch");
+                        let info = "it is only saved in another branch, and at most one of those branches is executed";
+                        let builder = err(ErrorKey::StrictScopes).msg(msg).info(info).loc(token);
+                        self.log_traceback(builder.loc_msg(saved_at, "saved here")).push();
+                    } else {
+                        let msg = format!("scope:{name} might not be available here");
+                        let mut builder = err(ErrorKey::StrictScopes).weak().msg(msg);
+                        if self.scope_names.len() <= MAX_SCOPE_NAME_LIST
+                            && !self.scope_names.is_empty()
+                        {
+                            let mut names: Vec<_> = self.scope_names.keys().copied().collect();
+                            names.sort_unstable();
+                            let info = format!("available names are {}", stringify_choices(&names));
+                            builder = builder.info(info);
+                        }
+                        self.log_traceback(builder.loc(token)).push();
                     }
-                    self.log_traceback(builder.loc(token)).push();
                 }
                 // Don't treat it as an input scope, because we already warned about it
                 self.is_input.push(None);
             } else {
                 self.is_input.push(Some(token.clone()));
+                if self.saved_in_other_branch(name).is_some() {
+                    self.sibling_inputs.insert(name);
+                }
             }
             // do this after the warnings above, so that it's not listed as available
             self.scope_names.insert(name, (idx, Temporary::No));
@@ -1386,7 +1576,10 @@ impl ScopeContext {
         // TODO: go all the way back up the chains
 
         // Compare restrictions on named scopes
-        for (name, &(oidx, otemp)) in &other.scope_names {
+        for (&name, &(oidx, otemp)) in &other.scope_names {
+            let mut saved_at = other.saved_at.contains_key(&oidx).then(|| key.clone());
+            // An earlier iteration of our loop may have saved the scope for them.
+            let from_earlier_call = self.loop_depth > 0 && other.sibling_inputs.contains(name);
             if let Some((idx, t)) = self.scope_names.get(name).copied() {
                 let (s, reason) = other.resolve_named(oidx, data);
                 if other.is_input[oidx].is_some() {
@@ -1400,26 +1593,38 @@ impl ScopeContext {
                     self.expect_named3(idx, s, reason, key, &report, data);
                 } else {
                     // Their scopes now become our scopes.
-                    self.scope_names.get_mut(name).unwrap().1 = otemp;
-                    self.break_chains_to(idx);
-                    self.named[idx] = ScopeEntry::Scope(s, reason.clone());
+                    if saved_at.is_none() {
+                        saved_at = self.saved_at.get(&idx).cloned();
+                    }
+                    let entry = ScopeEntry::Scope(s, reason.clone());
+                    self.bind_scope_name(name, entry, otemp, saved_at);
                 }
-            } else if self.strict_scopes && other.is_input[oidx].is_some() {
+            } else if self.strict_scopes && other.is_input[oidx].is_some() && !from_earlier_call {
                 let token = other.is_input[oidx].as_ref().unwrap();
                 let msg = format!("`{key}` expects scope:{name} to be set");
                 let msg2 = "here";
-                self.log_traceback(
-                    warn(ErrorKey::StrictScopes).msg(msg).loc(key).loc_msg(token, msg2),
-                )
-                .push();
+                let mut builder =
+                    warn(ErrorKey::StrictScopes).msg(msg).loc(key).loc_msg(token, msg2);
+                if let Some(saved_at) = self.saved_in_other_branch(name) {
+                    builder = builder.loc_msg(saved_at, "only saved in another branch, here");
+                }
+                self.log_traceback(builder).push();
             } else {
                 // Their scopes now become our scopes.
                 let (s, reason) = other.resolve_named(oidx, data);
-                self.scope_names.insert(name, (self.named.len(), otemp));
-                self.named.push(ScopeEntry::Scope(s, reason.clone()));
-                self.is_input.push(other.is_input[oidx].clone());
+                let entry = ScopeEntry::Scope(s, reason.clone());
+                let idx = self.bind_scope_name(name, entry, otemp, saved_at);
+                if !from_earlier_call && other.is_input[oidx].is_some() {
+                    self.is_input[idx].clone_from(&other.is_input[oidx]);
+                    if other.sibling_inputs.contains(name)
+                        || self.saved_in_other_branch(name).is_some()
+                    {
+                        self.sibling_inputs.insert(name);
+                    }
+                }
             }
         }
+        self.checked_absent.extend(&other.checked_absent);
 
         // Compare restrictions on lists
         for (name, &(oidx, otemp)) in &other.scope_list_names {
@@ -1532,6 +1737,49 @@ impl Drop for ScopeContext {
     }
 }
 
+/// Tracks which fields of a block form an `if`/`else_if`/`else` sequence, and tells the
+/// [`ScopeContext`] that those are mutually exclusive branches.
+pub struct IfElseBranches {
+    key_if: &'static str,
+    key_elseif: &'static str,
+    key_else: &'static str,
+    /// Is there a sequence in progress?
+    open: bool,
+    /// Has the sequence in progress ended with an unconditional `else`?
+    exhaustive: bool,
+}
+
+impl IfElseBranches {
+    pub fn new(key_if: &'static str, key_elseif: &'static str, key_else: &'static str) -> Self {
+        Self { key_if, key_elseif, key_else, open: false, exhaustive: false }
+    }
+
+    /// Call this for every field in the block, before validating it.
+    pub fn next_field(&mut self, key: &Token, bv: &BV, sc: &mut ScopeContext, data: &Everything) {
+        let is_else = key.lowercase_is(self.key_else);
+        let continues = is_else || key.lowercase_is(self.key_elseif);
+        if continues && self.open && !self.exhaustive {
+            sc.next_branch();
+        } else {
+            self.finish(sc, data);
+            if continues || key.lowercase_is(self.key_if) {
+                sc.start_branches();
+                self.open = true;
+            }
+        }
+        // An `else` with a `limit` acts like an `else_if`
+        self.exhaustive = is_else && !bv.get_block().is_some_and(|block| block.has_key("limit"));
+    }
+
+    /// Call this after validating the last field in the block.
+    pub fn finish(&mut self, sc: &mut ScopeContext, data: &Everything) {
+        if self.open {
+            sc.finish_branches(self.exhaustive, data);
+            self.open = false;
+        }
+    }
+}
+
 /// Deduce a scope type from a scope's name. This leads to better error messages.
 ///
 /// It should be limited to names that are so obvious that it's extremely unlikely that anyone
@@ -1551,5 +1799,67 @@ fn scope_type_from_name(mut name: &str) -> Option<Scopes> {
         "journal_entry" => Some(Scopes::JournalEntry),
         "market" => Some(Scopes::Market),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use super::*;
+    use crate::fileset::FileKind;
+
+    fn token(s: &str) -> Token {
+        Token::new(s, Loc::for_file(PathBuf::from("test"), FileKind::Mod, PathBuf::from("test")))
+    }
+
+    /// Save `scope:x` in the first of two branches, then enter the second.
+    fn enter_second_branch(sc: &mut ScopeContext) {
+        sc.start_branches();
+        sc.save_current_scope(&token("x"), Temporary::No);
+        sc.next_branch();
+    }
+
+    #[test]
+    fn saved_scope_is_hidden_from_other_branch() {
+        let mut sc = ScopeContext::new(Scopes::Country, token("root"));
+        enter_second_branch(&mut sc);
+        assert!(!sc.scope_names.contains_key("x"));
+        assert!(sc.saved_in_other_branch("x").is_some());
+    }
+
+    #[test]
+    fn resaved_scope_has_original_binding_in_other_branch() {
+        let mut sc = ScopeContext::new(Scopes::Country, token("root"));
+        sc.define_name("x", Scopes::State, token("x"));
+        let original = sc.scope_names["x"];
+        enter_second_branch(&mut sc);
+        assert_eq!(sc.scope_names["x"], original);
+    }
+
+    #[test]
+    fn scope_saved_in_condition_reaches_other_branch() {
+        let mut sc = ScopeContext::new(Scopes::Country, token("root"));
+        sc.start_branches();
+        sc.save_current_scope(&token("x"), Temporary::Yes);
+        sc.branch_condition_done();
+        sc.next_branch();
+        assert!(sc.scope_names.contains_key("x"));
+    }
+
+    #[test]
+    fn loop_carries_saved_scope_to_other_branch() {
+        let mut sc = ScopeContext::new(Scopes::Country, token("root"));
+        sc.enter_loop();
+        enter_second_branch(&mut sc);
+        assert!(sc.scope_names.contains_key("x"));
+    }
+
+    #[test]
+    fn absence_check_implies_scope_exists_in_other_branch() {
+        let mut sc = ScopeContext::new(Scopes::Country, token("root"));
+        sc.absent_scope("x");
+        enter_second_branch(&mut sc);
+        assert!(sc.scope_names.contains_key("x"));
     }
 }

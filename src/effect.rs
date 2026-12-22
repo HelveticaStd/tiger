@@ -1,7 +1,7 @@
 //! Validate effects, which are parts of the script that change the game state.
 
 use crate::block::{BV, Block, Comparator, Eq::*};
-use crate::context::{Reason, ScopeContext};
+use crate::context::{IfElseBranches, Reason, ScopeContext};
 use crate::data::effect_localization::validate_effect_localization;
 use crate::desc::validate_desc;
 use crate::everything::Everything;
@@ -107,14 +107,26 @@ pub fn validate_effect_internal(
         validate_inside_iterator(caller, list_type, data, sc, vd);
     }
 
+    if caller == "if"
+        || caller == "else_if"
+        || caller == "else"
+        || caller == "random_list"
+        || caller == "option"
+    {
+        sc.branch_condition_done();
+    }
+
     validate_ifelse_sequence(block, "if", "else_if", "else");
 
     vd.set_allow_questionmark_equals(true);
     let mut has_tooltip = false;
+    let mut branches = IfElseBranches::new("if", "else_if", "else");
     vd.unknown_fields_cmp(|key, cmp, bv| {
+        branches.next_field(key, bv, sc, data);
         has_tooltip |=
             validate_effect_field(caller, key, cmp, bv, data, sc, tooltipped, special_tokens);
     });
+    branches.finish(sc, data);
     has_tooltip
 }
 
@@ -356,6 +368,11 @@ pub fn validate_effect_field(
         if let Some(b) = bv.expect_block() {
             precheck_iterator_fields(ltype, it_name.as_str(), b, data, sc);
             sc.open_scope(outscope, key.clone());
+            // `random_` iterators execute their block at most once
+            let is_loop = ltype != ListType::Random;
+            if is_loop {
+                sc.enter_loop();
+            }
             let mut vd = Validator::new(b, data);
             has_tooltip |= validate_effect_internal(
                 &Lowercase::new(it_name.as_str()),
@@ -367,6 +384,9 @@ pub fn validate_effect_field(
                 tooltipped,
                 special_tokens,
             );
+            if is_loop {
+                sc.exit_loop();
+            }
             sc.close();
         }
         return has_tooltip && tooltipped.is_tooltipped();
@@ -483,7 +503,11 @@ pub fn validate_effect_control(
         vd.ban_field("show_chance", || "`random_list` or `duel`");
     }
 
-    validate_effect_internal(
+    let is_loop = caller == "while";
+    if is_loop {
+        sc.enter_loop();
+    }
+    let has_tooltip = validate_effect_internal(
         caller,
         ListType::None,
         block,
@@ -492,7 +516,11 @@ pub fn validate_effect_control(
         &mut vd,
         tooltipped,
         special_tokens,
-    )
+    );
+    if is_loop {
+        sc.exit_loop();
+    }
+    has_tooltip
 }
 
 /// This `enum` describes what arguments an effect takes, so that they can be validated.

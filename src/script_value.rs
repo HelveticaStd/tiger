@@ -5,7 +5,7 @@
 //! another script value.
 
 use crate::block::{BV, Block, BlockItem, Comparator, Eq::*};
-use crate::context::{Reason, ScopeContext, Temporary};
+use crate::context::{IfElseBranches, Reason, ScopeContext, Temporary};
 use crate::everything::Everything;
 use crate::helpers::TriBool;
 use crate::item::Item;
@@ -80,11 +80,15 @@ fn validate_inner(
         validate_ifelse_sequence(block, "if", "else_if", "else");
     }
     vd.set_allow_questionmark_equals(true);
+    // In a `progress_condition`, the `else` is not part of an `if` sequence
+    let key_else = if ctx == Context::ProgressCondition { "" } else { "else" };
+    let mut branches = IfElseBranches::new("if", "else_if", key_else);
     vd.unknown_fields_cmp(|token, cmp, bv| {
+        branches.next_field(token, bv, sc, data);
         if token.is("save_temporary_scope_as") {
             // save_temporary_scope_as is now allowed in script values
             if let Some(name) = bv.expect_value() {
-                sc.save_current_scope(name.as_str(), Temporary::Yes);
+                sc.save_current_scope(name, Temporary::Yes);
                 made_changes = true;
             }
         } else if token.is("save_temporary_value_as") {
@@ -173,8 +177,18 @@ fn validate_inner(
                 vd.req_field("trigger");
                 if let Some(target) = vd.field_value("trigger").cloned() {
                     vd.set_allow_questionmark_equals(true);
+                    let mut in_branches = false;
+                    let mut has_fallback = false;
                     vd.unknown_block_fields(|key, block| {
-                        if !key.is("fallback") {
+                        if in_branches {
+                            sc.next_branch();
+                        } else {
+                            sc.start_branches();
+                            in_branches = true;
+                        }
+                        if key.is("fallback") {
+                            has_fallback = true;
+                        } else {
                             let synthetic_bv = BV::Value(key.clone());
                             validate_trigger_key_bv(
                                 &target,
@@ -187,10 +201,14 @@ fn validate_inner(
                                 Severity::Error,
                             );
                         }
+                        sc.branch_condition_done();
                         let vd = Validator::new(block, data);
                         made_changes |=
                             validate_inner(vd, block, data, sc, have_value, check_desc, nested);
                     });
+                    if in_branches {
+                        sc.finish_branches(has_fallback, data);
+                    }
                     have_value = TriBool::Maybe;
                 }
             }
@@ -218,7 +236,15 @@ fn validate_inner(
                     if let Some(block) = bv.expect_block() {
                         precheck_iterator_fields(ltype, it_name.as_str(), block, data, sc);
                         sc.open_scope(outscope, token.clone());
+                        // `random_` iterators evaluate their block at most once
+                        let is_loop = ltype != ListType::Random;
+                        if is_loop {
+                            sc.enter_loop();
+                        }
                         validate_iterator(ltype, &it_name, block, data, sc, check_desc, nested);
+                        if is_loop {
+                            sc.exit_loop();
+                        }
                         made_changes = true;
                         sc.close();
                         have_value = TriBool::Maybe;
@@ -240,6 +266,7 @@ fn validate_inner(
             sc.close();
         }
     });
+    branches.finish(sc, data);
     made_changes
 }
 
@@ -308,6 +335,7 @@ fn validate_if(
     vd.field_validated_block("limit", |block, data| {
         side_effects |= validate_trigger(block, data, sc, Tooltipped::No);
     });
+    sc.branch_condition_done();
     side_effects |= validate_inner(vd, block, data, sc, TriBool::Maybe, check_desc, ctx);
 
     if !side_effects {
@@ -336,6 +364,7 @@ fn validate_else(
         tips(ErrorKey::IfElse).msg(msg).info(info).loc(key).push();
         side_effects |= validate_trigger(block, data, sc, Tooltipped::No);
     });
+    sc.branch_condition_done();
     side_effects |= validate_inner(vd, block, data, sc, TriBool::Maybe, check_desc, ctx);
 
     if !side_effects {

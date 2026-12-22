@@ -109,10 +109,19 @@ pub fn validate_event(event: &Event, data: &Everything, sc: &mut ScopeContext) {
     }
     let mut has_options = false;
     vd.multi_field_validated_block("option", |block, data| {
+        // Only one of the options will be chosen
+        if has_options {
+            sc.next_branch();
+        } else {
+            sc.start_branches();
+        }
         has_options = true;
         sc.wipe_temporaries();
         validate_event_option(block, data, sc, tooltipped);
     });
+    if has_options {
+        sc.finish_branches(true, data);
+    }
     vd.field_validated_key_block("after", |key, block, data| {
         if !has_options {
             let msg = "`after` effect will not run if there are no `option` blocks";
@@ -151,8 +160,7 @@ fn validate_event_option(
     vd.field_trigger("show_as_unavailable", Tooltipped::No, sc);
     if let Some(key) = block.get_key("show_as_unavailable") {
         if block.get_field_bool("highlighted_option") != Some(true) {
-            let msg =
-                "`show_as_unavailable` does not display the trigger tooltip without `highlighted_option = yes`";
+            let msg = "`show_as_unavailable` does not display the trigger tooltip without `highlighted_option = yes`";
             untidy(ErrorKey::Tooltip).msg(msg).loc(key).push();
         }
     }

@@ -171,7 +171,7 @@ pub fn validate_clamp_variable(
 /// A specific validator for the `random_list` effect, which has a unique syntax.
 pub fn validate_random_list(
     key: &Token,
-    _block: &Block,
+    block: &Block,
     data: &Everything,
     sc: &mut ScopeContext,
     mut vd: Validator,
@@ -183,6 +183,9 @@ pub fn validate_random_list(
     vd.field_bool("unique"); // don't know what this does
     vd.field_validated_sc("desc", sc, validate_desc);
     let mut has_tooltip = false;
+    // With `pick`, more than one of the options can be executed.
+    let exclusive = block.get_field_value("pick").is_none_or(|token| token.is("1"));
+    let mut in_branches = false;
     vd.unknown_block_fields(|key, block| {
         if let Some(n) = key.expect_number() {
             if n < 0.0 {
@@ -195,10 +198,23 @@ pub fn validate_random_list(
                 let msg = "fractions are discarded in `random_list` weights";
                 warn(ErrorKey::Range).strong().msg(msg).loc(key).push();
             }
+            if in_branches {
+                sc.next_branch();
+            } else {
+                sc.start_branches();
+                in_branches = true;
+            }
             has_tooltip |=
                 validate_effect_control(&caller, block, data, sc, tooltipped, special_tokens);
+            if !exclusive {
+                sc.finish_branches(false, data);
+                in_branches = false;
+            }
         }
     });
+    if in_branches {
+        sc.finish_branches(true, data);
+    }
     if has_tooltip && key.is("random_list") {
         special_tokens.insert(key);
     }
@@ -249,7 +265,7 @@ pub fn validate_save_scope(
 ) {
     let temp = if key.as_str().contains("_temporary_") { Temporary::Yes } else { Temporary::No };
     vd.identifier("scope name");
-    sc.save_current_scope(vd.value().as_str(), temp);
+    sc.save_current_scope(vd.value(), temp);
     vd.accept();
 }
 
@@ -349,9 +365,16 @@ pub fn validate_switch(
     if let Some(target) = vd.field_value("trigger").cloned() {
         let mut count = 0;
         vd.set_allow_questionmark_equals(true);
+        let mut has_fallback = false;
+        sc.start_branches();
         vd.unknown_block_fields(|key, block| {
+            if count > 0 {
+                sc.next_branch();
+            }
             count += 1;
-            if !key.is("fallback") {
+            if key.is("fallback") {
+                has_fallback = true;
+            } else {
                 // Pretend the switch was written as a series of trigger = key lines
                 let synthetic_bv = BV::Value(key.clone());
                 validate_trigger_key_bv(
@@ -365,9 +388,11 @@ pub fn validate_switch(
                     Severity::Error,
                 );
             }
+            sc.branch_condition_done();
 
             validate_effect(block, data, sc, tooltipped);
         });
+        sc.finish_branches(has_fallback, data);
         if count == 0 {
             let msg = "switch with no branches";
             err(ErrorKey::Logic).msg(msg).loc(key).push();

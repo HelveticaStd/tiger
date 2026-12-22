@@ -5,7 +5,7 @@ use bitflags::bitflags;
 use std::str::FromStr;
 
 use crate::block::{BV, Block, Comparator, Eq::*, Field};
-use crate::context::{Reason, ScopeContext, Temporary};
+use crate::context::{IfElseBranches, Reason, ScopeContext, Temporary};
 use crate::data::genes::Gene;
 use crate::data::trigger_localization::validate_trigger_localization;
 use crate::date::Date;
@@ -163,6 +163,7 @@ pub fn validate_trigger_internal(
             }
             side_effects |= validate_trigger(block, data, sc, Tooltipped::No);
         });
+        sc.branch_condition_done();
     } else {
         vd.ban_field("limit", || "`trigger_if`, `trigger_else_if` or `trigger_else`");
     }
@@ -226,7 +227,9 @@ pub fn validate_trigger_internal(
 
     validate_ifelse_sequence(block, "trigger_if", "trigger_else_if", "trigger_else");
 
+    let mut branches = IfElseBranches::new("trigger_if", "trigger_else_if", "trigger_else");
     vd.unknown_fields_any_cmp(|key, cmp, bv| {
+        branches.next_field(key, bv, sc, data);
         if key.is("value") {
             validate_script_value(bv, data, sc);
             side_effects = true;
@@ -258,6 +261,7 @@ pub fn validate_trigger_internal(
             if let Some(block) = bv.expect_block() {
                 precheck_iterator_fields(ltype, it_name.as_str(), block, data, sc);
                 sc.open_scope(outscope, key.clone());
+                sc.enter_loop();
                 let mut vd = Validator::new(block, data);
                 vd.set_max_severity(max_sev);
                 side_effects |= validate_trigger_internal(
@@ -270,6 +274,7 @@ pub fn validate_trigger_internal(
                     tooltipped,
                     negated,
                 );
+                sc.exit_loop();
                 sc.close();
             }
             return;
@@ -284,6 +289,7 @@ pub fn validate_trigger_internal(
         side_effects |=
             validate_trigger_key_bv(key, cmp, bv, data, sc, tooltipped, negated, max_sev);
     });
+    branches.finish(sc, data);
 
     if caller == "modifier" {
         // check add and factor at the end, accounting for any temporary scope saved
@@ -777,8 +783,11 @@ fn match_trigger_bv(
                         warn(ErrorKey::Scopes).msg(msg).info(info).loc(token).push();
                     } else if token.starts_with("scope:") && !multipart {
                         // exists = scope:name is used to check if that scope name was set
-                        if !negated {
-                            sc.exists_scope(token.as_str().strip_prefix("scope:").unwrap(), token);
+                        let scope_name = token.as_str().strip_prefix("scope:").unwrap();
+                        if negated {
+                            sc.absent_scope(scope_name);
+                        } else {
+                            sc.exists_scope(scope_name, token);
                         }
                     } else if token.starts_with("local_var:") && !multipart {
                         // exists = local_var:name is used to check if that local variable was set
@@ -965,7 +974,7 @@ fn match_trigger_bv(
                 }
             } else if name.is("save_temporary_scope_as") {
                 if let Some(name) = bv.expect_value() {
-                    sc.save_current_scope(name.as_str(), Temporary::Yes);
+                    sc.save_current_scope(name, Temporary::Yes);
                     side_effects = true;
                 }
             } else if name.is("weighted_calc_true_if") {
@@ -1005,9 +1014,16 @@ fn match_trigger_bv(
                         let target = target.clone();
                         let mut count = 0;
                         vd.set_allow_questionmark_equals(true);
+                        let mut has_fallback = false;
+                        sc.start_branches();
                         vd.unknown_block_fields(|key, block| {
+                            if count > 0 {
+                                sc.next_branch();
+                            }
                             count += 1;
-                            if !key.is("fallback") {
+                            if key.is("fallback") {
+                                has_fallback = true;
+                            } else {
                                 let synthetic_bv = BV::Value(key.clone());
                                 validate_trigger_key_bv(
                                     &target,
@@ -1020,8 +1036,10 @@ fn match_trigger_bv(
                                     max_sev,
                                 );
                             }
+                            sc.branch_condition_done();
                             side_effects |= validate_trigger(block, data, sc, tooltipped);
                         });
+                        sc.finish_branches(has_fallback, data);
                         if count == 0 {
                             let msg = "switch with no branches";
                             err(ErrorKey::Logic).msg(msg).loc(name).push();
