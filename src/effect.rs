@@ -19,6 +19,7 @@ use crate::validate::validate_scripted_modifier_call;
 use crate::validate::{
     ListType, precheck_iterator_fields, validate_identifier, validate_ifelse_sequence,
     validate_inside_iterator, validate_iterator_fields, validate_scope_chain,
+    validate_type_scope_block,
 };
 use crate::validator::{Validator, ValueValidator};
 use crate::variables::VarKind;
@@ -403,6 +404,7 @@ pub fn validate_effect_field(
     if validate_scope_chain(key, data, sc, matches!(cmp, Comparator::Equals(Question))) {
         sc.finalize_builder();
         if let Some(block) = bv.expect_block() {
+            validate_type_scope_block(key, block);
             has_tooltip |= validate_effect(block, data, sc, tooltipped);
         }
     }

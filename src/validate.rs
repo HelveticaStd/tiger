@@ -2,7 +2,7 @@
 
 use std::fmt::{Display, Formatter};
 
-use crate::block::{BV, Block};
+use crate::block::{BV, Block, Field};
 use crate::context::ScopeContext;
 use crate::data::scripted_modifiers::ScriptedModifier;
 use crate::everything::Everything;
@@ -562,6 +562,26 @@ pub fn validate_scope_chain(
         }
     }
     true
+}
+
+/// Warn if a `type = { ... }` block does anything other than save the type as a scope.
+///
+/// `key` is the scope chain that opened `block`. Chains ending in `type` are checked too.
+pub fn validate_type_scope_block(key: &Token, block: &Block) {
+    let is_type = key.as_str().rsplit('.').next().is_some_and(|s| s.eq_ignore_ascii_case("type"));
+    if !is_type {
+        return;
+    }
+    let used_directly = block.iter_fields().map(|Field(field, _, _)| field).find(|field| {
+        !field.lowercase_is("save_scope_as") && !field.lowercase_is("save_temporary_scope_as")
+    });
+    if let Some(field) = used_directly {
+        let msg = format!("using `{field}` directly inside `{key} = {{ ... }}` is unreliable");
+        let info = format!(
+            "script run directly in the scope of `type` can behave unexpectedly. Save the type first: `{key} = {{ save_temporary_scope_as = my_type }}`, then use `scope:my_type = {{ ... }}`"
+        );
+        warn(ErrorKey::Bugs).msg(msg).info(info).loc(field).push();
+    }
 }
 
 pub fn validate_ifelse_sequence(block: &Block, key_if: &str, key_elseif: &str, key_else: &str) {

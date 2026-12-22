@@ -25,7 +25,7 @@ use crate::token::{Loc, Token};
 use crate::tooltipped::Tooltipped;
 use crate::validate::{
     ListType, precheck_iterator_fields, validate_identifier, validate_ifelse_sequence,
-    validate_inside_iterator, validate_iterator_fields,
+    validate_inside_iterator, validate_iterator_fields, validate_type_scope_block,
 };
 use crate::validator::Validator;
 use crate::variables::{VarKind, VarRef};
@@ -526,6 +526,7 @@ pub fn validate_trigger_rhs(
             validate_target_internal(t, data, sc, scopes, narrow);
         }
         BV::Block(b) => {
+            validate_type_scope_block(key, b);
             sc.finalize_builder();
             let mut vd = Validator::new(b, data);
             vd.set_max_severity(max_sev);

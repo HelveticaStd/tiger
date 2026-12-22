@@ -17,7 +17,7 @@ use crate::tooltipped::Tooltipped;
 use crate::trigger::{validate_target_ok_this, validate_trigger, validate_trigger_key_bv};
 use crate::validate::{
     ListType, precheck_iterator_fields, validate_ifelse_sequence, validate_inside_iterator,
-    validate_iterator_fields, validate_scope_chain,
+    validate_iterator_fields, validate_scope_chain, validate_type_scope_block,
 };
 use crate::validator::Validator;
 
@@ -258,6 +258,7 @@ fn validate_inner(
             if validate_scope_chain(token, data, sc, matches!(cmp, Comparator::Equals(Question)))
                 && let Some(block) = bv.expect_block()
             {
+                validate_type_scope_block(token, block);
                 sc.finalize_builder();
                 let vd = Validator::new(block, data);
                 made_changes |= validate_inner(vd, block, data, sc, have_value, check_desc, nested);
