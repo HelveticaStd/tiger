@@ -49,6 +49,8 @@ pub enum ErrorKey {
     Macro,
     History,
     Logic,
+    /// Valid script that goes against recommended content design.
+    Design,
     Bugs,
     Datafunctions,
     Removed,

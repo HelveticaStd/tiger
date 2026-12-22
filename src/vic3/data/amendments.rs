@@ -3,6 +3,7 @@ use crate::db::{Db, DbKind};
 use crate::everything::Everything;
 use crate::item::{Item, ItemLoader};
 use crate::modif::validate_modifs;
+use crate::report::{ErrorKey, untidy};
 use crate::scopes::Scopes;
 use crate::token::Token;
 use crate::tooltipped::Tooltipped;
@@ -32,6 +33,18 @@ impl DbKind for Amendment {
         vd.field_item("parent", Item::LawType);
 
         vd.field_list_items("allowed_laws", Item::LawType);
+        if let Some(parent) = block.get_field_value("parent") {
+            let allowed_laws = block.get_field_list("allowed_laws").unwrap_or_default();
+            if allowed_laws.is_empty() {
+                let msg = "amendment has a parent law but no `allowed_laws`";
+                let info = "amendments with a parent law should be restricted from being added to their own parent law due to enactment stances";
+                untidy(ErrorKey::Design).msg(msg).info(info).loc(parent).push();
+            } else if let Some(law) = allowed_laws.iter().find(|law| law.is(parent.as_str())) {
+                let msg = format!("parent law `{law}` is also listed in `allowed_laws`");
+                let info = "parent law should be distinct from attached laws for enactment stance purposes";
+                untidy(ErrorKey::Design).msg(msg).info(info).loc(law).push();
+            }
+        }
 
         vd.multi_field_validated_block("modifier", |block, data| {
             let vd = Validator::new(block, data);
