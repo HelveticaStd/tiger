@@ -9,6 +9,7 @@ use std::iter::{empty, once};
 use std::mem::take;
 use std::ops::{Bound, RangeBounds};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{self, AtomicBool};
 use std::sync::{LazyLock, Mutex, MutexGuard};
 
 use encoding_rs::{UTF_8, WINDOWS_1252};
@@ -360,8 +361,19 @@ pub fn add_loaded_dlc_root(label: String) {
     errors.loaded_dlcs_labels.push(label);
 }
 
+/// While this is true, all new reports are dropped.
+static MUTED: AtomicBool = AtomicBool::new(false);
+
+/// Set whether to drop all new reports. It's used while validating only to collect information.
+pub(crate) fn set_muted(muted: bool) {
+    MUTED.store(muted, atomic::Ordering::Relaxed);
+}
+
 /// Store an error report to be emitted when [`emit_reports`] is called.
 pub fn log((report, pointers): LogReport) {
+    if MUTED.load(atomic::Ordering::Relaxed) {
+        return;
+    }
     let pointers = pointed_msg_expansion(pointers);
     Errors::get_mut().push_report(report, pointers);
 }

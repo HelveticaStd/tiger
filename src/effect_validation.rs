@@ -13,10 +13,12 @@ use crate::script_value::validate_script_value;
 use crate::special_tokens::SpecialTokens;
 use crate::token::Token;
 use crate::tooltipped::Tooltipped;
-use crate::trigger::{validate_target_ok_this_weak, validate_trigger_key_bv};
+use crate::trigger::{
+    validate_target_ok_this_weak, validate_target_source, validate_trigger_key_bv,
+};
 use crate::validate::{validate_identifier, validate_optional_duration};
 use crate::validator::{Validator, ValueValidator};
-use crate::variables::VarKind;
+use crate::variables::{VarKind, VarValue};
 
 pub fn validate_add_to_list(
     key: &Token,
@@ -63,24 +65,21 @@ pub fn validate_add_to_variable_list(
         && let Some(name) = vd.field_value("name")
     {
         validate_identifier(name, "list name", Severity::Error);
-        if key.starts_with("remove_") {
-            verify_variable_read(key, name, data);
-        }
-        // It would be better if the step from scopes() to expect() could be done atomically for
-        // the global and normal variables, but unfortunately that could lead to deadlocks if
-        // the target itself refers to other variables.
-        if key.as_str().contains("_local_") {
+        if let Some(kind) = VarKind::from_key(key.as_str()) {
+            let var = sc.variable_ref(kind, name.as_str(), data);
+            let target_scopes = data.variables.scopes(var);
+            let (outscopes, source) = validate_target_source(&target, data, sc, target_scopes);
+            if key.starts_with("remove_") {
+                data.verify_variable_read(kind, name, var.owner);
+                data.variables.expect(var, name, outscopes);
+            } else {
+                let value = source.map_or(VarValue::Known(outscopes), VarValue::Copy);
+                data.variables.record_set(var, name, value);
+            }
+        } else {
             let target_scopes = sc.local_list_scopes(name.as_str(), data);
             let outscopes = validate_target_ok_this_weak(&target, data, sc, target_scopes);
             sc.define_or_expect_local_list(name, outscopes, data);
-        } else if key.as_str().contains("_global_") {
-            let target_scopes = data.global_list_scopes.scopes(name.as_str());
-            let outscopes = validate_target_ok_this_weak(&target, data, sc, target_scopes);
-            data.global_list_scopes.expect(name.as_str(), name, outscopes);
-        } else {
-            let target_scopes = data.variable_list_scopes.scopes(name.as_str());
-            let outscopes = validate_target_ok_this_weak(&target, data, sc, target_scopes);
-            data.variable_list_scopes.expect(name.as_str(), name, outscopes);
         }
     }
     if key.starts_with("add_") {
@@ -101,7 +100,11 @@ pub fn validate_variable_map(
     if let Some(name) = vd.field_value("name") {
         validate_identifier(name, "variable map name", Severity::Error);
         if !key.starts_with("add_") {
-            verify_variable_read(key, name, data);
+            verify_variable_read(key, name, data, sc);
+        } else if let Some(kind) = VarKind::from_key(key.as_str()) {
+            // The types of the keys and values of maps are not tracked.
+            let var = sc.variable_ref(kind, name.as_str(), data);
+            data.variables.record_set(var, name, VarValue::Known(Scopes::all()));
         }
     }
     vd.field_target_ok_this("key", sc, Scopes::all_but_none());
@@ -125,14 +128,7 @@ pub fn validate_change_variable(
     if let Some(name) = vd.field_value("name") {
         validate_identifier(name, "variable name", Severity::Error);
         // change_variable does not create the variable, so it should be set somewhere else.
-        verify_variable_read(key, name, data);
-        if key.as_str().contains("_local_") {
-            sc.expect_local(name, Scopes::Value, data);
-        } else if key.as_str().contains("_global_") {
-            data.global_scopes.expect(name.as_str(), name, Scopes::Value);
-        } else {
-            data.variable_scopes.expect(name.as_str(), name, Scopes::Value);
-        }
+        expect_numeric_variable(key, name, data, sc);
     }
     vd.field_script_value("add", sc);
     vd.field_script_value("subtract", sc);
@@ -155,14 +151,7 @@ pub fn validate_clamp_variable(
     vd.req_field("name");
     if let Some(name) = vd.field_value("name") {
         validate_identifier(name, "variable name", Severity::Error);
-        verify_variable_read(key, name, data);
-        if key.as_str().contains("_local_") {
-            sc.expect_local(name, Scopes::Value, data);
-        } else if key.as_str().contains("_global_") {
-            data.global_scopes.expect(name.as_str(), name, Scopes::Value);
-        } else {
-            data.variable_scopes.expect(name.as_str(), name, Scopes::Value);
-        }
+        expect_numeric_variable(key, name, data, sc);
     }
     vd.field_script_value("min", sc);
     vd.field_script_value("max", sc);
@@ -245,14 +234,7 @@ pub fn validate_round_variable(
     vd.req_field("nearest");
     if let Some(name) = vd.field_value("name") {
         validate_identifier(name, "variable name", Severity::Error);
-        verify_variable_read(key, name, data);
-        if key.as_str().contains("_local_") {
-            sc.expect_local(name, Scopes::Value, data);
-        } else if key.as_str().contains("_global_") {
-            data.global_scopes.expect(name.as_str(), name, Scopes::Value);
-        } else {
-            data.variable_scopes.expect(name.as_str(), name, Scopes::Value);
-        }
+        expect_numeric_variable(key, name, data, sc);
     }
     vd.field_script_value("nearest", sc);
 }
@@ -299,12 +281,11 @@ pub fn validate_set_variable(
     match bv {
         BV::Value(token) => {
             validate_identifier(token, "variable name", Severity::Error);
-            if key.as_str().contains("_local_") {
-                sc.set_local_variable(token, Scopes::Bool);
-            } else if key.as_str().contains("_global_") {
-                data.global_scopes.expect(token.as_str(), token, Scopes::Bool);
+            if let Some(kind) = VarKind::from_key(key.as_str()) {
+                let var = sc.variable_ref(kind, token.as_str(), data);
+                data.variables.record_set(var, token, VarValue::Known(Scopes::Bool));
             } else {
-                data.variable_scopes.expect(token.as_str(), token, Scopes::Bool);
+                sc.set_local_variable(token, Scopes::Bool);
             }
         }
         BV::Block(block) => {
@@ -312,40 +293,38 @@ pub fn validate_set_variable(
             vd.set_case_sensitive(false);
             vd.req_field("name");
             let name = vd.field_identifier("name", "variable name").cloned();
+            let var = name.as_ref().and_then(|name| {
+                let kind = VarKind::from_key(key.as_str())?;
+                Some(sc.variable_ref(kind, name.as_str(), data))
+            });
+            let mut value = VarValue::Known(Scopes::all());
             vd.field_validated("value", |bv, data| match bv {
                 BV::Value(token) => {
-                    if let Some(name) = &name {
-                        if key.as_str().contains("_local_") {
-                            let target_scopes = sc.local_variable_scopes(name.as_str(), data);
-                            let outscopes =
-                                validate_target_ok_this_weak(token, data, sc, target_scopes);
-                            sc.set_local_variable(name, outscopes);
-                        } else if key.as_str().contains("_global_") {
-                            let target_scopes = data.global_scopes.scopes(name.as_str());
-                            let outscopes =
-                                validate_target_ok_this_weak(token, data, sc, target_scopes);
-                            data.global_scopes.expect(name.as_str(), name, outscopes);
-                        } else {
-                            let target_scopes = data.variable_scopes.scopes(name.as_str());
-                            let outscopes =
-                                validate_target_ok_this_weak(token, data, sc, target_scopes);
-                            data.variable_scopes.expect(name.as_str(), name, outscopes);
-                        }
+                    if let Some(var) = var {
+                        let target_scopes = data.variables.scopes(var);
+                        let (outscopes, source) =
+                            validate_target_source(token, data, sc, target_scopes);
+                        value = source.map_or(VarValue::Known(outscopes), VarValue::Copy);
+                    } else if let Some(name) = &name {
+                        let target_scopes = sc.local_variable_scopes(name.as_str(), data);
+                        let outscopes =
+                            validate_target_ok_this_weak(token, data, sc, target_scopes);
+                        sc.set_local_variable(name, outscopes);
                     }
                 }
                 BV::Block(_) => {
                     validate_script_value(bv, data, sc);
-                    if let Some(name) = &name {
-                        if key.as_str().contains("_local_") {
-                            sc.set_local_variable(name, Scopes::Value);
-                        } else if key.as_str().contains("_global_") {
-                            data.global_scopes.expect(name.as_str(), name, Scopes::Value);
-                        } else {
-                            data.variable_scopes.expect(name.as_str(), name, Scopes::Value);
-                        }
+                    value = VarValue::Known(Scopes::Value);
+                    if var.is_none()
+                        && let Some(name) = &name
+                    {
+                        sc.set_local_variable(name, Scopes::Value);
                     }
                 }
             });
+            if let (Some(var), Some(name)) = (var, &name) {
+                data.variables.record_set(var, name, value);
+            }
             validate_optional_duration(&mut vd, sc);
         }
     }
@@ -426,10 +405,23 @@ pub fn validate_trigger_event(
     }
 }
 
-/// Warn if the variable, list or map read by effect `key` is never set anywhere.
+/// Warn if the variable, list or map read by effect `key` is never set anywhere, or never set on
+/// the current scope type.
 /// The namespace is deduced from the effect name. Local variables are skipped.
-pub fn verify_variable_read(key: &Token, name: &Token, data: &Everything) {
+pub fn verify_variable_read(key: &Token, name: &Token, data: &Everything, sc: &ScopeContext) {
     if let Some(kind) = VarKind::from_key(key.as_str()) {
-        data.verify_variable_exists(kind, name);
+        data.verify_variable_read(kind, name, sc.variable_owner(data));
+    }
+}
+
+/// Check that the variable `name` that is read by effect `key` exists and is a number.
+/// The namespace is deduced from the effect name.
+fn expect_numeric_variable(key: &Token, name: &Token, data: &Everything, sc: &mut ScopeContext) {
+    if let Some(kind) = VarKind::from_key(key.as_str()) {
+        let var = sc.variable_ref(kind, name.as_str(), data);
+        data.verify_variable_read(kind, name, var.owner);
+        data.variables.expect(var, name, Scopes::Value);
+    } else {
+        sc.expect_local(name, Scopes::Value, data);
     }
 }

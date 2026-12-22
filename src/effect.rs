@@ -343,7 +343,7 @@ pub fn validate_effect_field(
             Effect::Variable(kind) => {
                 if let Some(token) = bv.expect_value() {
                     validate_identifier(token, &kind.to_string(), Severity::Error);
-                    data.verify_variable_exists(kind, token);
+                    data.verify_variable_read(kind, token, sc.variable_owner(data));
                 }
             }
             Effect::Removed(version, explanation) => {

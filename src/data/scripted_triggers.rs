@@ -59,6 +59,13 @@ impl Triggers {
         }
     }
 
+    /// Forget the results of earlier validation.
+    pub fn clear_caches(&self) {
+        for item in self.triggers.values() {
+            item.clear_cache();
+        }
+    }
+
     pub fn exists(&self, key: &str) -> bool {
         self.triggers.contains_key(key)
     }
@@ -130,6 +137,10 @@ pub struct Trigger {
 impl Trigger {
     pub fn new(key: Token, block: Block, scope_override: Option<Scopes>) -> Self {
         Self { key, block, cache: MacroCache::default(), scope_override }
+    }
+
+    pub fn clear_cache(&self) {
+        self.cache.clear();
     }
 
     pub fn validate(&self, data: &Everything) {

@@ -37,6 +37,13 @@ impl ScriptedLists {
         }
     }
 
+    /// Forget the results of earlier validation.
+    pub fn clear_caches(&self) {
+        for item in self.lists.values() {
+            item.cache.write().unwrap().clear();
+        }
+    }
+
     pub fn exists(&self, key: &str) -> bool {
         self.lists.contains_key(key)
     }

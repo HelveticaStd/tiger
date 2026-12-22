@@ -488,6 +488,15 @@ impl Localization {
         }
     }
 
+    /// Forget which entries have been validated.
+    pub fn clear_validated(&self) {
+        for lang in self.iter_lang() {
+            for entry in self.locas[lang].values() {
+                entry.validated.store(false, Relaxed);
+            }
+        }
+    }
+
     fn check_collisions(&self, lang: Language) {
         for (k, v) in self.all_collision_keys(lang) {
             let mut rep = report(ErrorKey::LocalizationKeyCollision, Severity::Error)

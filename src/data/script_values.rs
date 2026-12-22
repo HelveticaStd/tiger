@@ -87,6 +87,13 @@ impl ScriptValues {
         }
     }
 
+    /// Forget the results of earlier validation.
+    pub fn clear_caches(&self) {
+        for item in self.script_values.values() {
+            item.cache.write().unwrap().clear();
+        }
+    }
+
     pub fn exists(&self, key: &str) -> bool {
         self.script_values.contains_key(key)
     }

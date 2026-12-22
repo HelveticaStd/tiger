@@ -22,7 +22,7 @@ use crate::trigger::{
     validate_trigger_internal, warn_not_first,
 };
 use crate::validator::Validator;
-use crate::variables::VarKind;
+use crate::variables::{VarKind, VarRef};
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum ListType {
@@ -335,8 +335,9 @@ pub fn validate_inside_iterator(
             sc.replace_list_entry(token);
         }
         if let Some(token) = vd.field_value("variable") {
-            data.verify_variable_exists(VarKind::List, token);
-            sc.replace_variable_list_entry(token);
+            let owner = sc.variable_owner_prev(data);
+            data.verify_variable_read(VarKind::List, token, owner);
+            sc.replace_variable(VarRef::new(VarKind::List, token.as_str(), owner), token);
         }
     } else if name == "in_local_list" {
         vd.req_field("variable");
@@ -350,7 +351,7 @@ pub fn validate_inside_iterator(
         vd.ban_field("list", || format!("{listtype}_in_list"));
         if let Some(token) = vd.field_value("variable") {
             data.verify_variable_exists(VarKind::GlobalList, token);
-            sc.replace_global_list_entry(token);
+            sc.replace_variable(VarRef::global(VarKind::GlobalList, token.as_str()), token);
         }
     } else if VARIABLE_MAP_ITERATORS.contains(&name.as_str()) {
         // The `variable` field is the name of the map; the iterated scope is its keys, which can
@@ -360,7 +361,7 @@ pub fn validate_inside_iterator(
         if let Some(token) = vd.field_value("variable") {
             validate_identifier(token, "variable map name", Severity::Error);
             if let Some(kind) = VarKind::from_key(name.as_str()) {
-                data.verify_variable_exists(kind, token);
+                data.verify_variable_read(kind, token, sc.variable_owner_prev(data));
             }
         }
     } else {

@@ -58,7 +58,6 @@ ahash = "0.8"
 murmur3 = "0.5.2"
 glob = "0.3.2"
 itertools = "0.14.0"
-scc = "3.6.8"
 
 tiger-tables = { path = "tiger-tables", version = "1.20.0" }
 

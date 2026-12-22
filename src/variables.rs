@@ -3,16 +3,27 @@
 //! It is filled by scanning all script for the effects that create variables, lists, and maps,
 //! and is then used to warn about variables that are read but never set anywhere.
 //!
+//! Variables belong to the scope object they were set on, so every scope type is a separate namespace
+//! for variable names. During validation, the scope types that variables are set on and read from are
+//! recorded here, together with the scope types of their values.
+//!
+//! The value of a variable may come from another variable, which may be validated later. That's why
+//! the script is first validated without emitting reports, until [`Variables::finish_pass`] finds
+//! nothing new about the types of the values. During each pass the known types don't change, so
+//! that the results don't depend on the order of validation.
+//!
 //! Local variables are not handled here. Their lifetime is limited to one script execution, so
 //! they are tracked by the [`ScopeContext`](crate::context::ScopeContext) instead.
 
 use std::fmt::{Display, Formatter};
+use std::sync::{Mutex, RwLock};
 
 use crate::block::{BV, Block, Comparator, Eq::Single, Field};
 use crate::helpers::{TigerHashMap, TigerHashSet};
 use crate::parse::pdxfile::PdxfileMemory;
 use crate::report::{ErrorKey, warn};
-use crate::token::Token;
+use crate::scopes::Scopes;
+use crate::token::{Loc, Token};
 
 /// The separate namespaces of non-local script variables.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -56,8 +67,25 @@ impl VarKind {
         Some(kind)
     }
 
+    /// Global variables don't belong to a scope object.
+    pub fn is_global(self) -> bool {
+        matches!(self, VarKind::GlobalVariable | VarKind::GlobalList | VarKind::GlobalMap)
+    }
+
     fn index(self) -> usize {
         self as usize
+    }
+
+    /// How to refer to this kind of variable when its name follows directly.
+    pub fn prefix(self) -> &'static str {
+        match self {
+            VarKind::Variable => "var:",
+            VarKind::GlobalVariable => "global_var:",
+            VarKind::List => "variable list ",
+            VarKind::GlobalList => "global list ",
+            VarKind::Map => "variable map ",
+            VarKind::GlobalMap => "global variable map ",
+        }
     }
 
     /// Example effect that creates this kind of variable, for use in messages.
@@ -87,10 +115,99 @@ impl Display for VarKind {
     }
 }
 
+/// A reference to a variable, list or map on a scope object.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct VarRef {
+    pub kind: VarKind,
+    pub name: &'static str,
+    /// The possible types of the scope object. It's `Scopes::all()` if the type is not known, and
+    /// for global variables.
+    pub owner: Scopes,
+}
+
+impl VarRef {
+    pub fn new(kind: VarKind, name: &'static str, owner: Scopes) -> Self {
+        Self { kind, name, owner: if kind.is_global() { Scopes::all() } else { owner } }
+    }
+
+    pub fn global(kind: VarKind, name: &'static str) -> Self {
+        Self { kind, name, owner: Scopes::all() }
+    }
+
+    fn key(self) -> VarKey {
+        (self.kind, self.name)
+    }
+
+    /// Is it known which scope type's namespace this variable is in?
+    fn is_owner_known(self) -> bool {
+        self.kind.is_global() || self.owner != Scopes::all()
+    }
+}
+
+/// What is known about a value that is stored in a variable or added to a variable list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VarValue {
+    Known(Scopes),
+    /// The value is taken directly from another variable.
+    Copy(VarRef),
+}
+
+type VarKey = (VarKind, &'static str);
+
+/// A place where a variable is set.
+#[derive(Debug, Clone, PartialEq)]
+struct SetInfo {
+    token: Token,
+    owner: Scopes,
+    value: VarValue,
+    /// The resolved scope types of `value`.
+    scopes: Scopes,
+}
+
+/// A place where the value of a variable is used as one of the types in `scopes`.
+#[derive(Debug, Clone, PartialEq)]
+struct UseInfo {
+    token: Token,
+    owner: Scopes,
+    scopes: Scopes,
+}
+
+/// Everything known about the variables with a certain name, on all scope types.
+#[derive(Debug, Default, PartialEq)]
+struct VarInfo {
+    sets: Vec<SetInfo>,
+    uses: Vec<UseInfo>,
+    /// Is there a place that sets the variable, but that was not seen during validation?
+    has_unseen_sets: bool,
+}
+
+/// Two places in the script that treat a variable as different scope types.
+#[derive(Debug)]
+struct Conflict {
+    var: VarRef,
+    /// Is this about the values that the variable is set to, or about how it's used?
+    is_set: bool,
+    token: Token,
+    scopes: Scopes,
+    other_token: Token,
+    other_scopes: Scopes,
+}
 #[derive(Debug)]
 pub struct Variables {
-    /// The registered names, one set per [`VarKind`].
-    namespaces: [TigerHashSet<&'static str>; 6],
+    /// The registered names, one map per [`VarKind`], with the places where they are set.
+    namespaces: [TigerHashMap<&'static str, TigerHashSet<Loc>>; 6],
+
+    /// Value types that were set in the config file. They apply regardless of the owner's scope type.
+    overrides: TigerHashMap<VarKey, Scopes>,
+    /// What was learned about the variables in the previous validation pass.
+    known: RwLock<TigerHashMap<VarKey, VarInfo>>,
+
+    /// The places that set a variable, as found during the current validation pass.
+    sets: Mutex<TigerHashMap<VarKey, Vec<SetInfo>>>,
+    /// The places that use the value of a variable, as found during the current validation pass.
+    uses: Mutex<TigerHashMap<VarKey, Vec<UseInfo>>>,
+    /// The scope types that variables were read from, as found during the current validation pass.
+    read_from: Mutex<Vec<(VarKind, Token, Scopes)>>,
 
     /// Effect names to look for, mapped to the namespace they create a variable in and the way
     /// to find the variable's name.
@@ -110,6 +227,11 @@ impl Variables {
     pub fn new() -> Self {
         Self {
             namespaces: Default::default(),
+            overrides: TigerHashMap::default(),
+            known: RwLock::default(),
+            sets: Mutex::default(),
+            uses: Mutex::default(),
+            read_from: Mutex::default(),
             creators: CREATORS.iter().map(|&(effect, kind, ex)| (effect, (kind, ex))).collect(),
             macro_effects: TigerHashMap::default(),
             pending_calls: Vec::new(),
@@ -126,8 +248,12 @@ impl Variables {
         }
     }
 
-    pub fn register(&mut self, kind: VarKind, name: &'static str) {
-        self.namespaces[kind.index()].insert(name);
+    /// Set the type of a variable's value from the config file.
+    pub fn config_override(&mut self, kind: VarKind, name: &'static str, scopes: Scopes) {
+        self.overrides.insert((kind, name), scopes);
+    }
+    pub fn register(&mut self, kind: VarKind, name: &Token) {
+        self.namespaces[kind.index()].entry(name.as_str()).or_default().insert(unlinked(name.loc));
     }
 
     /// Recursively scan a block for effects that set a variable.
@@ -177,7 +303,7 @@ impl Variables {
     }
 
     pub fn exists(&self, kind: VarKind, name: &str) -> bool {
-        self.namespaces[kind.index()].contains(name)
+        self.namespaces[kind.index()].contains_key(name)
     }
 
     /// Warn if the variable `name` is never created anywhere in the mod or vanilla.
@@ -196,6 +322,283 @@ impl Variables {
         }
     }
 
+    /// Record that the script sets variable `var` to `value`. `name` is the token that names it.
+    pub fn record_set(&self, var: VarRef, name: &Token, value: VarValue) {
+        // The scopes of a copied value are determined in `solve`.
+        let scopes = if let VarValue::Known(scopes) = value { scopes } else { Scopes::empty() };
+        let info = SetInfo { token: name.clone(), owner: var.owner, value, scopes };
+        self.sets.lock().unwrap().entry(var.key()).or_default().push(info);
+    }
+
+    /// Record that the script reads variable `name` from a scope object of one of the types in `owner`.
+    pub fn record_read(&self, kind: VarKind, name: &Token, owner: Scopes) {
+        if !kind.is_global() && owner != Scopes::all() {
+            self.read_from.lock().unwrap().push((kind, name.clone(), owner));
+        }
+    }
+
+    /// Return the possible types of the variable's value.
+    pub fn scopes(&self, var: VarRef) -> Scopes {
+        self.value_scopes(&self.known.read().unwrap(), var)
+    }
+
+    /// Like [`Self::scopes`], but don't rely on how the variable is used.
+    pub fn scopes_from_sets(&self, var: VarRef) -> Scopes {
+        self.set_scopes(&self.known.read().unwrap(), var)
+    }
+
+    /// Record that the variable's value is used as one of the types in `scopes`, and warn if it
+    /// can't be one of those.
+    pub fn expect(&self, var: VarRef, token: &Token, scopes: Scopes) {
+        if is_unknown(scopes) {
+            return;
+        }
+        let info = UseInfo { token: token.clone(), owner: var.owner, scopes };
+        self.uses.lock().unwrap().entry(var.key()).or_default().push(info);
+
+        let (actual, example) = {
+            let known = self.known.read().unwrap();
+            let example = known.get(&var.key()).and_then(|info| {
+                info.sets
+                    .iter()
+                    .find(|set| set.owner.intersects(var.owner))
+                    .map(|s| s.token.clone())
+            });
+            (self.value_scopes(&known, var), example)
+        };
+        if !actual.intersects(scopes) {
+            let overridden = self.overrides.contains_key(&var.key());
+            let verb = if overridden { "configured" } else { "deduced" };
+            let msg = format!(
+                "{}{} was {verb} to be {actual} but scope seems to be {scopes}",
+                var.kind.prefix(),
+                var.name
+            );
+            let example = example.filter(|_| !overridden);
+            warn(ErrorKey::Scopes)
+                .weak()
+                .msg(msg)
+                .loc(token)
+                .opt_loc_msg(example, "set here")
+                .push();
+        }
+    }
+
+    /// Return the types of the values that the variable is set to.
+    /// Return `Scopes::all()` if that's not known.
+    fn set_scopes(&self, known: &TigerHashMap<VarKey, VarInfo>, var: VarRef) -> Scopes {
+        if let Some(scopes) = self.overrides.get(&var.key()) {
+            return *scopes;
+        }
+        let Some(info) = known.get(&var.key()).filter(|info| !info.has_unseen_sets) else {
+            return Scopes::all();
+        };
+        info.sets
+            .iter()
+            .filter(|set| set.owner.intersects(var.owner))
+            .map(|set| set.scopes)
+            .reduce(|a, b| a | b)
+            .unwrap_or(Scopes::all())
+    }
+
+    /// Like [`Self::set_scopes`], but if the types are not known then deduce them from how the
+    /// variable is used.
+    fn value_scopes(&self, known: &TigerHashMap<VarKey, VarInfo>, var: VarRef) -> Scopes {
+        let scopes = self.set_scopes(known, var);
+        if !is_unknown(scopes) || !var.is_owner_known() {
+            return scopes;
+        }
+        let Some(info) = known.get(&var.key()) else {
+            return scopes;
+        };
+        let used_as = info
+            .uses
+            .iter()
+            .filter(|u| VarRef { owner: u.owner, ..var }.is_owner_known())
+            .filter(|u| u.owner.intersects(var.owner))
+            .fold(scopes, |acc, u| acc & u.scopes);
+        // If the uses contradict each other then they're no help.
+        if used_as.is_empty() { scopes } else { used_as }
+    }
+
+    /// Combine the information that was recorded in the current validation pass, and determine the
+    /// types of the values that are copied from other variables.
+    fn solve(&self) -> TigerHashMap<VarKey, VarInfo> {
+        let mut known: TigerHashMap<VarKey, VarInfo> = TigerHashMap::default();
+        for (&(kind, name), sets) in self.sets.lock().unwrap().iter() {
+            let mut sets = sets.clone();
+            // The same script may have been validated more than once
+            sets.sort_by_key(|set| (set.token.loc, set.owner.bits(), set.scopes.bits()));
+            sets.dedup_by(|a, b| a.token.loc == b.token.loc && a == b);
+            let seen: TigerHashSet<Loc> = sets.iter().map(|set| unlinked(set.token.loc)).collect();
+            let places = self.namespaces[kind.index()].get(name);
+            let has_unseen_sets = places.is_some_and(|places| !places.is_subset(&seen));
+            known.insert((kind, name), VarInfo { sets, uses: Vec::new(), has_unseen_sets });
+        }
+        for (&key, uses) in self.uses.lock().unwrap().iter() {
+            let mut uses = uses.clone();
+            uses.sort_by_key(|u| (u.token.loc, u.owner.bits(), u.scopes.bits()));
+            uses.dedup_by(|a, b| a.token.loc == b.token.loc && a == b);
+            known.entry(key).or_default().uses = uses;
+        }
+
+        // The copied values start out as empty, and gain types until nothing changes. That way,
+        // variables that are copied to each other don't obscure the types they get from elsewhere.
+        while self.update_copies(&mut known, |known, _, source| self.set_scopes(known, source)) {}
+        // What is still empty never got a value from anywhere.
+        self.update_copies(
+            &mut known,
+            |_, scopes, _| {
+                if scopes.is_empty() { Scopes::all() } else { scopes }
+            },
+        );
+        // Every value can only change from unknown to known here, so this will finish.
+        while self.update_copies(&mut known, |known, scopes, source| {
+            if is_unknown(scopes) { self.value_scopes(known, source) } else { scopes }
+        }) {}
+        known
+    }
+
+    /// Update the types of all copied values to the result of `f(known, scopes, source)`, where
+    /// `scopes` is the current value and `source` is the variable that is copied.
+    /// Return true iff anything changed.
+    #[allow(clippy::unused_self)] // it makes the calls easier to read
+    fn update_copies<F>(&self, known: &mut TigerHashMap<VarKey, VarInfo>, f: F) -> bool
+    where
+        F: Fn(&TigerHashMap<VarKey, VarInfo>, Scopes, VarRef) -> Scopes,
+    {
+        let mut updates = Vec::new();
+        for (&key, info) in &*known {
+            for (i, set) in info.sets.iter().enumerate() {
+                if let VarValue::Copy(source) = set.value {
+                    let scopes = f(known, set.scopes, source);
+                    if scopes != set.scopes {
+                        updates.push((key, i, scopes));
+                    }
+                }
+            }
+        }
+        for &(key, i, scopes) in &updates {
+            if let Some(set) = known.get_mut(&key).and_then(|info| info.sets.get_mut(i)) {
+                set.scopes = scopes;
+            }
+        }
+        !updates.is_empty()
+    }
+
+    /// Finish a validation pass, and make what was learned available to the next one.
+    /// Return true iff something new was learned.
+    pub fn finish_pass(&self) -> bool {
+        let solved = self.solve();
+        self.sets.lock().unwrap().clear();
+        self.uses.lock().unwrap().clear();
+        self.read_from.lock().unwrap().clear();
+        let mut known = self.known.write().unwrap();
+        let changed = *known != solved;
+        *known = solved;
+        changed
+    }
+
+    /// Return the recorded reads from scope types that the variable is never set on, each with the
+    /// scope types that it is set on and an example of a place where it's set.
+    fn misplaced_reads(
+        &self,
+        known: &TigerHashMap<VarKey, VarInfo>,
+    ) -> Vec<(VarKind, Token, Scopes, Scopes, Token)> {
+        let mut found = Vec::new();
+        for (kind, name, from) in self.read_from.lock().unwrap().iter() {
+            if let Some(info) = known.get(&(*kind, name.as_str()))
+                && !info.has_unseen_sets
+                // The sets are sorted by loc
+                && let Some(example) = info.sets.first()
+            {
+                let owners = info.sets.iter().fold(Scopes::empty(), |acc, set| acc | set.owner);
+                if !owners.intersects(*from) {
+                    found.push((*kind, name.clone(), *from, owners, example.token.clone()));
+                }
+            }
+        }
+        // The same script may have been validated more than once
+        found.sort_by_key(|(_, name, from, _, _)| (name.loc, from.bits()));
+        found.dedup_by_key(|(_, name, from, _, _)| (name.loc, from.bits()));
+        found
+    }
+
+    /// Find variables that are set to different scope types on the same type of owner, or whose type
+    /// is not known but which are used as different scope types.
+    fn conflicts(&self, known: &TigerHashMap<VarKey, VarInfo>) -> Vec<Conflict> {
+        let mut found = Vec::new();
+        for (&(kind, name), info) in known {
+            if self.overrides.contains_key(&(kind, name)) {
+                continue;
+            }
+            let sets: Vec<_> =
+                info.sets.iter().map(|set| (&set.token, set.owner, set.scopes)).collect();
+            let uses: Vec<_> = info
+                .uses
+                .iter()
+                // If the type is known then `expect` already checked the use.
+                .filter(|u| is_unknown(self.set_scopes(known, VarRef::new(kind, name, u.owner))))
+                .map(|u| (&u.token, u.owner, u.scopes))
+                .collect();
+            for (is_set, places) in [(true, sets), (false, uses)] {
+                let places: Vec<_> = places
+                    .into_iter()
+                    .filter(|&(_, owner, scopes)| {
+                        VarRef { kind, name, owner }.is_owner_known() && !is_unknown(scopes)
+                    })
+                    .collect();
+                for (i, &(token, owner, scopes)) in places.iter().enumerate() {
+                    // Compare to the first place that disagrees
+                    if let Some(&(other_token, other_owner, other_scopes)) =
+                        places.iter().take(i).find(|(_, other_owner, other_scopes)| {
+                            other_owner.intersects(owner) && !other_scopes.intersects(scopes)
+                        })
+                    {
+                        found.push(Conflict {
+                            var: VarRef { kind, name, owner: owner & other_owner },
+                            is_set,
+                            token: token.clone(),
+                            scopes,
+                            other_token: other_token.clone(),
+                            other_scopes,
+                        });
+                    }
+                }
+            }
+        }
+        found
+    }
+
+    /// Warn about variables that are read from a scope type that they are never set on, and about
+    /// variables that have values of different scope types.
+    /// This must be done after everything else has been validated.
+    pub fn report_problems(&self) {
+        let known = self.solve();
+        for (kind, name, from, owners, example) in self.misplaced_reads(&known) {
+            let msg = format!("{kind} `{name}` is never set on {from}");
+            let info = format!("it is only set on {owners}");
+            warn(ErrorKey::UnknownVariable)
+                .msg(msg)
+                .info(info)
+                .loc(name)
+                .loc_msg(example, "set here")
+                .push();
+        }
+        for conflict in self.conflicts(&known) {
+            let Conflict { var, is_set, token, scopes, other_token, other_scopes } = conflict;
+            let VarRef { kind, name, owner } = var;
+            let verb = if is_set { "set to" } else { "used as" };
+            let on = if kind.is_global() { String::new() } else { format!(" on {owner}") };
+            let msg = format!("{kind} `{name}`{on} is {verb} different scope types");
+            let info = format!("it is {verb} {scopes} here, but {other_scopes} elsewhere");
+            let builder =
+                if is_set { warn(ErrorKey::Variables) } else { warn(ErrorKey::Variables).weak() };
+            let other_msg = format!("{verb} {other_scopes} here");
+            builder.msg(msg).info(info).loc(token).loc_msg(other_token, other_msg).push();
+        }
+    }
+
     /// If the name exists in one of the other namespaces, the cause is probably a mixup.
     fn suggest(&self, kind: VarKind, name: &str) -> Option<String> {
         VarKind::ALL
@@ -205,6 +608,16 @@ impl Variables {
     }
 }
 
+/// Do these scope types say nothing about what a value could be?
+fn is_unknown(scopes: Scopes) -> bool {
+    scopes.contains(Scopes::all_but_none())
+}
+/// The same place in the script, regardless of which macro call it was expanded from.
+fn unlinked(mut loc: Loc) -> Loc {
+    loc.link_idx = None;
+    loc
+}
+
 #[derive(Debug, Clone, Copy)]
 enum Extract {
     Field(&'static str),
@@ -212,9 +625,9 @@ enum Extract {
 }
 
 impl Extract {
-    pub fn extract(&self, bv: &BV) -> Option<&'static str> {
+    pub fn extract(self, bv: &BV) -> Option<&Token> {
         match (self, bv) {
-            (Self::AssignOrField(_), BV::Value(name)) => Some(name.as_str()),
+            (Self::AssignOrField(_), BV::Value(name)) => Some(name),
             (Self::Field(field) | Self::AssignOrField(field), BV::Block(block)) => {
                 // The game accepts `Name = ` too, so look up the field case-insensitively.
                 // The last one wins, as with other fields.
@@ -223,7 +636,6 @@ impl Extract {
                     .filter(|Field(key, _, _)| key.lowercase_is(field))
                     .filter_map(|Field(_, _, bv)| bv.get_value())
                     .last()
-                    .map(Token::as_str)
             }
             (Self::Field(_), BV::Value(_)) => None,
         }
@@ -245,6 +657,7 @@ const CREATORS: &[(&str, VarKind, Extract)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fileset::FileKind;
 
     /// Scan a script snippet the way `Everything` does: register its macro effects, scan every
     /// top-level item, then expand the macro calls.
@@ -292,5 +705,89 @@ mod tests {
     #[test]
     fn from_key_ignores_word_order() {
         assert_eq!(VarKind::from_key("remove_list_global_variable"), Some(VarKind::GlobalList));
+    }
+
+    fn foo_token() -> Token {
+        token("foo")
+    }
+
+    /// Every token is in a new file, so that they all have different locs.
+    fn token(name: &str) -> Token {
+        Token::new(name, Loc::for_file("r".into(), FileKind::Mod, "r".into()))
+    }
+
+    fn var(name: &'static str, owner: Scopes) -> VarRef {
+        VarRef::new(VarKind::Variable, name, owner)
+    }
+
+    /// Register a new place that sets the variable, and pretend that validation found it.
+    fn set(v: &mut Variables, var: VarRef, value: VarValue) {
+        let name = token(var.name);
+        v.register(var.kind, &name);
+        v.record_set(var, &name, value);
+    }
+
+    #[test]
+    fn read_from_other_scope_type_is_misplaced() {
+        let mut v = Variables::new();
+        set(&mut v, var("foo", Scopes::Character), VarValue::Known(Scopes::Value));
+        v.record_read(VarKind::Variable, &foo_token(), Scopes::Character | Scopes::State);
+        assert!(v.misplaced_reads(&v.solve()).is_empty());
+        v.record_read(VarKind::Variable, &foo_token(), Scopes::Country);
+        assert_eq!(v.misplaced_reads(&v.solve()).len(), 1);
+    }
+
+    #[test]
+    fn unvalidated_set_could_be_on_any_scope_type() {
+        let mut v = Variables::new();
+        set(&mut v, var("foo", Scopes::Character), VarValue::Known(Scopes::Value));
+        v.register(VarKind::Variable, &foo_token());
+        v.record_read(VarKind::Variable, &foo_token(), Scopes::Country);
+        assert!(v.misplaced_reads(&v.solve()).is_empty());
+    }
+
+    #[test]
+    fn type_is_inferred_through_copies() {
+        let mut v = Variables::new();
+        let [a, b, c] = ["a", "b", "c"].map(|name| var(name, Scopes::Country));
+        set(&mut v, c, VarValue::Copy(b));
+        set(&mut v, b, VarValue::Copy(a));
+        // A cycle doesn't add any types
+        set(&mut v, a, VarValue::Copy(c));
+        set(&mut v, a, VarValue::Known(Scopes::State));
+        assert!(v.finish_pass());
+        assert_eq!(v.scopes(c), Scopes::State);
+    }
+
+    #[test]
+    fn copies_without_origin_are_unknown() {
+        let mut v = Variables::new();
+        let [a, b] = ["a", "b"].map(|name| var(name, Scopes::Country));
+        set(&mut v, a, VarValue::Copy(b));
+        set(&mut v, b, VarValue::Copy(a));
+        v.finish_pass();
+        assert_eq!(v.scopes(a), Scopes::all());
+    }
+
+    #[test]
+    fn scope_types_have_separate_namespaces() {
+        let mut v = Variables::new();
+        let on_country = var("foo", Scopes::Country);
+        let on_state = var("foo", Scopes::State);
+        set(&mut v, on_country, VarValue::Known(Scopes::Character));
+        set(&mut v, on_state, VarValue::Known(Scopes::Value));
+        assert!(v.conflicts(&v.solve()).is_empty());
+        v.finish_pass();
+        assert_eq!(v.scopes(on_country), Scopes::Character);
+        assert_eq!(v.scopes(on_state), Scopes::Value);
+    }
+
+    #[test]
+    fn different_types_in_same_namespace_conflict() {
+        let mut v = Variables::new();
+        let foo = var("foo", Scopes::Country);
+        set(&mut v, foo, VarValue::Known(Scopes::Character));
+        set(&mut v, foo, VarValue::Known(Scopes::Value));
+        assert_eq!(v.conflicts(&v.solve()).len(), 1);
     }
 }

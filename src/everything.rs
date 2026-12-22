@@ -45,17 +45,20 @@ use crate::parse::json::parse_json_file;
 use crate::pdxfile::PdxFile;
 use crate::report::err;
 use crate::report::warn;
-use crate::report::{ErrorKey, OutputStyle, Severity, report, set_output_style};
+use crate::report::{ErrorKey, OutputStyle, Severity, report, set_muted, set_output_style};
 use crate::rivers::Rivers;
 use crate::scopes::Scopes;
 use crate::token::{Loc, Token};
-use crate::variable_scopes::VariableScopes;
 use crate::variables::{VarKind, Variables};
 use crate::vic3::data::{
     buy_packages::BuyPackage, history::History, provinces::Vic3Provinces,
     strategic_regions::StrategicRegion, terrain::TerrainMask,
 };
 use crate::vic3::tables::misc::*;
+
+/// The limit on how often the script is validated in order to infer the scope types of variables.
+/// It only matters if the inferred types keep changing.
+const MAX_INFERENCE_PASSES: usize = 8;
 
 #[derive(Debug, Error)]
 #[allow(clippy::enum_variant_names)]
@@ -130,11 +133,6 @@ pub struct Everything {
     pub(crate) history: History,
 
     pub(crate) variables: Variables,
-
-    pub(crate) global_scopes: VariableScopes,
-    pub(crate) global_list_scopes: VariableScopes,
-    pub(crate) variable_scopes: VariableScopes,
-    pub(crate) variable_list_scopes: VariableScopes,
 }
 
 impl Everything {
@@ -175,10 +173,7 @@ impl Everything {
         fileset.scan_all()?;
         fileset.finalize();
 
-        let global_scopes = VariableScopes::new("global_var:");
-        let global_list_scopes = VariableScopes::new("global list ");
-        let variable_scopes = VariableScopes::new("var:");
-        let variable_list_scopes = VariableScopes::new("variable list ");
+        let mut variables = Variables::new();
 
         if let Some(block) = config.get_field_block("scope_override") {
             for (key, token) in block.iter_assignments() {
@@ -195,14 +190,15 @@ impl Everything {
                         }
                     }
                 }
-                if let Some(name) = key.strip_prefix("var:") {
-                    variable_scopes.config_override(name.as_str(), scopes);
-                } else if let Some(name) = key.strip_prefix("var_list:") {
-                    variable_list_scopes.config_override(name.as_str(), scopes);
-                } else if let Some(name) = key.strip_prefix("global_var:") {
-                    global_scopes.config_override(name.as_str(), scopes);
-                } else if let Some(name) = key.strip_prefix("global_list:") {
-                    global_list_scopes.config_override(name.as_str(), scopes);
+                for (prefix, kind) in [
+                    ("var:", VarKind::Variable),
+                    ("var_list:", VarKind::List),
+                    ("global_var:", VarKind::GlobalVariable),
+                    ("global_list:", VarKind::GlobalList),
+                ] {
+                    if let Some(name) = key.strip_prefix(prefix) {
+                        variables.config_override(kind, name.as_str(), scopes);
+                    }
                 }
             }
         }
@@ -230,11 +226,7 @@ impl Everything {
             music: Musics::default(),
             coas: Coas::default(),
             history: History::default(),
-            variables: Variables::new(),
-            global_scopes,
-            global_list_scopes,
-            variable_scopes,
-            variable_list_scopes,
+            variables,
         })
     }
 
@@ -394,14 +386,26 @@ impl Everything {
         report_unused_inject_annotations();
     }
 
-    fn validate_all_inner<'a>(&'a self, s: &Scope<'a>) {
-        s.spawn(|_| self.fileset.validate(self));
-        s.spawn(|_| self.defines.validate(self));
+    /// Validate everything that can contain script that sets variables.
+    fn validate_script<'a>(&'a self, s: &Scope<'a>) {
         s.spawn(|_| self.triggers.validate(self));
         s.spawn(|_| self.effects.validate(self));
+        s.spawn(|_| self.on_actions.validate(self));
+        s.spawn(|_| self.events.validate(self));
+        s.spawn(|_| self.history.validate(self));
+        s.spawn(|_| self.coas.validate(self));
+        s.spawn(|_| self.scripted_lists.validate(self));
+        s.spawn(|_| self.scripted_modifiers.validate(self));
+        s.spawn(|_| self.script_values.validate(self));
+        s.spawn(|_| self.music.validate(self));
+        s.spawn(|_| self.database.validate(self));
+    }
+
+    fn validate_non_script<'a>(&'a self, s: &Scope<'a>) {
+        s.spawn(|_| self.fileset.validate(self));
+        s.spawn(|_| self.defines.validate(self));
         s.spawn(|_| self.assets.validate(self));
         s.spawn(|_| self.gui.validate(self));
-        s.spawn(|_| self.on_actions.validate(self));
         s.spawn(|_| self.dds.validate());
         if std::env::var("TIGER_CHECK_MODIFS").is_ok() {
             for line in std::io::stdin().lines().map_while(Result::ok) {
@@ -421,25 +425,48 @@ impl Everything {
                 }
             }
         }
-        s.spawn(|_| self.events.validate(self));
-        s.spawn(|_| self.history.validate(self));
         s.spawn(|_| self.provinces.validate(self));
         s.spawn(|_| self.data_bindings.validate(self));
-        s.spawn(|_| self.coas.validate(self));
-        s.spawn(|_| self.scripted_lists.validate(self));
-        s.spawn(|_| self.scripted_modifiers.validate(self));
-        s.spawn(|_| self.script_values.validate(self));
-        s.spawn(|_| self.music.validate(self));
         s.spawn(|_| StrategicRegion::crosscheck(self));
         s.spawn(|_| BuyPackage::crosscheck(self));
     }
 
+    /// Forget the results of earlier validation, so that everything can be validated again.
+    #[allow(clippy::missing_panics_doc)] // only panics on poisoned mutex
+    fn clear_caches(&self) {
+        self.triggers.clear_caches();
+        self.effects.clear_caches();
+        self.events.clear_caches();
+        self.scripted_lists.clear_caches();
+        self.scripted_modifiers.clear_caches();
+        self.script_values.clear_caches();
+        self.localization.clear_validated();
+        self.warned_defines.write().unwrap().clear();
+    }
+
+    /// Determine the scope types of the values of variables, by validating the script without
+    /// emitting reports. A type can depend on the types of other variables, so repeat this until
+    /// nothing new is learned.
+    fn infer_variable_scopes(&self) {
+        set_muted(true);
+        for _ in 0..MAX_INFERENCE_PASSES {
+            scope(|s| self.validate_script(s));
+            self.clear_caches();
+            if !self.variables.finish_pass() {
+                break;
+            }
+        }
+        set_muted(false);
+    }
+
     pub fn validate_all(&self) {
+        self.infer_variable_scopes();
         scope(|s| {
-            self.validate_all_inner(s);
-            s.spawn(|_| self.database.validate(self));
+            self.validate_script(s);
+            self.validate_non_script(s);
         });
         self.localization.validate_pass2(self);
+        self.variables.report_problems();
     }
 
     pub fn check_rivers(&mut self) {
@@ -535,6 +562,13 @@ impl Everything {
              or with `ScriptValue('...')` in localization",
         );
         self.variables.verify_exists(kind, name, info);
+    }
+
+    /// Like [`Self::verify_variable_exists`], but also warn if the variable, list or map is never set
+    /// on the scope types in `owner`, which are those of the scope object it's read from.
+    pub(crate) fn verify_variable_read(&self, kind: VarKind, name: &Token, owner: Scopes) {
+        self.verify_variable_exists(kind, name);
+        self.variables.record_read(kind, name, owner);
     }
 
     pub(crate) fn verify_exists(&self, itype: Item, token: &Token) {

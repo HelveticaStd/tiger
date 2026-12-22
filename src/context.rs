@@ -10,6 +10,7 @@ use crate::macros::{MACRO_MAP, MacroMapIndex};
 use crate::report::{ErrorKey, ReportBuilderFull, err, untidy, warn};
 use crate::scopes::Scopes;
 use crate::token::{Loc, Token};
+use crate::variables::{VarKind, VarRef};
 
 /// When reporting an unknown scope, list alternative scope names if there are not more than this.
 const MAX_SCOPE_NAME_LIST: usize = 6;
@@ -152,17 +153,8 @@ enum ScopeEntry {
     /// The scope takes its value from a named scope. The `usize` is an index into the `ScopeContext::named` vector.
     Named(usize),
 
-    /// The scope takes its value from a global variable
-    GlobalVar(&'static str, Reason),
-
-    /// The scope takes its value from a global variable list
-    GlobalList(&'static str, Reason),
-
-    /// The scope takes its value from a normal variable
-    Var(&'static str, Reason),
-
-    /// The scope takes its value from a variable list
-    VarList(&'static str, Reason),
+    /// The scope takes its value from a variable or from an entry in a variable list
+    Variable(VarRef, Reason),
 }
 
 /// This enum records the reason why we think a certain scope has the type it does.
@@ -618,10 +610,7 @@ impl ScopeContext {
                     ScopeEntry::Backref(_) => unreachable!(),
                     ScopeEntry::Rootref => self.resolve_root().0,
                     ScopeEntry::Named(idx) => self.resolve_named(idx, data).0,
-                    ScopeEntry::GlobalVar(name, _) => data.global_scopes.scopes(name),
-                    ScopeEntry::GlobalList(name, _) => data.global_list_scopes.scopes(name),
-                    ScopeEntry::Var(name, _) => data.variable_scopes.scopes(name),
-                    ScopeEntry::VarList(name, _) => data.variable_list_scopes.scopes(name),
+                    ScopeEntry::Variable(var, _) => data.variables.scopes(var),
                 })
             }
         } else {
@@ -1015,22 +1004,13 @@ impl ScopeContext {
         *self.scope_stack.last_mut().unwrap() = ScopeEntry::Named(self.local_index(name, token));
     }
 
-    /// Replace the `this` in a temporary scope level with a reference to the global variable `name`.
+    /// Replace the `this` in a temporary scope level with a reference to the variable `var`, or to
+    /// the entries of `var` if it's a variable list.
     ///
-    /// This is used when a scope chain starts with `global_var:name`. The `token` is expected to be the
-    /// `global_var:name` token.
-    pub fn replace_global_variable(&mut self, name: &'static str, token: &Token) {
-        *self.scope_stack.last_mut().unwrap() =
-            ScopeEntry::GlobalVar(name, Reason::VariableReference(token.clone(), "global_var:"));
-    }
-
-    /// Replace the `this` in a temporary scope level with a reference to the variable `name`.
-    ///
-    /// This is used when a scope chain starts with `var:name`. The `token` is expected to be the
-    /// `var:name` token.
-    pub fn replace_variable(&mut self, name: &'static str, token: &Token) {
-        *self.scope_stack.last_mut().unwrap() =
-            ScopeEntry::Var(name, Reason::VariableReference(token.clone(), "var:"));
+    /// The `token` is the one that refers to the variable, such as `var:name`.
+    pub fn replace_variable(&mut self, var: VarRef, token: &Token) {
+        let reason = Reason::VariableReference(token.clone(), var.kind.prefix());
+        *self.scope_stack.last_mut().unwrap() = ScopeEntry::Variable(var, reason);
     }
 
     /// Replace the `this` in a temporary scope level with a reference to the scope type of the
@@ -1045,24 +1025,6 @@ impl ScopeContext {
     pub fn replace_local_list_entry(&mut self, name: &Token) {
         *self.scope_stack.last_mut().unwrap() =
             ScopeEntry::Named(self.local_list_index(name.as_str(), name));
-    }
-
-    /// Replace the `this` in a temporary scope level with a reference to the scope type of the
-    /// global variable list `name`.
-    pub fn replace_global_list_entry(&mut self, name: &Token) {
-        *self.scope_stack.last_mut().unwrap() = ScopeEntry::GlobalList(
-            name.as_str(),
-            Reason::VariableReference(name.clone(), "global list "),
-        );
-    }
-
-    /// Replace the `this` in a temporary scope level with a reference to the scope type of the
-    /// variable list `name`.
-    pub fn replace_variable_list_entry(&mut self, name: &Token) {
-        *self.scope_stack.last_mut().unwrap() = ScopeEntry::VarList(
-            name.as_str(),
-            Reason::VariableReference(name.clone(), "variable list "),
-        );
     }
 
     /// Get the internal index of named scope `name`, either its existing index or a newly created one.
@@ -1251,14 +1213,7 @@ impl ScopeContext {
             ScopeEntry::Rootref => self.resolve_root(),
             ScopeEntry::Named(idx) => self.resolve_named(idx, data),
             ScopeEntry::Backref(_) => unreachable!(),
-            ScopeEntry::GlobalVar(name, ref reason) => (data.global_scopes.scopes(name), reason),
-            ScopeEntry::GlobalList(name, ref reason) => {
-                (data.global_list_scopes.scopes(name), reason)
-            }
-            ScopeEntry::Var(name, ref reason) => (data.variable_scopes.scopes(name), reason),
-            ScopeEntry::VarList(name, ref reason) => {
-                (data.variable_list_scopes.scopes(name), reason)
-            }
+            ScopeEntry::Variable(var, ref reason) => (data.variables.scopes(var), reason),
         }
     }
 
@@ -1318,10 +1273,7 @@ impl ScopeContext {
             ScopeEntry::Backref(_) => unreachable!(),
             ScopeEntry::Rootref => self.resolve_root(),
             ScopeEntry::Named(idx) => self.resolve_named(*idx, data),
-            ScopeEntry::GlobalVar(name, reason) => (data.global_scopes.scopes(name), reason),
-            ScopeEntry::GlobalList(name, reason) => (data.global_list_scopes.scopes(name), reason),
-            ScopeEntry::Var(name, reason) => (data.variable_scopes.scopes(name), reason),
-            ScopeEntry::VarList(name, reason) => (data.variable_list_scopes.scopes(name), reason),
+            ScopeEntry::Variable(var, reason) => (data.variables.scopes(*var), reason),
         }
     }
 
@@ -1350,18 +1302,7 @@ impl ScopeContext {
                     warn(ErrorKey::Scopes).msg(msg).loc(token).loc_msg(r.token(), msg2).push();
                 }
             }
-            ScopeEntry::GlobalVar(name, reason) => {
-                data.global_scopes.expect(name, reason.token(), scopes);
-            }
-            ScopeEntry::GlobalList(name, reason) => {
-                data.global_list_scopes.expect(name, reason.token(), scopes);
-            }
-            ScopeEntry::Var(name, reason) => {
-                data.variable_scopes.expect(name, reason.token(), scopes);
-            }
-            ScopeEntry::VarList(name, reason) => {
-                data.variable_list_scopes.expect(name, reason.token(), scopes);
-            }
+            ScopeEntry::Variable(var, _) => data.variables.expect(*var, reason.token(), scopes),
             _ => unreachable!(),
         }
     }
@@ -1397,18 +1338,7 @@ impl ScopeContext {
                         .push();
                 }
             }
-            ScopeEntry::GlobalVar(name, reason) => {
-                data.global_scopes.expect(name, reason.token(), scopes);
-            }
-            ScopeEntry::GlobalList(name, reason) => {
-                data.global_list_scopes.expect(name, reason.token(), scopes);
-            }
-            ScopeEntry::Var(name, reason) => {
-                data.variable_scopes.expect(name, reason.token(), scopes);
-            }
-            ScopeEntry::VarList(name, reason) => {
-                data.variable_list_scopes.expect(name, reason.token(), scopes);
-            }
+            ScopeEntry::Variable(var, _) => data.variables.expect(*var, reason.token(), scopes),
             _ => unreachable!(),
         }
     }
@@ -1425,11 +1355,7 @@ impl ScopeContext {
                 }
                 ScopeEntry::Named(i) => idx = i,
                 ScopeEntry::Backref(_) => unreachable!(),
-                ScopeEntry::Scope(_, _)
-                | ScopeEntry::GlobalVar(_, _)
-                | ScopeEntry::GlobalList(_, _)
-                | ScopeEntry::Var(_, _)
-                | ScopeEntry::VarList(_, _) => {
+                ScopeEntry::Scope(_, _) | ScopeEntry::Variable(_, _) => {
                     Self::expect_check(&mut self.named[idx], scopes, reason, data);
                     return;
                 }
@@ -1456,11 +1382,7 @@ impl ScopeContext {
                 }
                 ScopeEntry::Named(i) => idx = i,
                 ScopeEntry::Backref(_) => unreachable!(),
-                ScopeEntry::Scope(_, _)
-                | ScopeEntry::GlobalVar(_, _)
-                | ScopeEntry::GlobalList(_, _)
-                | ScopeEntry::Var(_, _)
-                | ScopeEntry::VarList(_, _) => {
+                ScopeEntry::Scope(_, _) | ScopeEntry::Variable(_, _) => {
                     Self::expect_check3(&mut self.named[idx], scopes, reason, key, report, data);
                     return;
                 }
@@ -1469,20 +1391,65 @@ impl ScopeContext {
     }
 
     /// Return true iff `this` in the current scope level ultimately comes from a variable or
-    /// variable list. Their scope types are deduced globally, in an order that depends on
-    /// validation order, so narrowing them from weak evidence makes reports unstable.
+    /// variable list. Their scope types are deduced from all of the script, so they should not be
+    /// narrowed based on weak evidence.
     pub fn is_this_from_variable(&self) -> bool {
-        let mut entry = self.resolve_backrefs(THIS);
+        self.this_variable().is_some()
+    }
+
+    /// If `this` in the current scope level ultimately comes from a variable or variable list,
+    /// return which one.
+    pub fn this_variable(&self) -> Option<VarRef> {
+        self.variable_backref(THIS)
+    }
+
+    #[doc(hidden)]
+    fn variable_backref(&self, back: usize) -> Option<VarRef> {
+        let mut entry = self.resolve_backrefs(back);
         loop {
             match entry {
                 #[allow(clippy::indexing_slicing)] // invariant guarantees no panic
                 ScopeEntry::Named(idx) => entry = &self.named[*idx],
-                ScopeEntry::GlobalVar(_, _)
-                | ScopeEntry::GlobalList(_, _)
-                | ScopeEntry::Var(_, _)
-                | ScopeEntry::VarList(_, _) => return true,
-                _ => return false,
+                ScopeEntry::Variable(var, _) => return Some(*var),
+                _ => return None,
             }
+        }
+    }
+
+    /// Return a reference to the variable `name` on the current `this`.
+    pub fn variable_ref(&self, kind: VarKind, name: &'static str, data: &Everything) -> VarRef {
+        VarRef::new(kind, name, self.variable_owner(data))
+    }
+
+    /// Return the possible scope types of `this`, for the purpose of tracking which scope types a
+    /// variable is set on or read from. Return `Scopes::all()` if there's no reliable information.
+    pub fn variable_owner(&self, data: &Everything) -> Scopes {
+        self.variable_owner_backref(THIS, data)
+    }
+
+    /// Like [`Self::variable_owner()`], but for the scope level that surrounds the current one.
+    /// It's for iterators over a variable list or map, which is looked up in the surrounding scope.
+    pub fn variable_owner_prev(&self, data: &Everything) -> Scopes {
+        if self.scope_stack.len() < PREV {
+            return Scopes::all();
+        }
+        self.variable_owner_backref(PREV, data)
+    }
+
+    #[doc(hidden)]
+    fn variable_owner_backref(&self, back: usize, data: &Everything) -> Scopes {
+        let scopes = if let Some(var) = self.variable_backref(back) {
+            data.variables.scopes_from_sets(var)
+        } else {
+            let (scopes, reason) = self.scopes_reason_backref(back, data);
+            // This is from a variable in a different scope context, and it may have been deduced
+            // from how the variable is used. That's not reliable enough.
+            if matches!(reason, Reason::VariableReference(_, _)) { Scopes::all() } else { scopes }
+        };
+        if self.no_warn || scopes.is_empty() || scopes.contains(Scopes::None) {
+            Scopes::all()
+        } else {
+            scopes
         }
     }
 
@@ -1499,11 +1466,9 @@ impl ScopeContext {
             ScopeEntry::Backref(_) => unreachable!(),
             ScopeEntry::Rootref => Self::expect_check(&mut self.root, scopes, reason, data),
             &mut ScopeEntry::Named(idx) => self.expect_named(idx, scopes, reason, data),
-            ScopeEntry::Scope(_, _)
-            | ScopeEntry::GlobalVar(_, _)
-            | ScopeEntry::GlobalList(_, _)
-            | ScopeEntry::Var(_, _)
-            | ScopeEntry::VarList(_, _) => Self::expect_check(this, scopes, reason, data),
+            ScopeEntry::Scope(_, _) | ScopeEntry::Variable(_, _) => {
+                Self::expect_check(this, scopes, reason, data);
+            }
         }
     }
 
@@ -1526,19 +1491,15 @@ impl ScopeContext {
         }
         let this = self.resolve_backrefs_mut(back);
         match this {
-            ScopeEntry::Scope(_, _) => Self::expect_check3(this, scopes, reason, key, report, data),
+            ScopeEntry::Scope(_, _) | ScopeEntry::Variable(_, _) => {
+                Self::expect_check3(this, scopes, reason, key, report, data);
+            }
             ScopeEntry::Backref(_) => unreachable!(),
             ScopeEntry::Rootref => {
                 Self::expect_check3(&mut self.root, scopes, reason, key, report, data);
             }
             &mut ScopeEntry::Named(idx) => {
                 self.expect_named3(idx, scopes, reason, key, report, data);
-            }
-            ScopeEntry::GlobalVar(_, _)
-            | ScopeEntry::GlobalList(_, _)
-            | ScopeEntry::Var(_, _)
-            | ScopeEntry::VarList(_, _) => {
-                Self::expect_check3(this, scopes, reason, key, report, data);
             }
         }
     }

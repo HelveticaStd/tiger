@@ -28,7 +28,7 @@ use crate::validate::{
     validate_inside_iterator, validate_iterator_fields,
 };
 use crate::validator::Validator;
-use crate::variables::VarKind;
+use crate::variables::{VarKind, VarRef};
 
 /// Look up a trigger token that evaluates to a trigger value.
 ///
@@ -808,7 +808,7 @@ fn match_trigger_bv(
                             } else {
                                 VarKind::Variable
                             };
-                            data.verify_variable_exists(kind, &name);
+                            data.verify_variable_read(kind, &name, sc.variable_owner(data));
                         }
                     } else if token.starts_with("flag:") {
                         // exists = flag:$REASON$ is used in vanilla just to shut up their error.log,
@@ -863,14 +863,15 @@ fn match_trigger_bv(
                     if let Some(name) = &name {
                         data.verify_variable_exists(VarKind::GlobalList, name);
                     }
+                    let var =
+                        name.as_ref().map(|n| VarRef::global(VarKind::GlobalList, n.as_str()));
                     for value in vd.multi_field_value("target") {
-                        let target_scopes = name.as_ref().map_or(Scopes::all_but_none(), |name| {
-                            data.global_list_scopes.scopes(name.as_str())
-                        });
+                        let target_scopes =
+                            var.map_or(Scopes::all_but_none(), |var| data.variables.scopes(var));
                         let outscopes =
                             validate_target_ok_this_weak(value, data, sc, target_scopes);
-                        if let Some(ref name) = name {
-                            data.global_list_scopes.expect(name.as_str(), name, outscopes);
+                        if let (Some(var), Some(name)) = (var, &name) {
+                            data.variables.expect(var, name, outscopes);
                         }
                     }
                 }
@@ -882,16 +883,17 @@ fn match_trigger_bv(
                     vd.req_field("target");
                     let name = vd.field_value("name").cloned();
                     if let Some(name) = &name {
-                        data.verify_variable_exists(VarKind::List, name);
+                        data.verify_variable_read(VarKind::List, name, sc.variable_owner(data));
                     }
+                    let var =
+                        name.as_ref().map(|n| sc.variable_ref(VarKind::List, n.as_str(), data));
                     for value in vd.multi_field_value("target") {
-                        let target_scopes = name.as_ref().map_or(Scopes::all_but_none(), |name| {
-                            data.variable_list_scopes.scopes(name.as_str())
-                        });
+                        let target_scopes =
+                            var.map_or(Scopes::all_but_none(), |var| data.variables.scopes(var));
                         let outscopes =
                             validate_target_ok_this_weak(value, data, sc, target_scopes);
-                        if let Some(ref name) = name {
-                            data.variable_list_scopes.expect(name.as_str(), name, outscopes);
+                        if let (Some(var), Some(name)) = (var, &name) {
+                            data.variables.expect(var, name, outscopes);
                         }
                     }
                 }
@@ -1094,7 +1096,7 @@ fn match_trigger_bv(
         Trigger::Variable(kind) => {
             if let Some(token) = bv.expect_value() {
                 validate_identifier(token, &kind.to_string(), Severity::Error);
-                data.verify_variable_exists(*kind, token);
+                data.verify_variable_read(*kind, token, sc.variable_owner(data));
             }
         }
         Trigger::Removed(msg, info) => {
@@ -1136,20 +1138,31 @@ pub fn validate_target_ok_this(
     sc: &mut ScopeContext,
     outscopes: Scopes,
 ) -> Scopes {
-    validate_target_internal(token, data, sc, outscopes, true)
+    validate_target_internal(token, data, sc, outscopes, true).0
 }
 
 /// Like [`validate_target_ok_this`], but never narrows the target's source to `outscopes`.
 ///
 /// Use it when `outscopes` is itself only a deduction, such as the scope types of a variable.
-/// Variable scope types are deduced globally in an order that depends on validation order, so
-/// narrowing from them makes reports unstable and spreads wrong deductions.
+/// Variable scope types are deduced from all of the script, so narrowing from them would spread
+/// wrong deductions.
 pub fn validate_target_ok_this_weak(
     token: &Token,
     data: &Everything,
     sc: &mut ScopeContext,
     outscopes: Scopes,
 ) -> Scopes {
+    validate_target_internal(token, data, sc, outscopes, false).0
+}
+
+/// Like [`validate_target_ok_this_weak`], but if the target resolves to the value of a variable or
+/// to an entry in a variable list, then also return which one.
+pub fn validate_target_source(
+    token: &Token,
+    data: &Everything,
+    sc: &mut ScopeContext,
+    outscopes: Scopes,
+) -> (Scopes, Option<VarRef>) {
     validate_target_internal(token, data, sc, outscopes, false)
 }
 
@@ -1162,13 +1175,13 @@ fn validate_target_internal(
     sc: &mut ScopeContext,
     outscopes: Scopes,
     narrow: bool,
-) -> Scopes {
+) -> (Scopes, Option<VarRef>) {
     if token.is_number() {
         if !outscopes.intersects(Scopes::Value | Scopes::None) {
             let msg = format!("expected {outscopes}");
             warn(ErrorKey::Scopes).msg(msg).loc(token).push();
         }
-        return Scopes::Value;
+        return (Scopes::Value, None);
     }
     let part_vec = partition(token);
     sc.open_builder();
@@ -1197,7 +1210,7 @@ fn validate_target_internal(
                     }
                     if !validate_prefix(part_flags, part, &prefix, &arg, data, sc) {
                         sc.close();
-                        return Scopes::all();
+                        return (Scopes::all(), None);
                     }
                     if is_event_id {
                         break; // force last part
@@ -1223,7 +1236,7 @@ fn validate_target_internal(
                         let msg = format!("`{part}` should be the last part");
                         warn(ErrorKey::Validation).msg(msg).loc(part).push();
                         sc.close();
-                        return Scopes::all();
+                        return (Scopes::all(), None);
                     }
                     validate_inscopes(part_flags, part, inscopes, sc, data);
                     sc.replace(Scopes::Value, part.clone());
@@ -1240,7 +1253,7 @@ fn validate_target_internal(
                     let msg = format!("unknown token `{part}`");
                     err(ErrorKey::UnknownField).msg(msg).opt_info(opt_info).loc(part).push();
                     sc.close();
-                    return Scopes::all();
+                    return (Scopes::all(), None);
                 }
             }
         }
@@ -1263,8 +1276,9 @@ fn validate_target_internal(
         // target is set, so it's no evidence that it always is.
         sc.expect(outscopes, &Reason::Token(token.clone()), data);
     }
+    let source = sc.this_variable();
     sc.close();
-    final_scopes
+    (final_scopes, source)
 }
 
 /// Just like [`validate_target_ok_this`], but warns if the target is a literal `this` because that
@@ -1543,10 +1557,11 @@ pub fn validate_argument_scope(
         sc.replace_local_variable(arg.as_str(), part);
     } else if func.lowercase_is("global_var") {
         data.verify_variable_exists(VarKind::GlobalVariable, arg);
-        sc.replace_global_variable(arg.as_str(), part);
+        sc.replace_variable(VarRef::global(VarKind::GlobalVariable, arg.as_str()), part);
     } else if func.lowercase_is("var") {
-        data.verify_variable_exists(VarKind::Variable, arg);
-        sc.replace_variable(arg.as_str(), part);
+        let var = sc.variable_ref(VarKind::Variable, arg.as_str(), data);
+        data.verify_variable_read(VarKind::Variable, arg, var.owner);
+        sc.replace_variable(var, part);
     } else {
         sc.replace(outscopes, part.clone());
     }

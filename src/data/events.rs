@@ -78,6 +78,19 @@ impl Events {
         }
     }
 
+    /// Forget the results of earlier validation.
+    pub fn clear_caches(&self) {
+        for item in self.events.values() {
+            item.visited.lock().unwrap().clear();
+        }
+        for item in self.triggers.values() {
+            item.clear_cache();
+        }
+        for item in self.effects.values() {
+            item.clear_cache();
+        }
+    }
+
     fn get_event<'a>(&'a self, key: &'a str) -> Option<&'a Event> {
         if let Some((namespace, id)) = key.split_once('.')
             && let Ok(id) = u16::from_str(id)

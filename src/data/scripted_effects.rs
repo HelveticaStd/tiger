@@ -82,6 +82,13 @@ impl Effects {
             item.validate(data);
         }
     }
+
+    /// Forget the results of earlier validation.
+    pub fn clear_caches(&self) {
+        for item in self.effects.values() {
+            item.clear_cache();
+        }
+    }
 }
 
 impl FileHandler<Block> for Effects {
@@ -136,6 +143,10 @@ pub struct Effect {
 impl Effect {
     pub fn new(key: Token, block: Block, scope_override: Option<Scopes>) -> Self {
         Self { key, block, cache: MacroCache::default(), scope_override }
+    }
+
+    pub fn clear_cache(&self) {
+        self.cache.clear();
     }
 
     pub fn validate(&self, data: &Everything) {

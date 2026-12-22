@@ -71,6 +71,10 @@ impl<T> MacroCache<T> {
         let key = MacroKey::new(key.loc, args, tooltipped, negated);
         self.cache.write().unwrap().insert(key, value);
     }
+
+    pub fn clear(&self) {
+        self.cache.write().unwrap().clear();
+    }
 }
 
 impl<T> Default for MacroCache<T> {

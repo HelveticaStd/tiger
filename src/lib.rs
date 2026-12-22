@@ -55,5 +55,4 @@ mod trigger;
 mod util;
 mod validate;
 mod validator;
-mod variable_scopes;
 mod variables;

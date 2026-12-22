@@ -52,6 +52,13 @@ impl ScriptedModifiers {
         }
     }
 
+    /// Forget the results of earlier validation.
+    pub fn clear_caches(&self) {
+        for item in self.scripted_modifiers.values() {
+            item.cache.clear();
+        }
+    }
+
     pub fn exists(&self, key: &str) -> bool {
         self.scripted_modifiers.contains_key(key)
     }
