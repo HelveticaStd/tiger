@@ -1,9 +1,12 @@
 # ![Tiger Banner](banner.png)
 
-[![GitHub Release](https://img.shields.io/github/v/release/amtep/tiger)](https://github.com/amtep/tiger/releases)
-[![GitHub License](https://img.shields.io/github/license/amtep/tiger)](https://github.com/amtep/tiger/blob/main/LICENSE)
+[![GitHub Release](https://img.shields.io/github/v/release/HelveticaStd/tiger)](https://github.com/HelveticaStd/tiger/releases)
+[![GitHub License](https://img.shields.io/github/license/HelveticaStd/tiger)](https://github.com/HelveticaStd/tiger/blob/main/LICENSE)
 [![tiger-lib docs.rs](https://img.shields.io/docsrs/tiger-lib?label=tiger-lib%20docs)](https://docs.rs/tiger-lib/latest/tiger_lib/)
-[![Discord](https://img.shields.io/discord/1137432658067062784?logo=discord&label=discord&labelColor=1137432658067062784&color=royalblue)](https://discord.gg/3uQVCJ8uVf)
+[![Discord](https://img.shields.io/discord/1075639103921590312?logo=discord&label=discord&labelColor=1075639103921590312&color=royalblue)](https://discord.gg/mEH7XasVJ5)
+
+> [!NOTE]
+> This is an opinionated fork of [tiger](https://github.com/amtep/tiger), maintained for use in development of [Better Politics Mod](https://github.com/Better-Politics-Mod/Better-Politics-Mod-Vic-3) (BPM).
 
 Tiger pounces on bugs. Checks Victoria 3 user mod files for mistakes and warns about them. For example: missing localizations, or using a state trigger on a country.
 
@@ -29,7 +32,7 @@ Tiger can also be configured to validate submods, by loading the parent mods fir
 
 ### How to use
 
-Download a release package from [GitHub](https://github.com/amtep/tiger/releases). Unpack it somewhere.
+Download a release package from [GitHub](https://github.com/HelveticaStd/tiger/releases). Unpack it somewhere.
 
 On Windows, if everything works out, you can then just double-click on `vic3-tiger-auto` and it will try its best.
 
@@ -56,7 +59,7 @@ There is a sample [`vic3-tiger.conf`](vic3-tiger.conf) file in the release, with
 
 ### How to build
 
-If you want to build it yourself, you will have to [install the Rust programming language](https://www.rust-lang.org/tools/install). You can either get the source archive from one of the releases (preferably the [latest](https://github.com/amtep/tiger/releases/latest)) or clone the git repository.
+If you want to build it yourself, you will have to [install the Rust programming language](https://www.rust-lang.org/tools/install). You can either get the source archive from one of the releases (preferably the [latest](https://github.com/HelveticaStd/tiger/releases/latest)) or clone the git repository.
 
 To build and run the tool, add any options and the modpath after the `--` as shown below:
 
@@ -118,29 +121,6 @@ The various path options are only needed if Tiger can't find the paths on its ow
   -h, --help                 Print help
   -V, --version              Print version
 ```
-
-## Contributions
-
-I welcome contributions and collaborations! Some forms that contributions can take:
-
-- Suggestions and ideas about what things tiger should check
-- Telling me which of the output messages are confusing or hard to understand
-- Reporting cases where tiger complains about a problem that's not real (false positives)
-- Filing an issue on GitHub about a problem you have, or sending me email directly
-- Starting up the game to verify something that's marked "TODO: verify" in the code
-
-Contributions in the form of code are also welcome. They should be made as GitHub pull requests, and you should read and understand the project's copyright license before doing so. It may help to file a GitHub issue before starting to code, though, since I may prefer to solve the problem in a different way.
-
-Some ideas for code contributions:
-
-- Adding a new check and its error report
-- Adding a validator for a new item type
-- Updating a validator to a new game version
-- Solving one of the hundreds of TODO comments in the code
-- Solving one of the issues marked in the [TODO](https://github.com/amtep/tiger/wiki/Todo) or [IDEAS](https://github.com/amtep/tiger/wiki/Ideas) wiki pages
-- Speed or memory use improvements; opportunities are all over the place
-
-See [DEVELOPMENT.md](DEVELOPMENT.md) for tips and the [CODING](https://github.com/amtep/tiger/wiki/Overview-for-coders) wiki page for an overview of the code and coding style.
 
 ### License
 
