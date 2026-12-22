@@ -53,7 +53,7 @@ const TRIGGER: &[(Scopes, &str, Trigger)] = &[
         Scopes::Character.union(Scopes::InterestGroup).union(Scopes::PoliticalMovement),
         "amendment_stance",
         Block(&[
-            ("amendment", Scope(Scopes::Amendment)),
+            ("amendment", Scope(Scopes::AmendmentType)),
             ("value", CompareChoiceOrNumber(APPROVALS)),
         ]),
     ),
