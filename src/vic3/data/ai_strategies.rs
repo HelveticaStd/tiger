@@ -3,13 +3,13 @@ use crate::context::ScopeContext;
 use crate::db::{Db, DbKind};
 use crate::everything::Everything;
 use crate::item::{Item, ItemLoader};
-use crate::report::{ErrorKey, warn};
+use crate::report::{ErrorKey, err, warn};
 use crate::scopes::Scopes;
 use crate::script_value::validate_script_value;
 use crate::token::Token;
 use crate::tooltipped::Tooltipped;
 use crate::validator::Validator;
-use crate::vic3::tables::misc::TREATY_ARTICLE_CATEGORIES;
+use crate::vic3::tables::misc::{TREATY_ARTICLE_CATEGORIES, WAR_GOAL_KINDS};
 
 #[derive(Clone, Debug)]
 pub struct AiStrategy {}
@@ -204,6 +204,11 @@ impl DbKind for AiStrategy {
         vd.field_validated_key_block("goods_stances", validate_goods_stances);
 
         vd.field_script_value_no_breakdown_rooted("colonial_interest_ratio", Scopes::Country);
+        vd.field_trigger_builder("will_incorporate_state", Tooltipped::No, |key| {
+            let mut sc = ScopeContext::new(Scopes::Country, key);
+            sc.define_name("target_state", Scopes::State, key);
+            sc
+        });
         vd.field_validated_block("liberate_country_scores", validate_liberate_country_scores);
         vd.field_script_value_no_breakdown_builder("strategic_region_scores", |key| {
             let mut sc = ScopeContext::new(Scopes::Country, key);
@@ -305,13 +310,20 @@ fn validate_treaty_category_scores(_key: &Token, block: &Block, data: &Everythin
     vd.field_script_value_rooted("none", Scopes::Country);
 }
 
+fn validate_wargoal_kind(kind: &Token) {
+    if !WAR_GOAL_KINDS.contains(&kind.as_str()) {
+        let msg = format!("unknown war goal kind `{kind}`");
+        let info = format!("expected one of {}", WAR_GOAL_KINDS.join(", "));
+        err(ErrorKey::Choice).msg(msg).info(info).loc(kind).push();
+    }
+}
 fn validate_wargoal_scores(key: &Token, block: &Block, data: &Everything) {
     let mut vd = Validator::new(block, data);
     let mut sc = ScopeContext::new(Scopes::Country, key);
     sc.define_name("target_country", Scopes::Country, key);
     sc.define_name("target_state", Scopes::State, key); // might not be set
     vd.unknown_fields(|key, bv| {
-        data.verify_exists(Item::WarGoalType, key);
+        validate_wargoal_kind(key);
         validate_script_value(bv, data, &mut sc);
     });
 }
@@ -319,7 +331,7 @@ fn validate_wargoal_scores(key: &Token, block: &Block, data: &Everything) {
 fn validate_wargoal_weights(_key: &Token, block: &Block, data: &Everything) {
     let mut vd = Validator::new(block, data);
     vd.unknown_value_fields(|key, token| {
-        data.verify_exists(Item::WarGoalType, key);
+        validate_wargoal_kind(key);
         token.expect_number();
     });
 }
@@ -361,6 +373,11 @@ fn validate_strait_scores(_key: &Token, block: &Block, data: &Everything) {
     });
     vd.field_validated_block("toll_rate_scores", |block, data| {
         let mut vd = Validator::new(block, data);
+        let sc_builder = |key: &Token| {
+            let mut sc = sc_builder(key);
+            sc.define_name("toll_income_per_percent", Scopes::Value, key);
+            sc
+        };
         vd.field_script_value_no_breakdown_builder("no_tolls", sc_builder);
         vd.field_script_value_no_breakdown_builder("low_tolls", sc_builder);
         vd.field_script_value_no_breakdown_builder("medium_tolls", sc_builder);

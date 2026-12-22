@@ -209,6 +209,7 @@ const SCOPE_EFFECT: &[(Scopes, &str, Effect)] = &[
     (Scopes::None, "clear_variable_list", Variable(VarKind::List)),
     (Scopes::None, "clear_variable_map", Variable(VarKind::Map)),
     (Scopes::Country, "complete_objective_subgoal", Item(Item::ObjectiveSubgoal)),
+    (Scopes::Country, "conclude_journal_entry", Vb(validate_conclude_journal_entry)),
     (Scopes::State, "convert_population", TargetValue("target", Scopes::Religion, "value")),
     (Scopes::Country, "copy_laws", Scope(Scopes::Country)),
     (Scopes::Country, "create_bidirectional_truce", Vb(validate_create_truce)),

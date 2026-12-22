@@ -487,6 +487,7 @@ const SCOPE_PREFIX: &[(Scopes, &str, Scopes, ArgumentValue)] = {
     &[
         (Scopes::Country, "active_law", Scopes::Law, Item(Item::LawGroup)),
         (Scopes::Country, "ai_army_comparison", Scopes::Value, Scope(Scopes::Country)),
+        (Scopes::Country, "ai_become_subject_value", Scopes::Value, Scope(Scopes::Country)),
         (Scopes::StrategicRegion, "ai_colonization_value", Scopes::Value, Scope(Scopes::Country)),
         (Scopes::Country, "ai_gdp_comparison", Scopes::Value, Scope(Scopes::Country)),
         (Scopes::Country, "ai_ideological_opinion", Scopes::Value, Scope(Scopes::Country)),

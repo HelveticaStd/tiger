@@ -103,6 +103,9 @@ impl DbKind for BuildingType {
         let mut building_sc = ScopeContext::new(Scopes::Building, key);
         let mut state_sc = ScopeContext::new(Scopes::State, key);
         state_sc.define_name("num_levels", Scopes::Value, key);
+        let mut investor_sc = ScopeContext::new(Scopes::State, key);
+        investor_sc.define_name("num_levels", Scopes::Value, key);
+        investor_sc.define_name("investor_country", Scopes::Country, key);
 
         maybe_warn_modifiable_capitalization(key);
 
@@ -151,8 +154,10 @@ impl DbKind for BuildingType {
         vd.field_trigger("potential", Tooltipped::No, &mut state_sc);
         vd.field_trigger("possible", Tooltipped::No, &mut state_sc);
         vd.field_trigger("can_build", Tooltipped::Yes, &mut state_sc);
-        vd.field_trigger("can_build_government", Tooltipped::Yes, &mut state_sc);
-        vd.field_trigger("can_build_private", Tooltipped::Yes, &mut state_sc);
+        vd.field_trigger("can_build_government", Tooltipped::Yes, &mut investor_sc);
+        vd.field_trigger("can_build_private", Tooltipped::Yes, &mut investor_sc);
+        // undocumented. The scope type is deduced from its use in vanilla.
+        vd.field_trigger("can_downsize", Tooltipped::Yes, &mut state_sc);
         vd.field_trigger_rooted("can_have_country_monopoly", Tooltipped::Yes, Scopes::Country);
 
         vd.field_integer("construction_points");

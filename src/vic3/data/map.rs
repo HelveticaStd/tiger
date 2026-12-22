@@ -52,10 +52,11 @@ inventory::submit! {
     ItemLoader::Normal(Item::MapMode, MapMode::add)
 }
 
-// LAST UPDATED VIC3 VERSION 1.8.1
+// LAST UPDATED VIC3 VERSION 1.15.3
 // Taken from gfx/map/map_modes/map_modes.txt
 const MAP_PAINTING_MODES: &[&str] = &[
     "clout_nationally",
+    "cold_effect",
     "colonizable_provinces",
     "countries",
     "country_attitude",
@@ -73,13 +74,17 @@ const MAP_PAINTING_MODES: &[&str] = &[
     "goods_production",
     "harvest_conditions",
     "ig_strength",
+    "journal_entry_map_data",
+    "journal_entry_map_data_second",
     "literacy",
     "loyalists",
     "market_access",
     "market_areas",
     "mass_migration_pull",
+    "max_cold_effect",
     "migration",
     "migration_pull",
+    "min_cold_effect",
     "none",
     "obstinance",
     "player_alliances",
@@ -99,7 +104,9 @@ const MAP_PAINTING_MODES: &[&str] = &[
     "religion_population",
     "standard_of_living",
     "state_gradient",
+    "state_infamy",
     "state_mass_migration_pull",
+    "state_value",
     "states",
     "strategic_regions",
     "technology_progress",

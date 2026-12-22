@@ -150,6 +150,60 @@ pub const TREATY_ARTICLE_CATEGORIES: &[&str] = &[
 ];
 
 // LAST UPDATED VIC3 VERSION 1.15
+// From common/war_goal_types/war_goal_types.md and the kinds used in common/war_goal_types/
+pub const WAR_GOAL_KINDS: &[&str] = &[
+    "annex_country",
+    "ban_slavery",
+    "break_enforced_treaties", // undocumented
+    "colonization_rights",
+    "conquer_state",
+    "contain_threat",
+    "custom",
+    "demand_no_strait_closure", // undocumented
+    "demand_no_tolls",          // undocumented
+    "demand_strait_access",     // undocumented
+    "demand_toll_exemption",    // undocumented
+    "enforce_treaty_article",
+    "force_nationalization",
+    "foreign_investment_rights",
+    "humiliation",
+    "increase_autonomy",
+    "independence",
+    "join_power_bloc",
+    "leave_power_bloc",
+    "liberate_country",
+    "liberate_subject",
+    "make_subject",
+    "open_market",
+    "reduce_autonomy",
+    "regime_change",
+    "release_as_subject",
+    "return_state",
+    "revoke_all_claims",
+    "revoke_claim",
+    "secession",
+    "take_treaty_port",
+    "transfer_subject",
+    "unification",
+    "unification_leadership",
+];
+
+// LAST UPDATED VIC3 VERSION 1.15.3
+// From common/war_goal_types/war_goal_types.md and the types used in common/war_goal_types/
+pub const CONTESTION_TYPES: &[&str] = &[
+    "control_target_state",
+    "control_target_country_capital",
+    "control_any_target_country_state",
+    "control_any_target_incorporated_state",
+    "control_half_target_country_states", // undocumented
+    "control_own_state",
+    "control_own_capital",
+    "control_all_own_states",
+    "control_all_target_country_claims",
+    "control_any_releasable_state",
+];
+
+// LAST UPDATED VIC3 VERSION 1.15
 pub const CHARACTER_ARCHETYPES: &[&str] = &[
     "politician",
     "general",
@@ -160,6 +214,7 @@ pub const CHARACTER_ARCHETYPES: &[&str] = &[
     "heir",
     "magnate",
     "favorite",
+    "other",
 ];
 
 // LAST UPDATED VIC3 VERSION 1.7.1

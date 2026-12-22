@@ -1361,7 +1361,8 @@ const MODIF_FLOW_TABLE: &[(ModifKinds, ModifKinds)] = &[
             // From Building
             .union(ModifKinds::Goods)
             // From MilitaryFormation
-            .union(ModifKinds::Unit),
+            .union(ModifKinds::Unit)
+            .union(ModifKinds::Ship),
         // Confirmed, not Characters
     ),
     (
@@ -1374,7 +1375,8 @@ const MODIF_FLOW_TABLE: &[(ModifKinds, ModifKinds)] = &[
             // From Building
             .union(ModifKinds::Goods)
             // From Battle
-            .union(ModifKinds::UnitCombat),
+            .union(ModifKinds::UnitCombat)
+            .union(ModifKinds::Ship),
         // Confirmed, not interest group
     ),
     (
@@ -1405,7 +1407,9 @@ const MODIF_FLOW_TABLE: &[(ModifKinds, ModifKinds)] = &[
         ModifKinds::MilitaryFormation
             // Direct nodes
             .union(ModifKinds::Unit)
-            .union(ModifKinds::Character),
+            .union(ModifKinds::Character)
+            // For example from `command_modifier` in character traits
+            .union(ModifKinds::Ship),
         // Confirmed, not Battle
     ),
     (ModifKinds::PowerBloc, ModifKinds::PowerBloc),

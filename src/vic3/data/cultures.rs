@@ -79,6 +79,7 @@ impl DbKind for Culture {
 
         vd.field_value("name_format"); // valid values not known
         vd.field_numeric("assimilation_rate");
+        vd.field_item("seal_and_signature_texture", Item::File);
     }
 }
 

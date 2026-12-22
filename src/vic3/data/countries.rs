@@ -44,6 +44,7 @@ impl DbKind for Country {
         vd.field_item("capital", Item::StateRegion);
         vd.field_bool("is_named_from_capital");
         vd.field_bool("dynamic_country_definition");
+        vd.field_item("seal_and_signature_texture", Item::File); // undocumented
 
         // The regnal number that the next ruler of each first name is given
         vd.field_validated_block("regnal_numbers", |block, data| {
@@ -198,6 +199,11 @@ impl DbKind for CountryFormation {
         vd.field_integer("max_num_formation_candidates");
         vd.field_trigger_rooted("can_be_formation_candidate", Tooltipped::No, Scopes::Country);
         vd.field_trigger_rooted("can_be_unification_target", Tooltipped::Yes, Scopes::Country);
+        vd.field_trigger_rooted(
+            "should_target_state_in_unification_play",
+            Tooltipped::No,
+            Scopes::State,
+        );
         vd.field_trigger_rooted("potential", Tooltipped::No, Scopes::Country);
     }
 }

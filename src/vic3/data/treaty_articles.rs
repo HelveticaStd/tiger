@@ -10,6 +10,7 @@ use crate::token::Token;
 use crate::tooltipped::Tooltipped;
 use crate::validator::Validator;
 use crate::vic3::modif::ModifKinds;
+use crate::vic3::tables::misc::CONTESTION_TYPES;
 
 #[derive(Clone, Debug)]
 pub struct TreatyArticle {}
@@ -116,6 +117,7 @@ impl DbKind for TreatyArticle {
             "law_type",
             "country",
             "ship",
+            "text", // undocumented
         ];
         vd.field_list_choice("required_inputs", required_inputs);
 
@@ -213,18 +215,18 @@ impl DbKind for TreatyArticle {
         vd.multi_field_validated_block("requirement_to_maintain", |block, data| {
             let mut vd = Validator::new(block, data);
             vd.field_trigger_builder("trigger", Tooltipped::Yes, |key| {
-                build_article_treaty_sc(key, is_directed)
+                build_ratify_sc(key, is_directed)
             });
             vd.field_trigger_builder("show_about_to_break_warning", Tooltipped::No, |key| {
-                build_article_treaty_sc(key, is_directed)
+                build_ratify_sc(key, is_directed)
             });
         });
         vd.field_trigger_builder("can_ratify", Tooltipped::Yes, |key| {
-            build_article_treaty_sc(key, is_directed)
+            build_ratify_sc(key, is_directed)
         });
         // Like can_ratify, but only checked on the full treaty when it is proposed or answered
         vd.field_trigger_builder("can_propose", Tooltipped::Yes, |key| {
-            build_article_treaty_sc(key, is_directed)
+            build_ratify_sc(key, is_directed)
         });
 
         for active in &["on_entry_into_force", "on_enforced"] {
@@ -274,19 +276,12 @@ impl DbKind for TreatyArticle {
         vd.field_validated_block("wargoal", |block, data| {
             let mut vd = Validator::new(block, data);
             vd.field_integer("execution_priority");
-            let contestion_types = &[
-                "control_target_state",
-                "control_target_country_capital",
-                "control_any_target_country_state",
-                "control_own_state",
-                "control_own_capital",
-                "control_all_own_states",
-                "control_all_target_country_claims",
-                "control_any_target_incorporated_state",
-            ];
-            vd.field_choice("contestion_type", contestion_types);
+            vd.field_choice("contestion_type", CONTESTION_TYPES);
 
-            for script_value in &["maneuvers", "infamy"] {
+            // The last three are undocumented
+            for script_value in
+                &["maneuvers", "infamy", "infamy_severity", "infamy_min", "infamy_max"]
+            {
                 vd.field_script_value_builder(script_value, |key| {
                     let mut sc = ScopeContext::new(Scopes::Country, key);
                     sc.define_name("target_country", Scopes::Country, key);
@@ -342,7 +337,11 @@ fn build_input_sc(key: &Token, input: &Token) -> ScopeContext {
 }
 
 fn build_article_sc(key: &Token, is_directed: bool) -> ScopeContext {
-    let mut sc = ScopeContext::new(Scopes::Country, key);
+    build_rooted_article_sc(Scopes::Country, key, is_directed)
+}
+
+fn build_rooted_article_sc(root: Scopes, key: &Token, is_directed: bool) -> ScopeContext {
+    let mut sc = ScopeContext::new(root, key);
     sc.define_name("article", Scopes::TreatyArticle, key);
 
     if is_directed {
@@ -357,6 +356,13 @@ fn build_article_sc(key: &Token, is_directed: bool) -> ScopeContext {
 
 fn build_article_treaty_sc(key: &Token, is_directed: bool) -> ScopeContext {
     let mut sc = build_article_sc(key, is_directed);
+    sc.define_name("treaty", Scopes::Treaty, key);
+    sc
+}
+
+/// For the triggers that check the article as part of a treaty. Their root is the article itself.
+fn build_ratify_sc(key: &Token, is_directed: bool) -> ScopeContext {
+    let mut sc = build_rooted_article_sc(Scopes::TreatyArticle, key, is_directed);
     sc.define_name("treaty", Scopes::Treaty, key);
     sc
 }
@@ -379,7 +385,7 @@ fn validate_ai(block: &Block, data: &Everything, required_inputs: &[Token], is_d
         }
     }
 
-    vd.field_list_choice("article_ai_usage", &["offer", "request"]);
+    vd.field_list_choice("article_ai_usage", &["offer", "request", "none"]);
     let categories = &[
         "economy",
         "trade",

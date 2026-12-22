@@ -36,5 +36,15 @@ impl DbKind for StateTrait {
             let vd = Validator::new(block, data);
             validate_modifs(block, data, ModifKinds::State, vd);
         });
+
+        // Applies once the listed technologies are researched
+        vd.multi_field_validated_block("technology_modifier", |block, data| {
+            let mut vd = Validator::new(block, data);
+            vd.field_list_items("technologies", Item::Technology);
+            vd.multi_field_validated_block("modifier", |block, data| {
+                let vd = Validator::new(block, data);
+                validate_modifs(block, data, ModifKinds::State, vd);
+            });
+        });
     }
 }

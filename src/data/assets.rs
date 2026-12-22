@@ -355,6 +355,7 @@ impl Asset {
         });
         vd.multi_field_validated_block("attach", |block, data| {
             let mut vd = Validator::new(block, data);
+            vd.field_value("name");
             vd.unknown_value_fields(|_, token| {
                 // TODO: what are the keys here?
                 data.verify_exists(Item::Asset, token);
@@ -423,7 +424,7 @@ fn validate_event(block: &Block, data: &Everything) {
     vd.field_bool("keep_entity");
     vd.field_bool("trigger_once");
     vd.field_bool("use_parent_nodes");
-    vd.field_integer("skip_forward");
+    vd.field_numeric("skip_forward");
     vd.field_value("attachment_id"); // TODO
     vd.field_value("remove_attachment"); // TODO
     vd.field_item("entity", Item::Entity);

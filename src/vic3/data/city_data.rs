@@ -86,7 +86,7 @@ impl DbKind for CityCenterpiece {
         let locator_names = validate_locators(&mut vd);
 
         let mut composition_names = Vec::new();
-        vd.field_validated_block("composition_group", |block, data| {
+        vd.multi_field_validated_block("composition_group", |block, data| {
             let mut vd = Validator::new(block, data);
             vd.field_list_items("building_types", Item::BuildingType);
             let n = block.get_field_list("building_types").map_or(0, |v| v.len());
@@ -156,7 +156,7 @@ impl DbKind for CityCenterpiece {
                 vd.field_bool("is_power_bloc_statue");
                 vd.field_item("building_type", Item::BuildingType);
                 vd.field_list_choice("compositions", &composition_names);
-                vd.field_block("attach"); // TODO what is attach_body
+                vd.multi_field_validated_block("attach", |_, _| {}); // TODO what is attach_body
             });
         });
     }

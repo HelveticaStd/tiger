@@ -36,7 +36,8 @@ impl DbKind for CharacterRole {
         vd.field_list_numeric_exactly("career_length", 2);
         vd.field_effect_rooted("on_career_end", Tooltipped::No, Scopes::Character);
         vd.field_bool("should_use_title_in_name");
-        vd.field_choice("title_format", &["from_name", "ruler", "heir", "custom"]);
+        // "from_rank" is undocumented
+        vd.field_choice("title_format", &["from_name", "from_rank", "ruler", "heir", "custom"]);
         if block.field_value_is("title_format", "custom") {
             let loca = format!("{key}_custom_loc");
             data.verify_exists_implied(Item::Localization, &loca, key);

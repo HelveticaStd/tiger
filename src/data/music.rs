@@ -124,6 +124,7 @@ impl Music {
             vd.field_script_value("weight", &mut sc);
 
             vd.field_list_numeric_exactly("subsequent_playback_chance", 3);
+            vd.field_item("dlc", Item::DlcName);
         }
     }
 }

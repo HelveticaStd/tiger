@@ -108,7 +108,7 @@ impl DbKind for CharacterTemplate {
             vd.maybe_is("default");
             vd.item(Item::CommanderRank);
         });
-        vd.field_validated_value("role", |_, mut vd| {
+        vd.multi_field_validated_value("role", |_, mut vd| {
             vd.maybe_item(Item::CharacterArchetype);
             vd.item(Item::CharacterRole);
         });
@@ -159,7 +159,7 @@ impl DbKind for CharacterTemplate {
         });
 
         // undocumented
-        vd.field_target("company", &mut sc, Scopes::CompanyType);
+        vd.field_target("company", &mut sc, Scopes::Company | Scopes::CompanyType);
         vd.field_bool("is_for_ruler_selector");
     }
 }

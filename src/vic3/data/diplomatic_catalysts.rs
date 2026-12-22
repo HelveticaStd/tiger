@@ -68,6 +68,7 @@ impl DbKind for DiplomaticCatalyst {
             let mut sc = ScopeContext::new(Scopes::Country, key);
             sc.define_name("target_country", Scopes::Country, key);
             sc.define_name("new_diplomatic_relation", Scopes::Bool, key);
+            define_catalyst_values(&mut sc, key);
 
             vd.field_trigger("trigger", Tooltipped::No, &mut sc);
             vd.unknown_fields(|key, bv| {
@@ -80,6 +81,8 @@ impl DbKind for DiplomaticCatalyst {
             let mut vd = Validator::new(block, data);
             let mut sc = ScopeContext::new(Scopes::Country, key);
             sc.define_name("target_country", Scopes::Country, key);
+            sc.define_name("new_diplomatic_relation", Scopes::Bool, key);
+            define_catalyst_values(&mut sc, key);
             vd.field_choice(
                 "type",
                 &[
@@ -99,7 +102,15 @@ impl DbKind for DiplomaticCatalyst {
         vd.field_effect_builder("effect", Tooltipped::No, |key| {
             let mut sc = ScopeContext::new(Scopes::Country, key);
             sc.define_name("target_country", Scopes::Country, key);
+            define_catalyst_values(&mut sc, key);
             sc
         });
     }
+}
+
+/// Values that the code creating a catalyst can provide, such as a grievance before and after the
+/// change that caused it. Not every catalyst has them.
+fn define_catalyst_values(sc: &mut ScopeContext, key: &Token) {
+    sc.define_name("value_before", Scopes::Value, key);
+    sc.define_name("value_after", Scopes::Value, key);
 }

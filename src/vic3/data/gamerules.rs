@@ -48,6 +48,10 @@ const SIMPLE_GAME_RULE_FLAGS: &[&str] = &[
     "free_construction_unscaled",
     "give_fantastical_content",
     "no_ruler_selector",
+    "infamy_generation_very_low",
+    "infamy_generation_low",
+    "infamy_generation_high",
+    "infamy_generation_very_high",
 ];
 
 impl DbKind for GameRule {
