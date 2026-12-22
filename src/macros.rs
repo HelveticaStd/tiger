@@ -3,6 +3,7 @@
 use std::hash::Hash;
 use std::num::NonZeroU32;
 use std::sync::{LazyLock, RwLock};
+use std::thread::{self, ThreadId};
 
 use crate::helpers::{BiTigerHashMap, TigerHashMap};
 use crate::token::{Loc, Token};
@@ -33,13 +34,67 @@ impl MacroKey {
     }
 }
 
+/// A cache for the results of validating script that can be called from elsewhere, by call site.
+///
+/// While a call is being validated, a placeholder stands in for its result, so that recursive calls
+/// don't validate it again. Placeholders lack information, so only the thread that is validating the
+/// call can see them. Other threads that need the result in the meantime validate the call themselves.
+#[derive(Debug)]
+pub struct CallCache<K, T> {
+    finished: RwLock<TigerHashMap<K, T>>,
+    placeholders: RwLock<TigerHashMap<(ThreadId, K), T>>,
+}
+
+impl<K: Eq + Hash, T> CallCache<K, T> {
+    /// Call `f` with the cached result or placeholder for `key`. Return false if there is none.
+    pub fn perform<F: FnMut(&T)>(&self, key: K, mut f: F) -> bool {
+        if let Some(x) = self.finished.read().unwrap().get(&key) {
+            f(x);
+            return true;
+        }
+        if let Some(x) = self.placeholders.read().unwrap().get(&(thread::current().id(), key)) {
+            f(x);
+            return true;
+        }
+        false
+    }
+
+    /// Set the value to use for recursive calls until [`Self::insert`] is called.
+    pub fn insert_placeholder(&self, key: K, value: T) {
+        self.placeholders.write().unwrap().insert((thread::current().id(), key), value);
+    }
+
+    /// Store the result for `key`, and remove this thread's placeholder for it.
+    pub fn insert(&self, key: K, value: T)
+    where
+        K: Clone,
+    {
+        self.finished.write().unwrap().insert(key.clone(), value);
+        self.placeholders.write().unwrap().remove(&(thread::current().id(), key));
+    }
+
+    pub fn clear(&self) {
+        self.finished.write().unwrap().clear();
+        self.placeholders.write().unwrap().clear();
+    }
+}
+
+impl<K, T> Default for CallCache<K, T> {
+    fn default() -> Self {
+        Self {
+            finished: RwLock::new(TigerHashMap::default()),
+            placeholders: RwLock::new(TigerHashMap::default()),
+        }
+    }
+}
+
 #[derive(Debug)]
 /// A helper for scripted effects, triggers, and modifiers, all of which can
 /// accept macro arguments and which need to be expanded for every macro call.
 ///
 /// The cache helps avoid needless re-expansions for arguments that have already been validated.
 pub struct MacroCache<T> {
-    cache: RwLock<TigerHashMap<MacroKey, T>>,
+    cache: CallCache<MacroKey, T>,
 }
 
 impl<T> MacroCache<T> {
@@ -49,15 +104,22 @@ impl<T> MacroCache<T> {
         args: &[(&'static str, Token)],
         tooltipped: Tooltipped,
         negated: bool,
-        mut f: F,
+        f: F,
     ) -> bool {
+        self.cache.perform(MacroKey::new(key.loc, args, tooltipped, negated), f)
+    }
+
+    /// Set the value to use for recursive calls until [`Self::insert`] is called.
+    pub fn insert_placeholder(
+        &self,
+        key: &Token,
+        args: &[(&'static str, Token)],
+        tooltipped: Tooltipped,
+        negated: bool,
+        value: T,
+    ) {
         let key = MacroKey::new(key.loc, args, tooltipped, negated);
-        if let Some(x) = self.cache.read().unwrap().get(&key) {
-            f(x);
-            true
-        } else {
-            false
-        }
+        self.cache.insert_placeholder(key, value);
     }
 
     pub fn insert(
@@ -68,18 +130,17 @@ impl<T> MacroCache<T> {
         negated: bool,
         value: T,
     ) {
-        let key = MacroKey::new(key.loc, args, tooltipped, negated);
-        self.cache.write().unwrap().insert(key, value);
+        self.cache.insert(MacroKey::new(key.loc, args, tooltipped, negated), value);
     }
 
     pub fn clear(&self) {
-        self.cache.write().unwrap().clear();
+        self.cache.clear();
     }
 }
 
 impl<T> Default for MacroCache<T> {
     fn default() -> Self {
-        MacroCache { cache: RwLock::new(TigerHashMap::default()) }
+        MacroCache { cache: CallCache::default() }
     }
 }
 
@@ -147,3 +208,22 @@ impl MacroMap {
 /// Type-safety wrapper.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct MacroMapIndex(NonZeroU32);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn placeholder_is_only_visible_to_its_own_thread() {
+        let cache = CallCache::default();
+        cache.insert_placeholder(1, "placeholder");
+        assert!(cache.perform(1, |x| assert_eq!(*x, "placeholder")));
+        thread::scope(|s| {
+            s.spawn(|| assert!(!cache.perform(1, |_| ())));
+        });
+        cache.insert(1, "result");
+        thread::scope(|s| {
+            s.spawn(|| assert!(cache.perform(1, |x| assert_eq!(*x, "result"))));
+        });
+    }
+}

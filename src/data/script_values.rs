@@ -1,5 +1,4 @@
 use std::path::PathBuf;
-use std::sync::RwLock;
 
 use crate::block::{BV, Block};
 use crate::context::ScopeContext;
@@ -10,6 +9,7 @@ use crate::helpers::{
     identical_override_untidy, item_prefix_should,
 };
 use crate::item::Item;
+use crate::macros::CallCache;
 use crate::parse::ParserMemory;
 use crate::pdxfile::PdxFile;
 use crate::report::{ErrorKey, err, warn};
@@ -90,7 +90,7 @@ impl ScriptValues {
     /// Forget the results of earlier validation.
     pub fn clear_caches(&self) {
         for item in self.script_values.values() {
-            item.cache.write().unwrap().clear();
+            item.cache.clear();
         }
     }
 
@@ -166,22 +166,17 @@ impl FileHandler<Block> for ScriptValues {
 pub struct ScriptValue {
     key: Token,
     bv: BV,
-    cache: RwLock<TigerHashMap<Loc, ScopeContext>>,
+    cache: CallCache<Loc, ScopeContext>,
     scope_override: Option<Scopes>,
 }
 
 impl ScriptValue {
     pub fn new(key: Token, bv: BV, scope_override: Option<Scopes>) -> Self {
-        Self { key, bv, cache: RwLock::new(TigerHashMap::default()), scope_override }
+        Self { key, bv, cache: CallCache::default(), scope_override }
     }
 
     pub fn cached_compat(&self, key: &Token, sc: &mut ScopeContext, data: &Everything) -> bool {
-        if let Some(our_sc) = self.cache.read().unwrap().get(&key.loc) {
-            sc.expect_compatibility(our_sc, key, data);
-            true
-        } else {
-            false
-        }
+        self.cache.perform(key.loc, |our_sc| sc.expect_compatibility(our_sc, key, data))
     }
 
     pub fn validate(&self, data: &Everything) {
@@ -207,14 +202,14 @@ impl ScriptValue {
             if self.scope_override.is_some() {
                 our_sc.set_no_warn(true);
             }
-            self.cache.write().unwrap().insert(key.loc, our_sc.clone());
+            self.cache.insert_placeholder(key.loc, our_sc.clone());
             validate_script_value(&self.bv, data, &mut our_sc);
             if let Some(scopes) = self.scope_override {
                 our_sc = ScopeContext::new_unrooted(scopes, key);
                 our_sc.set_strict_scopes(false);
             }
             sc.expect_compatibility(&our_sc, key, data);
-            self.cache.write().unwrap().insert(key.loc, our_sc);
+            self.cache.insert(key.loc, our_sc);
         }
     }
 

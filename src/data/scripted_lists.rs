@@ -1,11 +1,11 @@
 use std::path::PathBuf;
-use std::sync::RwLock;
 
 use crate::block::Block;
 use crate::context::ScopeContext;
 use crate::everything::Everything;
 use crate::fileset::{FileEntry, FileHandler};
 use crate::helpers::{TigerHashMap, dup_error};
+use crate::macros::CallCache;
 use crate::parse::ParserMemory;
 use crate::pdxfile::PdxFile;
 use crate::report::{ErrorKey, err};
@@ -40,7 +40,7 @@ impl ScriptedLists {
     /// Forget the results of earlier validation.
     pub fn clear_caches(&self) {
         for item in self.lists.values() {
-            item.cache.write().unwrap().clear();
+            item.cache.clear();
         }
     }
 
@@ -93,21 +93,16 @@ impl FileHandler<Block> for ScriptedLists {
 pub struct List {
     pub key: Token,
     block: Block,
-    cache: RwLock<TigerHashMap<Loc, ScopeContext>>,
+    cache: CallCache<Loc, ScopeContext>,
 }
 
 impl List {
     pub fn new(key: Token, block: Block) -> Self {
-        Self { key, block, cache: RwLock::new(TigerHashMap::default()) }
+        Self { key, block, cache: CallCache::default() }
     }
 
     fn cached_compat(&self, key: &Token, sc: &mut ScopeContext, data: &Everything) -> bool {
-        if let Some(our_sc) = self.cache.read().unwrap().get(&key.loc) {
-            sc.expect_compatibility(our_sc, key, data);
-            true
-        } else {
-            false
-        }
+        self.cache.perform(key.loc, |our_sc| sc.expect_compatibility(our_sc, key, data))
     }
 
     pub fn validate(&self, data: &Everything) {
@@ -144,10 +139,10 @@ impl List {
         if !self.cached_compat(key, sc, data) {
             let mut our_sc = ScopeContext::new_unrooted(Scopes::all(), &self.key);
             our_sc.set_strict_scopes(false);
-            self.cache.write().unwrap().insert(key.loc, our_sc.clone());
+            self.cache.insert_placeholder(key.loc, our_sc.clone());
             Self::validate_conditions(&self.block, data, &mut our_sc);
             sc.expect_compatibility(&our_sc, key, data);
-            self.cache.write().unwrap().insert(key.loc, our_sc);
+            self.cache.insert(key.loc, our_sc);
         }
     }
 }
