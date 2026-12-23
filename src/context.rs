@@ -51,8 +51,9 @@ pub struct ScopeContext {
     /// Invariant: `named` and `is_input` are the same length.
     is_input: Vec<Option<Token>>,
 
-    /// Where the script saved a named scope, by index into `named`. Named scopes that were supplied
-    /// by the game engine or by the caller, or that are only known from an `exists` check, are not here.
+    /// Where the script saved a named scope, set a local variable, or added to a local variable list,
+    /// by index into `named`. Entries that were supplied by the game engine or by the caller, or that
+    /// are only known because the script checked them, are not here.
     saved_at: TigerHashMap<usize, Token>,
 
     /// The sets of mutually exclusive branches that are being validated, with the innermost one last.
@@ -166,9 +167,6 @@ enum ScopeEntry {
 pub enum Reason {
     /// The reason can be explained by pointing at some token
     Token(Token),
-    /// The scope type was deduced from a named scope's name; the `Token` points at that name in
-    /// the script.
-    Name(Token),
     /// The scope was supplied by the game engine. The `Token` points at a key explaining this, for
     /// example the key of an `Item` or the field key of a trigger or effect in an item.
     Builtin(Token),
@@ -216,7 +214,6 @@ impl Reason {
     pub fn token(&self) -> &Token {
         match self {
             Reason::Token(t)
-            | Reason::Name(t)
             | Reason::Builtin(t)
             | Reason::MultiplierBug(t)
             | Reason::VariableReference(t, _) => t,
@@ -227,7 +224,6 @@ impl Reason {
     pub fn msg(&self) -> Cow<'_, str> {
         match self {
             Reason::Token(t) => Cow::Owned(format!("deduced from `{t}` here")),
-            Reason::Name(_) => Cow::Borrowed("deduced from the scope's name"),
             Reason::Builtin(_) => Cow::Borrowed("supplied by the game engine"),
             Reason::MultiplierBug(_) => {
                 Cow::Borrowed("evaluated in root scope for `multiplier` (as of 1.9.8")
@@ -235,17 +231,6 @@ impl Reason {
             Reason::VariableReference(t, namespace) => {
                 Cow::Owned(format!("based on {namespace}{t}"))
             }
-        }
-    }
-}
-
-impl ScopeEntry {
-    fn deduce<T: Into<Token>>(token: T) -> ScopeEntry {
-        let token = token.into();
-        if let Some(scopes) = scope_type_from_name(token.as_str()) {
-            ScopeEntry::Scope(scopes, Reason::Name(token))
-        } else {
-            ScopeEntry::Scope(Scopes::all(), Reason::Token(token))
         }
     }
 }
@@ -629,7 +614,7 @@ impl ScopeContext {
         if !self.scope_names.contains_key(name) {
             let idx = self.named.len();
             self.scope_names.insert(name, (idx, Temporary::No));
-            self.named.push(ScopeEntry::deduce(token));
+            self.named.push(ScopeEntry::Scope(Scopes::all(), Reason::Token(token.into())));
             self.is_input.push(None);
         }
     }
@@ -641,7 +626,7 @@ impl ScopeContext {
     pub fn exists_local<T: Into<Token>>(&mut self, name: &'static str, token: T) {
         if !self.local_names.contains_key(name) {
             self.local_names.insert(name, self.named.len());
-            self.named.push(ScopeEntry::deduce(token));
+            self.named.push(ScopeEntry::Scope(Scopes::all(), Reason::Token(token.into())));
             self.is_input.push(None);
         }
     }
@@ -653,7 +638,7 @@ impl ScopeContext {
     pub fn exists_local_list<T: Into<Token>>(&mut self, name: &'static str, token: T) {
         if !self.local_list_names.contains_key(name) {
             self.local_list_names.insert(name, self.named.len());
-            self.named.push(ScopeEntry::deduce(token));
+            self.named.push(ScopeEntry::Scope(Scopes::all(), Reason::Token(token.into())));
             self.is_input.push(None);
         }
     }
@@ -723,7 +708,9 @@ impl ScopeContext {
         if let Some(&idx) = self.local_names.get(name.as_str()) {
             self.break_chains_to(idx);
             self.named[idx] = ScopeEntry::Scope(scope, Reason::Token(name.clone()));
+            self.saved_at.insert(idx, name.clone());
         } else {
+            self.saved_at.insert(self.named.len(), name.clone());
             self.local_names.insert(name.as_str(), self.named.len());
             self.named.push(ScopeEntry::Scope(scope, Reason::Token(name.clone())));
             self.is_input.push(None);
@@ -791,6 +778,15 @@ impl ScopeContext {
             self.local_list_names.insert(name.as_str(), self.named.len());
             self.named.push(ScopeEntry::Scope(scope, Reason::Token(name.clone())));
             self.is_input.push(None);
+        }
+    }
+
+    /// This is like [`Self::define_or_expect_local_list()`], but for script that adds an item to the
+    /// list, rather than checking or removing one.
+    pub fn add_to_local_list(&mut self, name: &Token, scope: Scopes, data: &Everything) {
+        self.define_or_expect_local_list(name, scope, data);
+        if let Some(&idx) = self.local_list_names.get(name.as_str()) {
+            self.saved_at.insert(idx, name.clone());
         }
     }
 
@@ -1040,7 +1036,7 @@ impl ScopeContext {
             idx
         } else {
             let idx = self.named.len();
-            self.named.push(ScopeEntry::deduce(token));
+            self.named.push(ScopeEntry::Scope(Scopes::all(), Reason::Token(token.clone())));
             if self.strict_scopes {
                 if !self.no_warn {
                     if let Some(saved_at) = self.saved_in_other_branch(name) {
@@ -1085,7 +1081,7 @@ impl ScopeContext {
             idx
         } else {
             let idx = self.named.len();
-            self.named.push(ScopeEntry::deduce(token));
+            self.named.push(ScopeEntry::Scope(Scopes::all(), Reason::Token(token.clone())));
             if self.strict_scopes {
                 if !self.no_warn {
                     let msg = format!("local_var:{name} might not be available here");
@@ -1538,7 +1534,7 @@ impl ScopeContext {
 
         // Compare restrictions on named scopes
         for (&name, &(oidx, otemp)) in &other.scope_names {
-            let mut saved_at = other.saved_at.contains_key(&oidx).then(|| key.clone());
+            let saved_at = other.saved_at.contains_key(&oidx).then(|| key.clone());
             // An earlier iteration of our loop may have saved the scope for them.
             let from_earlier_call = self.loop_depth > 0 && other.sibling_inputs.contains(name);
             if let Some((idx, t)) = self.scope_names.get(name).copied() {
@@ -1552,13 +1548,14 @@ impl ScopeContext {
                         err(ErrorKey::TemporaryScope).weak().msg(msg).loc(key).push();
                     }
                     self.expect_named3(idx, s, reason, key, &report, data);
-                } else {
+                } else if saved_at.is_some() {
                     // Their scopes now become our scopes.
-                    if saved_at.is_none() {
-                        saved_at = self.saved_at.get(&idx).cloned();
-                    }
                     let entry = ScopeEntry::Scope(s, reason.clone());
                     self.bind_scope_name(name, entry, otemp, saved_at);
+                } else if t != Temporary::Wiped {
+                    // They only checked whether the scope exists, so it is still our scope.
+                    let report = format!("scope:{name}");
+                    self.expect_named3(idx, s, reason, key, &report, data);
                 }
             } else if self.strict_scopes && other.is_input[oidx].is_some() && !from_earlier_call {
                 let token = other.is_input[oidx].as_ref().unwrap();
@@ -1625,15 +1622,18 @@ impl ScopeContext {
 
         // Compare restrictions on local variables
         for (name, &oidx) in &other.local_names {
+            let saved = other.saved_at.contains_key(&oidx);
             if let Some(idx) = self.local_names.get(name).copied() {
                 let (s, reason) = other.resolve_named(oidx, data);
-                if other.is_input[oidx].is_some() {
-                    let report = format!("local_var:{name}");
-                    self.expect_named3(idx, s, reason, key, &report, data);
-                } else {
+                if other.is_input[oidx].is_none() && saved {
                     // Their variables now become our variables
                     self.break_chains_to(idx);
                     self.named[idx] = ScopeEntry::Scope(s, reason.clone());
+                    self.saved_at.insert(idx, key.clone());
+                } else {
+                    // They need it as input or only checked it, so it is still ours.
+                    let report = format!("local_var:{name}");
+                    self.expect_named3(idx, s, reason, key, &report, data);
                 }
             } else if self.strict_scopes && other.is_input[oidx].is_some() {
                 let token = other.is_input[oidx].as_ref().unwrap();
@@ -1646,6 +1646,9 @@ impl ScopeContext {
             } else {
                 // Their variables now become our variables
                 let (s, reason) = other.resolve_named(oidx, data);
+                if saved {
+                    self.saved_at.insert(self.named.len(), key.clone());
+                }
                 self.local_names.insert(name, self.named.len());
                 self.named.push(ScopeEntry::Scope(s, reason.clone()));
                 self.is_input.push(other.is_input[oidx].clone());
@@ -1654,15 +1657,18 @@ impl ScopeContext {
 
         // Compare restrictions on local variable lists
         for (name, &oidx) in &other.local_list_names {
+            let saved = other.saved_at.contains_key(&oidx);
             if let Some(idx) = self.local_list_names.get(name).copied() {
                 let (s, reason) = other.resolve_named(oidx, data);
-                if other.is_input[oidx].is_some() {
-                    let report = format!("local list {name}");
-                    self.expect_named3(idx, s, reason, key, &report, data);
-                } else {
+                if other.is_input[oidx].is_none() && saved {
                     // Their lists now become our lists.
                     self.break_chains_to(idx);
                     self.named[idx] = ScopeEntry::Scope(s, reason.clone());
+                    self.saved_at.insert(idx, key.clone());
+                } else {
+                    // They need it as input or only checked it, so it is still ours.
+                    let report = format!("local list {name}");
+                    self.expect_named3(idx, s, reason, key, &report, data);
                 }
             } else if self.strict_scopes && other.is_input[oidx].is_some() {
                 let token = other.is_input[oidx].as_ref().unwrap();
@@ -1675,6 +1681,9 @@ impl ScopeContext {
             } else {
                 // Their lists now become our lists.
                 let (s, reason) = other.resolve_named(oidx, data);
+                if saved {
+                    self.saved_at.insert(self.named.len(), key.clone());
+                }
                 self.local_list_names.insert(name, self.named.len());
                 self.named.push(ScopeEntry::Scope(s, reason.clone()));
                 self.is_input.push(other.is_input[oidx].clone());
@@ -1741,28 +1750,6 @@ impl IfElseBranches {
     }
 }
 
-/// Deduce a scope type from a scope's name. This leads to better error messages.
-///
-/// It should be limited to names that are so obvious that it's extremely unlikely that anyone
-/// would use them for a different type.
-fn scope_type_from_name(mut name: &str) -> Option<Scopes> {
-    name = name.strip_prefix("scope:").or_else(|| name.strip_prefix("local_var:"))?;
-
-    // Due to differences in state vs state_region, law vs law_type, etc, less can be deduced
-    // with certainty for vic3.
-    match name {
-        "admiral" | "general" | "character" => Some(Scopes::Character),
-        "actor" | "country" | "enemy_country" | "initiator" | "target_country" => {
-            Some(Scopes::Country)
-        }
-        "battle" => Some(Scopes::Battle),
-        "interest_group" => Some(Scopes::InterestGroup),
-        "journal_entry" => Some(Scopes::JournalEntry),
-        "market" => Some(Scopes::Market),
-        _ => None,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
@@ -1822,5 +1809,85 @@ mod tests {
         sc.absent_scope("x");
         enter_second_branch(&mut sc);
         assert!(sc.scope_names.contains_key("x"));
+    }
+
+    fn no_data() -> Everything {
+        Everything::new(None, None, None, None, Vec::new()).unwrap()
+    }
+
+    fn callee() -> ScopeContext {
+        let mut callee = ScopeContext::new_unrooted(Scopes::all(), token("callee"));
+        callee.set_strict_scopes(false);
+        callee
+    }
+
+    #[test]
+    fn exists_check_in_callee_keeps_scope_type() {
+        let data = no_data();
+        let mut sc = ScopeContext::new(Scopes::Country, token("root"));
+        sc.define_name("x", Scopes::State, token("x"));
+        let mut callee = callee();
+        callee.exists_scope("x", token("scope:x"));
+        sc.expect_compatibility(&callee, &token("callee"), &data);
+        assert_eq!(sc.is_name_defined("x", &data), Some(Scopes::State));
+    }
+
+    #[test]
+    fn save_in_callee_replaces_scope_type() {
+        let data = no_data();
+        let mut sc = ScopeContext::new(Scopes::Country, token("root"));
+        sc.define_name("x", Scopes::State, token("x"));
+        let mut callee = callee();
+        callee.exists_scope("x", token("scope:x"));
+        callee.define_name_token("x", Scopes::Character, token("x"), Temporary::No);
+        sc.expect_compatibility(&callee, &token("callee"), &data);
+        assert_eq!(sc.is_name_defined("x", &data), Some(Scopes::Character));
+    }
+
+    #[test]
+    fn exists_check_in_callee_does_not_restore_wiped_scope() {
+        let data = no_data();
+        let mut sc = ScopeContext::new(Scopes::Country, token("root"));
+        sc.save_current_scope(&token("x"), Temporary::Yes);
+        sc.wipe_temporaries();
+        let mut callee = callee();
+        callee.exists_scope("x", token("scope:x"));
+        sc.expect_compatibility(&callee, &token("callee"), &data);
+        assert_eq!(sc.is_name_defined("x", &data), None);
+    }
+
+    #[test]
+    fn check_in_callee_keeps_local_types() {
+        let data = no_data();
+        let mut sc = ScopeContext::new(Scopes::Country, token("root"));
+        sc.set_local_variable(&token("x"), Scopes::State);
+        sc.add_to_local_list(&token("l"), Scopes::State, &data);
+        sc.add_to_local_list(&token("m"), Scopes::State, &data);
+        let mut callee = callee();
+        callee.exists_local("x", token("x"));
+        callee.exists_local_list("l", token("l"));
+        callee.define_or_expect_local_list(&token("m"), Scopes::all_but_none(), &data);
+        sc.expect_compatibility(&callee, &token("callee"), &data);
+        assert_eq!(sc.local_variable_scopes("x", &data), Scopes::State);
+        assert_eq!(sc.local_list_scopes("l", &data), Scopes::State);
+        assert_eq!(sc.local_list_scopes("m", &data), Scopes::State);
+    }
+
+    #[test]
+    fn set_in_nested_callee_replaces_local_types() {
+        let data = no_data();
+        let mut sc = ScopeContext::new(Scopes::Country, token("root"));
+        sc.set_local_variable(&token("x"), Scopes::State);
+        sc.add_to_local_list(&token("l"), Scopes::State, &data);
+        let mut inner = callee();
+        inner.set_local_variable(&token("x"), Scopes::Character);
+        inner.add_to_local_list(&token("l"), Scopes::Character, &data);
+        let mut outer = callee();
+        // The outer callee only knows `x` from a check, and doesn't know `l`.
+        outer.exists_local("x", token("x"));
+        outer.expect_compatibility(&inner, &token("inner"), &data);
+        sc.expect_compatibility(&outer, &token("outer"), &data);
+        assert_eq!(sc.local_variable_scopes("x", &data), Scopes::Character);
+        assert_eq!(sc.local_list_scopes("l", &data), Scopes::Character);
     }
 }

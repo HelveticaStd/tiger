@@ -79,7 +79,11 @@ pub fn validate_add_to_variable_list(
         } else {
             let target_scopes = sc.local_list_scopes(name.as_str(), data);
             let outscopes = validate_target_ok_this_weak(&target, data, sc, target_scopes);
-            sc.define_or_expect_local_list(name, outscopes, data);
+            if key.starts_with("add_") {
+                sc.add_to_local_list(name, outscopes, data);
+            } else {
+                sc.define_or_expect_local_list(name, outscopes, data);
+            }
         }
     }
     if key.starts_with("add_") {
