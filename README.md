@@ -103,11 +103,20 @@ You can remove those reports from the output in either of two ways:
 - The filter config in the `.conf` file: a [guide](filter.md).
 - Leaving special comments in your mod: a [guide](annotations.md).
 
+### Checking the base game
+
+You can run tiger on the base game itself, without a mod:
+
+```
+vic3-tiger --vanilla
+```
+
 ### Command-line options
 
 The various path options are only needed if Tiger can't find the paths on its own.
 
 ```
+      --vanilla              Check the base game itself, without a mod. Implies --show-vanilla
       --game <GAME>          Path to game main directory [aliases: --vic3]
       --workshop <WORKSHOP>  Path to game workshop directory
       --config <CONFIG>      Path to custom .conf file

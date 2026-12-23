@@ -143,29 +143,31 @@ impl Everything {
     /// and examine the mod files.
     ///
     /// `mod_root` is the path to the mod files. The config file will also be looked for there.
+    /// If it's `None`, then only the base game is loaded, plus any mods from the config file.
     ///
     /// `replace_paths` is from the similarly named field in the `.mod` file.
     pub fn new(
         config_filepath: Option<&Path>,
         vanilla_dir: Option<&Path>,
         workshop_dir: Option<&Path>,
-        mod_root: &Path,
+        mod_root: Option<&Path>,
         replace_paths: Vec<PathBuf>,
     ) -> Result<Self> {
-        let mut fileset = Fileset::new(vanilla_dir, mod_root.to_path_buf(), replace_paths);
+        let mut fileset = Fileset::new(vanilla_dir, mod_root.map(Path::to_path_buf), replace_paths);
 
         let config_file_name = "vic3-tiger.conf";
 
-        let config_file = match config_filepath {
-            Some(path) => path.to_path_buf(),
-            None => mod_root.join(config_file_name),
-        };
+        let config_file = config_filepath
+            .map(Path::to_path_buf)
+            .or_else(|| mod_root.map(|root| root.join(config_file_name)));
 
-        let config = if config_file.is_file() {
-            Self::read_config(config_file_name, &config_file)
-                .ok_or(FilesError::ConfigUnreadable { path: config_file })?
-        } else {
-            Block::new(Loc::for_file(config_file.clone(), FileKind::Mod, config_file.clone()))
+        let config = match config_file {
+            Some(path) if path.is_file() => Self::read_config(config_file_name, &path)
+                .ok_or(FilesError::ConfigUnreadable { path })?,
+            path => {
+                let path = path.unwrap_or_else(|| PathBuf::from(config_file_name));
+                Block::new(Loc::for_file(path.clone(), FileKind::Mod, path))
+            }
         };
 
         fileset.config(config.clone(), workshop_dir)?;

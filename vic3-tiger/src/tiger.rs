@@ -16,7 +16,11 @@ use crate::{APP_ID, GAME_NAME, GAME_NAME_SHORT, GAME_VERSION, SIGNATURE_FILE};
 #[derive(Parser)]
 struct Cli {
     /// Path to folder of mod to check.
-    modpath: PathBuf,
+    #[clap(required_unless_present = "vanilla")]
+    modpath: Option<PathBuf>,
+    /// Check the base game itself, without a mod. Implies --show-vanilla.
+    #[clap(long, conflicts_with = "modpath")]
+    vanilla: bool,
     #[clap(visible_alias = "vic3")]
     #[clap(long)]
     /// Path to game main directory.
@@ -60,6 +64,10 @@ pub fn run(current_version: &'static str, bin_name: &'static str) -> Result<()> 
 
     let matches = Cli::command().version(current_version).name(bin_name).get_matches();
     let mut args = Cli::from_arg_matches(&matches).map_err(|err| err.exit()).unwrap();
+
+    if args.vanilla {
+        args.show_vanilla = true;
+    }
 
     if args.json && args.consolidate {
         Cli::command()
@@ -140,20 +148,22 @@ pub fn run(current_version: &'static str, bin_name: &'static str) -> Result<()> 
         disable_ansi_colors();
     }
 
-    let mut everything;
-
-    {
-        let metadata = ModMetadata::read(&args.modpath)?;
+    let replace_paths = if let Some(modpath) = &args.modpath {
+        let metadata = ModMetadata::read(modpath)?;
         eprintln!("Using mod directory: {}", metadata.modpath().display());
+        metadata.replace_paths()
+    } else {
+        eprintln!("Checking the base game without a mod.");
+        Vec::new()
+    };
 
-        everything = Everything::new(
-            args.config.as_deref(),
-            args.game.as_deref(),
-            args.workshop.as_deref(),
-            &args.modpath,
-            metadata.replace_paths(),
-        )?;
-    }
+    let mut everything = Everything::new(
+        args.config.as_deref(),
+        args.game.as_deref(),
+        args.workshop.as_deref(),
+        args.modpath.as_deref(),
+        replace_paths,
+    )?;
 
     // Print a blank line between the preamble and the first report:
     eprintln!();

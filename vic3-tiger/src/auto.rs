@@ -103,7 +103,7 @@ fn validate_mod(game: &Path, workshop: Option<&Path>, modpath: &Path, logdir: &P
     {
         let metadata = ModMetadata::read(modpath)?;
         everything =
-            Everything::new(None, Some(game), workshop, modpath, metadata.replace_paths())?;
+            Everything::new(None, Some(game), workshop, Some(modpath), metadata.replace_paths())?;
     }
 
     // Unfortunately have to disable the colors by default because

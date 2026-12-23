@@ -202,8 +202,8 @@ pub struct Fileset {
     /// The `jomini` directory, loaded before vanilla.
     jomini_root: Option<PathBuf>,
 
-    /// The mod being analyzed.
-    the_mod: LoadedMod,
+    /// The mod being analyzed, or `None` when analyzing the base game itself.
+    the_mod: Option<LoadedMod>,
 
     /// Other mods to be loaded before `mod`, in order.
     pub loaded_mods: Vec<LoadedMod>,
@@ -238,7 +238,11 @@ pub struct Fileset {
 }
 
 impl Fileset {
-    pub fn new(vanilla_dir: Option<&Path>, mod_root: PathBuf, replace_paths: Vec<PathBuf>) -> Self {
+    pub fn new(
+        vanilla_dir: Option<&Path>,
+        mod_root: Option<PathBuf>,
+        replace_paths: Vec<PathBuf>,
+    ) -> Self {
         let vanilla_root = vanilla_dir.map(|dir| dir.join("game"));
         let clausewitz_root = vanilla_dir.map(|dir| dir.join("clausewitz"));
         let jomini_root = vanilla_dir.map(|dir| dir.join("jomini"));
@@ -247,7 +251,7 @@ impl Fileset {
             vanilla_root,
             clausewitz_root,
             jomini_root,
-            the_mod: LoadedMod::new_main_mod(mod_root, replace_paths),
+            the_mod: mod_root.map(|root| LoadedMod::new_main_mod(root, replace_paths)),
             loaded_mods: Vec::new(),
             loaded_dlcs: Vec::new(),
             config: None,
@@ -312,7 +316,7 @@ impl Fileset {
         if kind == FileKind::Mod {
             return false;
         }
-        if kind < FileKind::Mod && self.the_mod.should_replace(path) {
+        if kind < FileKind::Mod && self.the_mod.as_ref().is_some_and(|m| m.should_replace(path)) {
             return true;
         }
         for loaded_mod in &self.loaded_mods {
@@ -367,9 +371,10 @@ impl Fileset {
             self.scan(path, loaded_mod.kind())
                 .map_err(|e| FilesError::ModUnreadable { path: path.to_path_buf(), source: e })?;
         }
-        let path = self.the_mod.root().to_path_buf();
-        self.scan(&path, FileKind::Mod)
-            .map_err(|e| FilesError::ModUnreadable { path: path.clone(), source: e })?;
+        if let Some(path) = self.the_mod.as_ref().map(|m| m.root().to_path_buf()) {
+            self.scan(&path, FileKind::Mod)
+                .map_err(|e| FilesError::ModUnreadable { path: path.clone(), source: e })?;
+        }
         Ok(())
     }
 
