@@ -22,7 +22,7 @@ use crate::validator::{Validator, ValueValidator};
 use crate::vic3::data::buildings::BuildingType;
 use crate::vic3::data::ideologies::{verify_character_ideology, verify_non_character_ideology};
 use crate::vic3::tables::misc::{LOBBY_FORMATION_REASON, STATE_TYPES, STRATA, TARIFF_LEVELS};
-use crate::vic3::validate::validate_treaty_article;
+use crate::vic3::validate::{validate_character_fields, validate_treaty_article};
 
 pub fn validate_activate_production_method(
     _key: &Token,
@@ -391,91 +391,15 @@ pub fn validate_create_character(
     mut vd: Validator,
     _tooltipped: Tooltipped,
 ) {
-    vd.field_localization("name", sc);
-    vd.field_localization("first_name", sc);
-    vd.field_localization("last_name", sc);
-    if block.has_key("name") {
-        vd.ban_field("first_name", || "characters without `name`");
-        vd.ban_field("last_name", || "characters without `name`");
-    } else if block.has_key("first_name") {
-        if !block.has_key("last_name") {
-            let msg = "character has `first_name` but no `last_name`";
-            warn(ErrorKey::Validation).msg(msg).loc(key).push();
-        }
-    } else if block.has_key("last_name") {
-        let msg = "character has `last_name` but no `first_name`";
-        warn(ErrorKey::Validation).msg(msg).loc(key).push();
-    }
-    vd.field_validated_value("culture", |_, mut vd| {
-        vd.maybe_is("primary_culture");
-        vd.item_or_target(sc, Item::Culture, Scopes::Culture);
-    });
-    vd.field_item_or_target("religion", sc, Item::Religion, Scopes::Religion);
-    for role in vd.multi_field_value("role") {
-        if !data.item_exists(Item::CharacterRole, role.as_str())
-            && !data.item_exists(Item::CharacterArchetype, role.as_str())
-        {
-            let msg = format!("`{role}` not found as character role or character archetype");
-            err(ErrorKey::MissingItem).msg(msg).loc(role).push();
-        }
-    }
-    vd.field_validated_value("female", |_, mut vd| {
-        vd.maybe_bool();
-        vd.target(sc, Scopes::Character);
-    });
-    vd.field_validated_value("noble", |_, mut vd| {
-        vd.maybe_bool();
-        vd.target(sc, Scopes::Character);
-    });
-    vd.field_bool("ruler");
-    vd.field_bool("heir");
-    vd.field_bool("historical");
-    vd.field_validated("age", |bv, data| {
-        match bv {
-            BV::Value(value) => {
-                // age = integer or character scope or default
-                let mut vd = ValueValidator::new(value, data);
-                vd.maybe_is("default");
-                vd.maybe_integer();
-                vd.target(sc, Scopes::Character);
-            }
-            BV::Block(block) => {
-                // age = { min max }
-                let mut vd = Validator::new(block, data);
-                vd.req_tokens_integers_exactly(2);
-            }
-        }
-    });
-    vd.field_item_or_target("ideology", sc, Item::Ideology, Scopes::Ideology);
-    if let Some(ideology) = block.get_field_value("ideology") {
-        verify_character_ideology(ideology, data);
-    }
-    vd.field_item_or_target("holding_type", sc, Item::BuildingType, Scopes::BuildingType);
-    vd.field_item_or_target("interest_group", sc, Item::InterestGroup, Scopes::InterestGroup);
-    vd.field_item("home_region", Item::StateRegion);
+    validate_character_fields(key, block, data, sc, &mut vd);
+
     vd.field_item("template", Item::CharacterTemplate);
-    vd.field_effect_rooted("on_created", Tooltipped::No, Scopes::Character);
     if let Some(name) = vd.field_identifier("save_scope_as", "scope name") {
         sc.define_name_token(name.as_str(), Scopes::Character, name, Temporary::No);
     }
     if let Some(name) = vd.field_identifier("save_temporary_scope_as", "scope name") {
         sc.define_name_token(name.as_str(), Scopes::Character, name, Temporary::Yes);
     }
-    vd.field_effect_rooted("trait_generation", Tooltipped::No, Scopes::Character);
-    // The item option is undocumented
-    vd.field_item_or_target("hq", sc, Item::StrategicRegion, Scopes::Hq | Scopes::StrategicRegion);
-
-    // undocumented fields
-
-    // TODO: not known how age and birth_date interact
-    vd.field_date("birth_date");
-    vd.field_list_items("traits", Item::CharacterTrait);
-    vd.field_item("dna", Item::Dna);
-    vd.field_bool("is_general");
-    vd.field_bool("is_admiral");
-    vd.field_bool("is_agitator");
-    vd.field_bool("ig_leader");
-    vd.field_item("commander_rank", Item::CommanderRank);
 }
 
 pub fn validate_create_container(

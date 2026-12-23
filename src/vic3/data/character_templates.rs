@@ -7,7 +7,7 @@ use crate::scopes::Scopes;
 use crate::token::Token;
 use crate::tooltipped::Tooltipped;
 use crate::validator::Validator;
-use crate::vic3::data::ideologies::verify_character_ideology;
+use crate::vic3::validate::validate_character_fields;
 
 #[derive(Clone, Debug)]
 pub struct CharacterTemplate {}
@@ -46,84 +46,7 @@ impl DbKind for CharacterTemplate {
             vd.req_field("trait_generation");
         }
 
-        vd.field_validated_value("first_name", |_, mut vd| {
-            vd.maybe_is("culture");
-            vd.item(Item::Localization);
-        });
-        vd.field_validated_value("last_name", |_, mut vd| {
-            vd.maybe_is("culture");
-            vd.item(Item::Localization);
-        });
-
-        vd.field_bool("historical");
-        vd.field_bool("noble");
-        vd.field_bool("female");
-
-        vd.field_validated_value("culture", |_, mut vd| {
-            vd.maybe_is("primary_culture");
-            vd.maybe_is("random_accepted");
-            vd.maybe_is("random");
-            vd.maybe_is("ig_before_primary_culture");
-            vd.maybe_is("ig_before_random_accepted");
-            vd.maybe_is("ig_before_random");
-            vd.target(&mut sc, Scopes::Culture);
-        });
-        vd.field_validated_value("religion", |_, mut vd| {
-            vd.maybe_is("random_accepted");
-            vd.maybe_is("random");
-            vd.item_or_target(&mut sc, Item::Religion, Scopes::Religion);
-        });
-
-        vd.field_validated_value("home_region", |_, mut vd| {
-            vd.maybe_is("random");
-            vd.item_or_target(&mut sc, Item::StateRegion, Scopes::StateRegion);
-        });
-        vd.field_validated_value("holding_type", |_, mut vd| {
-            vd.maybe_is("random");
-            vd.item_or_target(&mut sc, Item::BuildingType, Scopes::BuildingType);
-        });
-
-        vd.field_validated_value("dna", |_, mut vd| {
-            vd.maybe_is("random");
-            vd.item(Item::Dna);
-        });
-        vd.field_validated_value("age", |_, mut vd| {
-            vd.maybe_is("default");
-            vd.integer();
-        });
-        vd.field_validated_value("interest_group", |_, mut vd| {
-            vd.maybe_is("random");
-            vd.maybe_item(Item::InterestGroup);
-            vd.target(&mut sc, Scopes::InterestGroup);
-        });
-        if let Some(ideology) = vd.field_value("ideology") {
-            data.verify_exists(Item::Ideology, ideology);
-            verify_character_ideology(ideology, data);
-        }
-
-        vd.field_bool("is_general");
-        vd.field_bool("is_admiral");
-        vd.field_item("hq", Item::StrategicRegion);
-        vd.field_validated_value("commander_rank", |_, mut vd| {
-            vd.maybe_is("default");
-            vd.item(Item::CommanderRank);
-        });
-        vd.multi_field_validated_value("role", |_, mut vd| {
-            vd.maybe_item(Item::CharacterArchetype);
-            vd.item(Item::CharacterRole);
-        });
-
-        vd.field_bool("ruler");
-        vd.field_bool("heir");
-        vd.field_bool("ig_leader");
-        vd.field_bool("is_agitator");
-
-        vd.field_date("birth_date");
-        vd.field_list_items("traits", Item::CharacterTrait);
-
-        // TODO: "should only be used for traits"
-        vd.field_effect_rooted("trait_generation", Tooltipped::No, Scopes::Character);
-        vd.field_effect_rooted("on_created", Tooltipped::No, Scopes::Character);
+        validate_character_fields(key, block, data, &mut sc, &mut vd);
 
         vd.field_validated_block("commander_usage", |block, data| {
             let mut vd = Validator::new(block, data);
@@ -159,7 +82,6 @@ impl DbKind for CharacterTemplate {
         });
 
         // undocumented
-        vd.field_target("company", &mut sc, Scopes::Company | Scopes::CompanyType);
         vd.field_bool("is_for_ruler_selector");
     }
 }
