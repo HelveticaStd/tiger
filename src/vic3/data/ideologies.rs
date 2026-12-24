@@ -1,9 +1,9 @@
 use crate::block::Block;
 use crate::db::{Db, DbKind};
 use crate::everything::Everything;
-use crate::helpers::stringify_choices;
+use crate::helpers::{stringify_choices, stringify_list};
 use crate::item::{Item, ItemLoader};
-use crate::report::{ErrorKey, err, warn};
+use crate::report::{ErrorKey, err, untidy, warn};
 use crate::scopes::Scopes;
 use crate::token::Token;
 use crate::tooltipped::Tooltipped;
@@ -69,6 +69,7 @@ impl DbKind for Ideology {
                     warn(ErrorKey::Choice).msg(msg).loc(value).push();
                 }
             });
+            check_partial_lawgroup(key, block, data);
         });
     }
 
@@ -80,6 +81,27 @@ impl DbKind for Ideology {
         _data: &Everything,
     ) -> bool {
         property == "character_ideology" && block.field_value_is("character_ideology", "yes")
+    }
+}
+
+/// Report an ideology's `lawgroup` entry if it omits any non-variant law of that lawgroup.
+/// Variant laws are those with a `parent`. They inherit their stance from the parent law.
+fn check_partial_lawgroup(lawgroup: &Token, stances: &Block, data: &Everything) {
+    let mut missing: Vec<&str> = data
+        .database
+        .iter_key_block(Item::LawType)
+        .filter(|(law, block)| {
+            block.field_value_is("group", lawgroup.as_str())
+                && !block.has_key("parent")
+                && !stances.has_key(law.as_str())
+        })
+        .map(|(law, _)| law.as_str())
+        .collect();
+    if !missing.is_empty() {
+        missing.sort_unstable();
+        let msg = format!("ideology does not list every law in `{lawgroup}`");
+        let info = format!("missing {}", stringify_list(&missing));
+        untidy(ErrorKey::Design).msg(msg).info(info).loc(lawgroup).push();
     }
 }
 
