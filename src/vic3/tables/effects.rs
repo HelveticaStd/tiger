@@ -203,7 +203,7 @@ const SCOPE_EFFECT: &[(Scopes, &str, Effect)] = &[
     (Scopes::Container, "clear_name", Yes),
     (Scopes::Country, "clear_ownership_transfer_fleet", Yes),
     (Scopes::Container, "clear_parent", Yes),
-    (Scopes::None, "clear_saved_scope", Identifier("scope name")),
+    (Scopes::None, "clear_saved_scope", Vv(validate_clear_saved_scope)),
     (Scopes::Country, "clear_scaled_debt", ScriptValue),
     (Scopes::Container, "clear_tags", Yes),
     (Scopes::None, "clear_variable_list", Variable(VarKind::List)),
@@ -345,7 +345,7 @@ const SCOPE_EFFECT: &[(Scopes, &str, Effect)] = &[
     (Scopes::None, "remove_list_local_variable", Vb(validate_add_to_variable_list)),
     (Scopes::None, "remove_list_variable", Vb(validate_add_to_variable_list)),
     (Scopes::PoliticalLobby, "remove_lobby_member", Scope(Scopes::InterestGroup)),
-    (Scopes::None, "remove_local_variable", Identifier("variable name")),
+    (Scopes::None, "remove_local_variable", Vv(validate_remove_local_variable)),
     (
         Scopes::Country
             .union(Scopes::Building)

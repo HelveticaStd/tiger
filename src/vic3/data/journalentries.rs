@@ -6,7 +6,7 @@ use crate::desc::validate_desc;
 use crate::effect::validate_effect;
 use crate::everything::Everything;
 use crate::item::{Item, ItemLoader};
-use crate::report::{ErrorKey, err, warn};
+use crate::report::{ErrorKey, Severity, err, warn};
 use crate::scopes::Scopes;
 use crate::token::Token;
 use crate::tooltipped::Tooltipped;
@@ -332,7 +332,7 @@ fn validate_outcome(
         vd.req_field("trigger");
     }
     vd.field_trigger("trigger", Tooltipped::Yes, sc);
-    sc.branch_condition_done();
+    sc.branch_condition_done(false);
     vd.field_effect("effect", Tooltipped::Yes, sc);
     if sc_context == Scopes::None {
         vd.field_effect("effect_all_involved", Tooltipped::No, country_sc);
@@ -360,7 +360,7 @@ fn validate_map_color(block: &Block, data: &Everything, sc: &mut ScopeContext) {
         vd.field_validated("max_color", validate_possibly_named_color);
         vd.field_script_value("factor", sc);
     });
-    validate_ifelse_sequence(block, "if", "else_if", "else");
+    validate_ifelse_sequence(block, "if", "else_if", "else", Severity::Warning);
     for field in &["if", "else_if", "else"] {
         vd.multi_field_validated_block_sc(field, sc, validate_map_color);
     }

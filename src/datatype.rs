@@ -575,6 +575,17 @@ pub fn validate_datatypes(
             }
         }
 
+        // `SCOPE.sCountry('name')` and the like become empty text if `scope:name` is not set.
+        if lang.is_some()
+            && i == 1
+            && codes[0].name.is("SCOPE")
+            && (code.name.starts_with("s") || code.name.starts_with("gs"))
+            && code.arguments.len() == 1
+            && let CodeArg::Literal(ref name) = code.arguments[0]
+        {
+            sc.expect_scope_in_text(name);
+        }
+
         // `X.ScriptValue('name')` evaluates the script value in the scope context built by X.
         // When X fully determines that context, check the script value's scope requirements.
         if found

@@ -6,7 +6,7 @@
 //! The main entry point is [`validate_desc`].
 
 use crate::block::{BV, Block, Comparator, Eq::Single};
-use crate::context::ScopeContext;
+use crate::context::{Check, ScopeContext};
 use crate::everything::Everything;
 use crate::item::Item;
 use crate::report::{ErrorKey, Severity, warn};
@@ -31,7 +31,9 @@ fn validate_desc_map_block(
     let mut vd = Validator::new(block, data);
     let mut seen_desc = false;
     let mut seen_unconditional_desc = false;
+    let mut trigger_check = Check::default();
     vd.unknown_fields(|key, bv| {
+        let checkpoint = sc.checkpoint();
         if key.is("desc") || key.is("first_valid") || key.is("random_valid") {
             if seen_desc && caller == "triggered_desc" {
                 let msg = "multiple descs in one triggered_desc";
@@ -69,6 +71,14 @@ fn validate_desc_map_block(
                 }
                 validate_desc_map_block(key.as_str(), block, data, sc, f);
                 seen_desc = true;
+                if caller == "first_valid" {
+                    // The next ones are tried only if this trigger is false
+                    sc.forget_checks(checkpoint);
+                    let check = sc.take_check().negate();
+                    sc.set_check(check);
+                    sc.assume_check();
+                    return;
+                }
             }
         } else if key.is("trigger") {
             if let Some(block) = bv.expect_block() {
@@ -77,7 +87,10 @@ fn validate_desc_map_block(
                     warn(ErrorKey::Validation).msg(msg).loc(key).push();
                 }
                 validate_trigger(block, data, sc, Tooltipped::No);
+                trigger_check = sc.take_check();
             }
+            // The rest of the block depends on this trigger
+            return;
         } else if key.is("switch") {
             if let Some(block) = bv.expect_block() {
                 // See also `validate_switch` function which is for effects.
@@ -113,7 +126,9 @@ fn validate_desc_map_block(
         } else {
             warn(ErrorKey::UnknownField).msg("unexpected key in description").loc(key).push();
         }
+        sc.forget_checks(checkpoint);
     });
+    sc.set_check(trigger_check);
 }
 
 /// Like [`validate_desc`], but allows the caller to decide what to do with the strings found in
@@ -132,7 +147,9 @@ pub fn validate_desc_map<F: Fn(&Token, &Everything, &mut ScopeContext)>(
             }
         }
         BV::Block(b) => {
+            let checkpoint = sc.checkpoint();
             validate_desc_map_block("", b, data, sc, &f);
+            sc.forget_checks(checkpoint);
         }
     }
 }

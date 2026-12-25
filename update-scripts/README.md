@@ -42,3 +42,5 @@ Other:
 - `report_diff.py OLD.json NEW.json` — diff two `--json` tiger outputs
   (`--changed-files LIST` restricts to files in a list, e.g. from `game_diff.sh --names`).
 - `stdt.py BANK` — print all paths in an FMOD `.strings.bank`.
+- `game_test.py MOD_DIR` — run script in a headless game and show the errors it logs. See
+  `game_testing.md`.

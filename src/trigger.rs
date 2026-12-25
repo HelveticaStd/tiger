@@ -5,7 +5,9 @@ use bitflags::bitflags;
 use std::str::FromStr;
 
 use crate::block::{BV, Block, Comparator, Eq::*, Field};
-use crate::context::{IfElseBranches, Reason, ScopeContext, Temporary};
+use crate::context::{
+    Check, CheckBuilder, CheckLogic, IfElseBranches, Reason, ScopeContext, Temporary,
+};
 use crate::data::genes::Gene;
 use crate::data::trigger_localization::validate_trigger_localization;
 use crate::date::Date;
@@ -45,7 +47,9 @@ pub fn scope_trigger(name: &Token, data: &Everything) -> Option<(Scopes, Trigger
 /// The standard interface to trigger validation. Validates a trigger in the given [`ScopeContext`].
 ///
 /// `tooltipped` determines what warnings are emitted related to tooltippability of the triggers
-/// inside the block.
+/// inside the block. The script that is validated next is assumed to run only if the trigger is true.
+///
+/// See [`ScopeContext::forget_checks()`] for how to end that assumption.
 ///
 /// Returns true iff the trigger had side effects (such as saving scopes).
 pub fn validate_trigger(
@@ -55,7 +59,7 @@ pub fn validate_trigger(
     tooltipped: Tooltipped,
 ) -> bool {
     let vd = Validator::new(block, data);
-    validate_trigger_internal(
+    let side_effects = validate_trigger_internal(
         Lowercase::empty(),
         ListType::None,
         block,
@@ -64,7 +68,9 @@ pub fn validate_trigger(
         vd,
         tooltipped,
         false,
-    )
+    );
+    sc.assume_true();
+    side_effects
 }
 
 /// Like [`validate_trigger`] but specifies a maximum [`Severity`] for the reports emitted by this
@@ -80,7 +86,7 @@ pub fn validate_trigger_max_sev(
 ) -> bool {
     let mut vd = Validator::new(block, data);
     vd.set_max_severity(max_sev);
-    validate_trigger_internal(
+    let side_effects = validate_trigger_internal(
         Lowercase::empty(),
         ListType::None,
         block,
@@ -89,7 +95,9 @@ pub fn validate_trigger_max_sev(
         vd,
         tooltipped,
         false,
-    )
+    );
+    sc.assume_check();
+    side_effects
 }
 
 /// The interface to trigger validation when [`validate_trigger`] is too limited.
@@ -103,6 +111,9 @@ pub fn validate_trigger_max_sev(
 /// `negated` is true iff this trigger is tested in a negative sense, for example if it is
 /// somewhere inside a `NOT = { ... }` block. `negated` is propagated to all sub-blocks and is
 /// flipped when another `NOT` or similar is encountered inside this one.
+///
+/// What the trigger says about the existence of named scopes is left in `sc`, for
+/// [`ScopeContext::take_check()`] or [`ScopeContext::assume_check()`].
 ///
 /// Returns true iff the trigger had side effects (such as saving scopes).
 // TODO: `in_list` could be removed if the code checks directly for the `any_` prefix instead.
@@ -119,6 +130,8 @@ pub fn validate_trigger_internal(
 ) -> bool {
     let mut side_effects = false;
     let max_sev = vd.max_severity();
+    let checkpoint = sc.checkpoint();
+    let mut limit_check = Check::default();
     vd.set_case_sensitive(false);
 
     // If this condition looks weird, it's because the negation from for example NOR has already
@@ -163,7 +176,9 @@ pub fn validate_trigger_internal(
             }
             side_effects |= validate_trigger(block, data, sc, Tooltipped::No);
         });
-        sc.branch_condition_done();
+        limit_check = sc.take_check();
+        sc.set_check(limit_check.clone());
+        sc.branch_condition_done(true);
     } else {
         vd.ban_field("limit", || "`trigger_if`, `trigger_else_if` or `trigger_else`");
     }
@@ -225,71 +240,47 @@ pub fn validate_trigger_internal(
         vd.ban_field("amount", || "`calc_true_if`");
     }
 
-    validate_ifelse_sequence(block, "trigger_if", "trigger_else_if", "trigger_else");
+    validate_ifelse_sequence(
+        block,
+        "trigger_if",
+        "trigger_else_if",
+        "trigger_else",
+        Severity::Fatal,
+    );
 
+    let logic = if caller == "or" || caller == "nor" || caller == "not" || caller == "all_false" {
+        CheckLogic::Any
+    } else if caller == "calc_true_if" || caller == "weighted_calc_true_if" {
+        CheckLogic::Unknown
+    } else {
+        CheckLogic::All
+    };
+    let mut builder = CheckBuilder::new(logic);
     let mut branches = IfElseBranches::new("trigger_if", "trigger_else_if", "trigger_else");
+    let mut sequence = None;
     vd.unknown_fields_any_cmp(|key, cmp, bv| {
+        if !branches.continues(key) {
+            finish_trigger_sequence(&mut branches, &mut sequence, &mut builder, sc, data);
+        }
+        let checkpoint = sc.checkpoint();
         branches.next_field(key, bv, sc, data);
-        if key.is("value") {
-            validate_script_value(bv, data, sc);
-            side_effects = true;
-            return;
-        }
+        let earlier = branches.is_open().then(|| sc.failed_conditions());
 
-        if key.is("desc") || key.is("DESC") {
-            validate_desc(bv, data, sc);
-            return;
-        }
-
-        if key.is("object") {
-            if let Some(token) = bv.expect_value() {
-                validate_target_ok_this(token, data, sc, Scopes::non_primitive());
-            }
-            return;
-        }
-
-        if let Some((it_type, it_name)) = key.split_once('_')
-            && let Ok(ltype) = ListType::try_from(it_type.as_str())
-            && let Some((inscopes, outscope)) = scope_iterator(&it_name, data, sc)
-        {
-            if !ltype.is_for_triggers() {
-                let msg = format!("cannot use `{it_type}_` list in a trigger");
-                err(ErrorKey::Validation).msg(msg).loc(key).push();
-                return;
-            }
-            sc.expect(inscopes, &Reason::Token(key.clone()), data);
-            if let Some(block) = bv.expect_block() {
-                precheck_iterator_fields(ltype, it_name.as_str(), block, data, sc);
-                sc.open_scope(outscope, key.clone());
-                sc.enter_loop();
-                let mut vd = Validator::new(block, data);
-                vd.set_max_severity(max_sev);
-                side_effects |= validate_trigger_internal(
-                    &Lowercase::new(it_name.as_str()),
-                    ltype,
-                    block,
-                    data,
-                    sc,
-                    vd,
-                    tooltipped,
-                    negated,
-                );
-                sc.exit_loop();
-                sc.close();
-            }
-            return;
-        }
-
-        if caller == "weighted_calc_true_if" && data.get_trigger(key).is_some() {
-            let msg =
-                "scripted triggers don't work in `weighted_calc_true_if` (confirmed for 1.16)";
-            err(ErrorKey::Bugs).msg(msg).loc(key).push();
-        }
-
+        let field_checkpoint = sc.checkpoint();
+        sc.set_check(Check::default());
         side_effects |=
-            validate_trigger_key_bv(key, cmp, bv, data, sc, tooltipped, negated, max_sev);
+            validate_trigger_field(caller, key, cmp, bv, data, sc, tooltipped, negated, max_sev);
+        let check = sc.take_check();
+        sc.forget_checks(field_checkpoint);
+
+        if let Some(earlier) = earlier {
+            let (so_far, _) = sequence.get_or_insert_with(|| (Check::impossible(), checkpoint));
+            *so_far = std::mem::take(so_far).either(check.given(&earlier));
+        } else {
+            builder.add(check, sc);
+        }
     });
-    branches.finish(sc, data);
+    finish_trigger_sequence(&mut branches, &mut sequence, &mut builder, sc, data);
 
     if caller == "modifier" {
         // check add and factor at the end, accounting for any temporary scope saved
@@ -305,7 +296,108 @@ pub fn validate_trigger_internal(
         });
     }
 
+    sc.forget_checks(checkpoint);
+    sc.set_check(builder.finish().given(&limit_check));
     side_effects
+}
+
+/// If a `trigger_if` sequence is in progress, finish it and add its outcome to `builder`.
+///
+/// `sequence` holds the combined outcome of its branches, and the checkpoint from before it.
+fn finish_trigger_sequence(
+    branches: &mut IfElseBranches,
+    sequence: &mut Option<(Check, usize)>,
+    builder: &mut CheckBuilder,
+    sc: &mut ScopeContext,
+    data: &Everything,
+) {
+    if let Some((mut check, checkpoint)) = sequence.take() {
+        if branches.may_skip_all() {
+            // The sequence is true if none of its branches apply
+            check = check.either(sc.failed_conditions());
+        }
+        branches.finish(sc, data);
+        sc.forget_checks(checkpoint);
+        builder.add(check, sc);
+    }
+}
+
+/// Validate a single field in a trigger block. `caller` is the key that opened the block.
+///
+/// Returns true iff the trigger had side effects (such as saving scopes).
+#[allow(clippy::too_many_arguments)]
+fn validate_trigger_field(
+    caller: &Lowercase,
+    key: &Token,
+    cmp: Comparator,
+    bv: &BV,
+    data: &Everything,
+    sc: &mut ScopeContext,
+    tooltipped: Tooltipped,
+    negated: bool,
+    max_sev: Severity,
+) -> bool {
+    if key.is("value") {
+        validate_script_value(bv, data, sc);
+        return true;
+    }
+
+    if key.is("desc") || key.is("DESC") {
+        validate_desc(bv, data, sc);
+        return false;
+    }
+
+    if key.is("object") {
+        if let Some(token) = bv.expect_value() {
+            validate_target_ok_this(token, data, sc, Scopes::non_primitive());
+        }
+        return false;
+    }
+
+    if let Some((it_type, it_name)) = key.split_once('_')
+        && let Ok(ltype) = ListType::try_from(it_type.as_str())
+        && let Some((inscopes, outscope)) = scope_iterator(&it_name, data, sc)
+    {
+        if !ltype.is_for_triggers() {
+            let msg = format!("cannot use `{it_type}_` list in a trigger");
+            err(ErrorKey::Validation).msg(msg).loc(key).push();
+            return false;
+        }
+        sc.expect(inscopes, &Reason::Token(key.clone()), data);
+        let mut side_effects = false;
+        if let Some(block) = bv.expect_block() {
+            precheck_iterator_fields(ltype, it_name.as_str(), block, data, sc);
+            sc.open_scope(outscope, key.clone());
+            sc.enter_loop();
+            let mut vd = Validator::new(block, data);
+            vd.set_max_severity(max_sev);
+            side_effects = validate_trigger_internal(
+                &Lowercase::new(it_name.as_str()),
+                ltype,
+                block,
+                data,
+                sc,
+                vd,
+                tooltipped,
+                negated,
+            );
+            sc.exit_loop();
+            sc.close();
+            let check = sc.take_check();
+            // With `count` or `percent`, it can be true without any of the scopes matching.
+            if !block.has_key("count") && !block.has_key("percent") {
+                sc.set_check(check.only_if_true());
+            }
+        }
+        return side_effects;
+    }
+
+    if caller == "weighted_calc_true_if" && data.get_trigger(key).is_some() {
+        let msg = "scripted triggers don't work in `weighted_calc_true_if` (confirmed for 1.16)";
+        err(ErrorKey::Bugs).msg(msg).loc(key).push();
+    }
+
+    validate_trigger_key_bv(key, cmp, bv, data, sc, tooltipped, negated, max_sev)
 }
 
 /// Validate a trigger given its key and argument. It is like [`validate_trigger_internal`] except
@@ -337,9 +429,14 @@ pub fn validate_trigger_key_bv(
                     fatal(ErrorKey::Macro).msg("expected macro arguments").loc(token).push();
                     return side_effects;
                 }
+                let is_no = token.lowercase_is("no");
                 let negated = if token.is("no") { !negated } else { negated };
                 // TODO: check side_effects
                 trigger.validate_call(key, data, sc, tooltipped, negated);
+                if is_no {
+                    let check = sc.take_check().negate();
+                    sc.set_check(check);
+                }
             }
             BV::Block(block) => {
                 let parms = trigger.macro_parms();
@@ -528,6 +625,7 @@ pub fn validate_trigger_rhs(
         BV::Block(b) => {
             validate_type_scope_block(key, b);
             sc.finalize_builder();
+            let key_check = sc.take_check();
             let mut vd = Validator::new(b, data);
             vd.set_max_severity(max_sev);
             side_effects |= validate_trigger_internal(
@@ -541,6 +639,12 @@ pub fn validate_trigger_rhs(
                 negated,
             );
             sc.close();
+            let mut check = sc.take_check().given(&key_check);
+            if matches!(cmp, Comparator::Equals(Question)) {
+                // It's also false if the scope in `key` does not exist
+                check = check.only_if_true();
+            }
+            sc.set_check(check);
         }
     }
 
@@ -603,6 +707,7 @@ fn match_trigger_fields(
             }
         }
     }
+    sc.set_check(Check::default());
     side_effects
 }
 
@@ -632,6 +737,9 @@ fn match_trigger_bv(
         Trigger::Boolean => {
             if let Some(token) = bv.expect_value() {
                 validate_target(token, data, sc, Scopes::Bool);
+                if name.lowercase_is("always") && (token.is("yes") || token.is("no")) {
+                    sc.set_check(Check::constant(token.is("yes")));
+                }
             }
         }
         Trigger::CompareValue => {
@@ -756,6 +864,12 @@ fn match_trigger_bv(
                 if name_lc == "custom_description" {
                     tooltipped = Tooltipped::No;
                 }
+                // `any_false` is not in the list above, but it is the same as `nand`
+                let flips = name_lc == "any_false"
+                    || name_lc == "all_false"
+                    || name_lc == "not"
+                    || name_lc == "nand"
+                    || name_lc == "nor";
                 let mut vd = Validator::new(block, data);
                 vd.set_max_severity(max_sev);
                 side_effects |= validate_trigger_internal(
@@ -768,12 +882,36 @@ fn match_trigger_bv(
                     tooltipped,
                     negated,
                 );
+                if flips {
+                    let check = sc.take_check().negate();
+                    sc.set_check(check);
+                }
             }
         }
         Trigger::Special => {
             if name.is("exists") {
                 if let Some(token) = bv.expect_value() {
                     let multipart = token.as_str().contains('.');
+                    // `exists = scope:name.something` is also false if `scope:name` is not set
+                    let first =
+                        token.split_once('.').map_or_else(|| token.clone(), |(first, _)| first);
+                    let is_named = match first.split_once(':') {
+                        Some((prefix, name)) if prefix.lowercase_is("scope") => {
+                            sc.exists_scope(name.as_str(), &first);
+                            if !multipart {
+                                sc.false_if_no_scope(&name);
+                            }
+                            true
+                        }
+                        Some((prefix, name)) if prefix.lowercase_is("local_var") => {
+                            sc.exists_local(name.as_str(), &first);
+                            if !multipart {
+                                sc.false_if_no_local(&name);
+                            }
+                            true
+                        }
+                        _ => false,
+                    };
                     if token.is("yes") || token.is("no") {
                         let msg = "`exists = yes/no` does not work";
                         let info = if token.is("yes") {
@@ -782,22 +920,8 @@ fn match_trigger_bv(
                             "try `NOT = { exists = this }`"
                         };
                         warn(ErrorKey::Scopes).msg(msg).info(info).loc(token).push();
-                    } else if token.starts_with("scope:") && !multipart {
-                        // exists = scope:name is used to check if that scope name was set
-                        let scope_name = token.as_str().strip_prefix("scope:").unwrap();
-                        if negated {
-                            sc.absent_scope(scope_name);
-                        } else {
-                            sc.exists_scope(scope_name, token);
-                        }
-                    } else if token.starts_with("local_var:") && !multipart {
-                        // exists = local_var:name is used to check if that local variable was set
-                        if !negated {
-                            sc.exists_local(
-                                token.as_str().strip_prefix("local_var:").unwrap(),
-                                token,
-                            );
-                        }
+                    } else if is_named && !multipart {
+                        // This only checks whether the named scope or local variable is set
                     } else if (token.starts_with("global_var:") || token.starts_with("var:"))
                         && !multipart
                     {
@@ -831,6 +955,7 @@ fn match_trigger_bv(
             } else if name.is("has_local_variable") {
                 if let Some(token) = bv.expect_value() {
                     sc.exists_local(token.as_str(), token);
+                    sc.false_if_no_local(token);
                 }
             } else if name.is("has_local_variable_list") {
                 if let Some(token) = bv.expect_value() {
@@ -1038,8 +1163,9 @@ fn match_trigger_bv(
                                     negated,
                                     max_sev,
                                 );
+                                sc.assume_check();
                             }
-                            sc.branch_condition_done();
+                            sc.branch_condition_done(true);
                             side_effects |= validate_trigger(block, data, sc, tooltipped);
                         });
                         sc.finish_branches(has_fallback, data);
@@ -1547,12 +1673,12 @@ pub fn validate_argument_scope(
     validate_argument_internal(arg, validation, data, sc);
 
     if func.lowercase_is("scope") {
-        if part_flags.contains(PartFlags::Last | PartFlags::Question) {
+        if part_flags.contains(PartFlags::Question) {
             sc.exists_scope(arg.as_str(), part);
         }
         sc.replace_named_scope(arg.as_str(), part);
     } else if func.lowercase_is("local_var") {
-        if part_flags.contains(PartFlags::Last | PartFlags::Question) {
+        if part_flags.contains(PartFlags::Question) {
             sc.exists_local(arg.as_str(), part);
         }
         sc.replace_local_variable(arg.as_str(), part);

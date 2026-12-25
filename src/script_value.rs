@@ -77,13 +77,15 @@ fn validate_inner(
         }
         // Here `else` belongs to the `progress_condition`, not to an `if`
     } else {
-        validate_ifelse_sequence(block, "if", "else_if", "else");
+        validate_ifelse_sequence(block, "if", "else_if", "else", Severity::Warning);
     }
     vd.set_allow_questionmark_equals(true);
     // In a `progress_condition`, the `else` is not part of an `if` sequence
     let key_else = if ctx == Context::ProgressCondition { "" } else { "else" };
     let mut branches = IfElseBranches::new("if", "else_if", key_else);
+    let checkpoint = sc.checkpoint();
     vd.unknown_fields_cmp(|token, cmp, bv| {
+        sc.forget_checks(checkpoint);
         branches.next_field(token, bv, sc, data);
         if token.is("save_temporary_scope_as") {
             // save_temporary_scope_as is now allowed in script values
@@ -200,8 +202,9 @@ fn validate_inner(
                                 false,
                                 Severity::Error,
                             );
+                            sc.assume_check();
                         }
-                        sc.branch_condition_done();
+                        sc.branch_condition_done(true);
                         let vd = Validator::new(block, data);
                         made_changes |=
                             validate_inner(vd, block, data, sc, have_value, check_desc, nested);
@@ -267,7 +270,9 @@ fn validate_inner(
             sc.close();
         }
     });
+    sc.forget_checks(checkpoint);
     branches.finish(sc, data);
+    sc.take_check();
     made_changes
 }
 
@@ -336,7 +341,7 @@ fn validate_if(
     vd.field_validated_block("limit", |block, data| {
         side_effects |= validate_trigger(block, data, sc, Tooltipped::No);
     });
-    sc.branch_condition_done();
+    sc.branch_condition_done(true);
     side_effects |= validate_inner(vd, block, data, sc, TriBool::Maybe, check_desc, ctx);
 
     if !side_effects {
@@ -365,7 +370,7 @@ fn validate_else(
         tips(ErrorKey::IfElse).msg(msg).info(info).loc(key).push();
         side_effects |= validate_trigger(block, data, sc, Tooltipped::No);
     });
-    sc.branch_condition_done();
+    sc.branch_condition_done(true);
     side_effects |= validate_inner(vd, block, data, sc, TriBool::Maybe, check_desc, ctx);
 
     if !side_effects {

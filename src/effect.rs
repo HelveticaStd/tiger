@@ -114,19 +114,23 @@ pub fn validate_effect_internal(
         || caller == "random_list"
         || caller == "option"
     {
-        sc.branch_condition_done();
+        // The options of a `random_list` or an event don't depend on earlier ones being rejected
+        sc.branch_condition_done(caller != "random_list" && caller != "option");
     }
 
-    validate_ifelse_sequence(block, "if", "else_if", "else");
+    validate_ifelse_sequence(block, "if", "else_if", "else", Severity::Fatal);
 
     vd.set_allow_questionmark_equals(true);
     let mut has_tooltip = false;
     let mut branches = IfElseBranches::new("if", "else_if", "else");
+    let checkpoint = sc.checkpoint();
     vd.unknown_fields_cmp(|key, cmp, bv| {
+        sc.forget_checks(checkpoint);
         branches.next_field(key, bv, sc, data);
         has_tooltip |=
             validate_effect_field(caller, key, cmp, bv, data, sc, tooltipped, special_tokens);
     });
+    sc.forget_checks(checkpoint);
     branches.finish(sc, data);
     has_tooltip
 }
@@ -191,6 +195,7 @@ pub fn validate_effect_field(
                 }
             }
         }
+        sc.validate_fired(data);
         return has_tooltip && tooltipped.is_tooltipped();
     }
 

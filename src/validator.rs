@@ -415,15 +415,12 @@ impl<'a> Validator<'a> {
     /// If it would be useful, validate the action with the given `ScopeContext`.
     /// Expect no more than one `name` field in the block.
     /// Returns true iff the field is present.
-    pub fn field_action(&mut self, name: &str, sc: &ScopeContext) -> bool {
+    pub fn field_action(&mut self, name: &str, sc: &mut ScopeContext) -> bool {
         let sev = self.max_severity;
-        let data = &self.data;
         self.field_check(name, AllowInject::Yes, |_, bv| {
             if let Some(token) = bv.expect_value() {
                 self.data.verify_exists_max_sev(Item::OnAction, token, sev);
-                if let Some(mut action_sc) = sc.root_for_action(token, self.data) {
-                    self.data.on_actions.validate_call(token, data, &mut action_sc);
-                }
+                sc.fire_action(token, self.data);
             }
         })
     }
@@ -439,9 +436,7 @@ impl<'a> Validator<'a> {
             if let Some(token) = bv.expect_value() {
                 self.data.verify_exists_max_sev(Item::Event, token, sev);
                 self.data.event_check_scope(token, sc);
-                if let Some(mut event_sc) = sc.root_for_event(token, self.data) {
-                    self.data.event_validate_call(token, &mut event_sc);
-                }
+                sc.fire_event(token, self.data);
             }
         })
     }
@@ -752,6 +747,7 @@ impl<'a> Validator<'a> {
                 tooltipped,
                 false,
             );
+            sc.assume_check();
         })
     }
 

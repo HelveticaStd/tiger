@@ -2,7 +2,7 @@
 
 use std::fmt::{Display, Formatter};
 
-use crate::block::{BV, Block, Field};
+use crate::block::{BV, Block, BlockItem, Field};
 use crate::context::ScopeContext;
 use crate::data::scripted_modifiers::ScriptedModifier;
 use crate::everything::Everything;
@@ -584,31 +584,39 @@ pub fn validate_type_scope_block(key: &Token, block: &Block) {
     }
 }
 
-pub fn validate_ifelse_sequence(block: &Block, key_if: &str, key_elseif: &str, key_else: &str) {
+/// Check that every `else_if` and `else` in `block` directly follows an `if` or `else_if`.
+///
+/// `sev` is the severity for the ones that don't. They crash the game while loading if they are in
+/// effects or triggers, but not if they are in script values (tested in 1.15.3).
+pub fn validate_ifelse_sequence(
+    block: &Block,
+    key_if: &str,
+    key_elseif: &str,
+    key_else: &str,
+    sev: Severity,
+) {
     let mut seen_if = false;
-    for (key, block) in block.iter_definitions() {
+    for item in block.iter_items() {
+        let BlockItem::Field(Field(key, _, bv)) = item else {
+            seen_if = false;
+            continue;
+        };
         if key.is(key_if) {
             seen_if = true;
-            continue;
-        } else if key.is(key_elseif) {
+        } else if key.is(key_elseif) || key.is(key_else) {
             if !seen_if {
-                let msg = format!("`{key_elseif} without preceding `{key_if}`");
-                warn(ErrorKey::IfElse).msg(msg).loc(key).push();
+                let msg = format!("`{key}` without preceding `{key_if}`");
+                let mut info = format!("it must come directly after `{key_if}` or `{key_elseif}`");
+                if sev == Severity::Fatal {
+                    info.push_str(", otherwise the game crashes while loading");
+                }
+                report(ErrorKey::IfElse, sev).msg(msg).info(info).loc(key).push();
             }
-            seen_if = true;
-            continue;
-        } else if key.is(key_else) {
-            if !seen_if {
-                let msg = format!("`{key_else} without preceding `{key_if}`");
-                warn(ErrorKey::IfElse).msg(msg).loc(key).push();
-            }
-            if block.has_key("limit") {
-                // `else` with a `limit`, followed by another `else`, does work.
-                seen_if = true;
-                continue;
-            }
+            // `else` with a `limit`, followed by another `else`, does work.
+            seen_if = key.is(key_elseif) || bv.get_block().is_some_and(|b| b.has_key("limit"));
+        } else {
+            seen_if = false;
         }
-        seen_if = false;
     }
 }
 

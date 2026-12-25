@@ -188,6 +188,7 @@ impl Trigger {
                 our_sc.set_strict_scopes(false);
             }
             sc.expect_compatibility(&our_sc, key, data);
+            sc.adopt_check(&our_sc, data);
             self.cache.insert(key, &[], tooltipped, negated, our_sc);
         }
     }
@@ -207,6 +208,7 @@ impl Trigger {
     ) -> bool {
         self.cache.perform(key, args, tooltipped, negated, |our_sc| {
             sc.expect_compatibility(our_sc, key, data);
+            sc.adopt_check(our_sc, data);
         })
     }
 
@@ -249,6 +251,7 @@ impl Trigger {
                 our_sc.set_strict_scopes(false);
             }
             sc.expect_compatibility(&our_sc, key, data);
+            sc.adopt_check(&our_sc, data);
             self.cache.insert(key, args, tooltipped, negated, our_sc);
         }
     }

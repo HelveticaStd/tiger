@@ -255,6 +255,30 @@ pub fn validate_save_scope(
     vd.accept();
 }
 
+/// A specific validator for the `clear_saved_scope` effect.
+pub fn validate_clear_saved_scope(
+    _key: &Token,
+    mut vd: ValueValidator,
+    sc: &mut ScopeContext,
+    _tooltipped: Tooltipped,
+) {
+    vd.identifier("scope name");
+    sc.clear_scope(vd.value());
+    vd.accept();
+}
+
+/// A specific validator for the `remove_local_variable` effect.
+pub fn validate_remove_local_variable(
+    _key: &Token,
+    mut vd: ValueValidator,
+    sc: &mut ScopeContext,
+    _tooltipped: Tooltipped,
+) {
+    vd.identifier("variable name");
+    sc.clear_local(vd.value());
+    vd.accept();
+}
+
 /// A specific validator for the `save_scope_value` effect.
 pub fn validate_save_scope_value(
     key: &Token,
@@ -267,11 +291,12 @@ pub fn validate_save_scope_value(
     let temp = if key.as_str().contains("_temporary_") { Temporary::Yes } else { Temporary::No };
     vd.req_field("name");
     vd.req_field("value");
+    // The value is evaluated before the scope is saved, so it can't refer to the new scope.
+    vd.field_script_value_or_flag("value", sc);
     if let Some(name) = vd.field_identifier_or_flag("name", sc) {
         // TODO: examine `value` field to check its real scope type
         sc.define_name_token(name.as_str(), Scopes::primitive(), name, temp);
     }
-    vd.field_script_value_or_flag("value", sc);
 }
 
 /// A specific validator for the three `set_variable` effects (`global`, `local`, and default).
@@ -310,9 +335,9 @@ pub fn validate_set_variable(
                             validate_target_source(token, data, sc, target_scopes);
                         value = source.map_or(VarValue::Known(outscopes), VarValue::Copy);
                     } else if let Some(name) = &name {
-                        let target_scopes = sc.local_variable_scopes(name.as_str(), data);
+                        // The old value is replaced, so its type doesn't matter.
                         let outscopes =
-                            validate_target_ok_this_weak(token, data, sc, target_scopes);
+                            validate_target_ok_this_weak(token, data, sc, Scopes::all_but_none());
                         sc.set_local_variable(name, outscopes);
                     }
                 }
@@ -370,8 +395,9 @@ pub fn validate_switch(
                     false,
                     Severity::Error,
                 );
+                sc.assume_check();
             }
-            sc.branch_condition_done();
+            sc.branch_condition_done(true);
 
             validate_effect(block, data, sc, tooltipped);
         });
@@ -394,9 +420,7 @@ pub fn validate_trigger_event(
         BV::Value(token) => {
             data.verify_exists(Item::Event, token);
             data.event_check_scope(token, sc);
-            if let Some(mut event_sc) = sc.root_for_event(token, data) {
-                data.event_validate_call(token, &mut event_sc);
-            }
+            sc.fire_event(token, data);
         }
         BV::Block(block) => {
             let mut vd = Validator::new(block, data);

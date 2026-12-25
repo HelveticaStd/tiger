@@ -102,6 +102,13 @@ Local helper scripts live in `update-scripts/`.
    `update-scripts/vanilla_run.sh --baseline <@- commit id> --mod ~/Desktop/Better-Politics-Mod-Vic-3/better-politics-mod`
    (the script takes a git rev; get it with `jj log -r @- --no-graph -T commit_id`).
 
+## Testing script in the game
+
+To find out how the game treats a piece of script, run it headless with
+`update-scripts/game_test.py <mod dir>`. It prints the errors the game logs for each test. Read
+`update-scripts/game_testing.md` first: it explains how to write tests and which failures the game
+does not log. Do this before adding or changing a check whose in-game behavior is uncertain.
+
 ## Interpreting vanilla reports
 
 - Report counts vary run to run: some scope and variable deductions depend on validation order

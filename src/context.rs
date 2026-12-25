@@ -15,8 +15,207 @@ use crate::variables::{VarKind, VarRef};
 /// When reporting an unknown scope, list alternative scope names if there are not more than this.
 const MAX_SCOPE_NAME_LIST: usize = 6;
 
-/// Maps the names of named scopes to indices into the `ScopeContext::named` vector.
-type ScopeNames = TigerHashMap<&'static str, (usize, Temporary)>;
+/// Maps the names of named scopes or local variables to indices into the `ScopeContext::named` vector.
+type NameMap = TigerHashMap<&'static str, (usize, Temporary)>;
+
+/// Names of named scopes and local variables, with the index of the `named` entry made for each.
+type Facts = TigerHashMap<(NameKind, &'static str), usize>;
+
+/// The names that were found to exist and the ones that were found not to exist.
+#[derive(Clone, Debug, Default)]
+struct Findings {
+    exists: Facts,
+    absent: Facts,
+}
+
+/// The namespaces that are tracked separately for each branch of the script.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum NameKind {
+    Scope,
+    Local,
+}
+
+/// The named scopes and local variables that are known at some point in the script.
+#[derive(Clone, Debug, Default)]
+struct KnownNames {
+    scopes: NameMap,
+    locals: NameMap,
+    /// Names that the script checked and that don't exist here. They may still be in the maps
+    /// above, because they can exist in other branches.
+    absent: Facts,
+}
+
+impl KnownNames {
+    fn get(&self, kind: NameKind) -> &NameMap {
+        match kind {
+            NameKind::Scope => &self.scopes,
+            NameKind::Local => &self.locals,
+        }
+    }
+
+    fn get_mut(&mut self, kind: NameKind) -> &mut NameMap {
+        match kind {
+            NameKind::Scope => &mut self.scopes,
+            NameKind::Local => &mut self.locals,
+        }
+    }
+
+    /// Look up a name, unless it was cleared or is known to be absent.
+    fn find(&self, kind: NameKind, name: &'static str) -> Option<(usize, Temporary)> {
+        if self.absent.contains_key(&(kind, name)) {
+            return None;
+        }
+        self.get(kind).get(name).copied().filter(|(_, temp)| *temp != Temporary::Cleared)
+    }
+
+    /// Return the names that [`Self::find()`] can find.
+    fn present(&self, kind: NameKind) -> NameMap {
+        let mut names = self.get(kind).clone();
+        names.retain(|name, _| self.find(kind, name).is_some());
+        names
+    }
+}
+
+/// What the outcome of a trigger says about the existence of named scopes and local variables.
+/// `None` means that the trigger never has that outcome.
+#[derive(Clone, Debug)]
+pub struct Check {
+    if_true: Option<Findings>,
+    if_false: Option<Findings>,
+}
+
+impl Default for Check {
+    fn default() -> Self {
+        Self { if_true: Some(Findings::default()), if_false: Some(Findings::default()) }
+    }
+}
+
+impl Check {
+    /// The check for a trigger that always has the given outcome.
+    pub fn constant(outcome: bool) -> Self {
+        let mut check = Self::default();
+        if outcome {
+            check.if_false = None;
+        } else {
+            check.if_true = None;
+        }
+        check
+    }
+
+    /// The check for a trigger that has no outcome. It's the starting point for [`Self::either()`].
+    pub fn impossible() -> Self {
+        Self { if_true: None, if_false: None }
+    }
+
+    /// The check for a trigger that has the same outcome as either `self` or `other`.
+    #[must_use]
+    pub fn either(self, other: Self) -> Self {
+        Self {
+            if_true: common_findings(self.if_true, other.if_true),
+            if_false: common_findings(self.if_false, other.if_false),
+        }
+    }
+
+    #[must_use]
+    pub fn negate(self) -> Self {
+        Self { if_true: self.if_false, if_false: self.if_true }
+    }
+
+    /// Forget what is known if the trigger is false.
+    #[must_use]
+    pub fn only_if_true(self) -> Self {
+        Self { if_true: self.if_true, if_false: Some(Findings::default()) }
+    }
+
+    /// Add what is known because `condition` was true when this trigger was evaluated.
+    #[must_use]
+    pub fn given(self, condition: &Check) -> Self {
+        Self {
+            if_true: both_findings(self.if_true, condition.if_true.as_ref()),
+            if_false: both_findings(self.if_false, condition.if_true.as_ref()),
+        }
+    }
+}
+
+/// The findings that hold if both `a` and `b` apply.
+fn both_findings(a: Option<Findings>, b: Option<&Findings>) -> Option<Findings> {
+    let mut findings = a?;
+    let b = b?;
+    for (&key, &idx) in &b.exists {
+        findings.exists.entry(key).or_insert(idx);
+    }
+    for (&key, &idx) in &b.absent {
+        findings.absent.entry(key).or_insert(idx);
+    }
+    Some(findings)
+}
+
+/// The findings that hold if at least one of `a` and `b` applies.
+fn common_findings(a: Option<Findings>, b: Option<Findings>) -> Option<Findings> {
+    match (a, b) {
+        (Some(mut a), Some(b)) => {
+            a.exists.retain(|key, _| b.exists.contains_key(key));
+            a.absent.retain(|key, _| b.absent.contains_key(key));
+            Some(a)
+        }
+        (a, b) => a.or(b),
+    }
+}
+
+/// How the triggers in a block determine the outcome of the whole block.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CheckLogic {
+    /// Stops at the first trigger that is false, like `AND`
+    All,
+    /// Stops at the first trigger that is true, like `OR`
+    Any,
+    /// The outcome doesn't follow from any one trigger, as in `calc_true_if`
+    Unknown,
+}
+
+/// Combines the [`Check`]s of the triggers in a block, in the order in which the game evaluates
+/// them, and lets the [`ScopeContext`] know what each trigger can assume about the earlier ones.
+pub struct CheckBuilder {
+    logic: CheckLogic,
+    /// What is known if evaluation didn't stop yet.
+    passed: Option<Findings>,
+    /// What is known if evaluation stopped at any of the triggers so far.
+    stopped: Option<Findings>,
+}
+
+impl CheckBuilder {
+    pub fn new(logic: CheckLogic) -> Self {
+        Self { logic, passed: Some(Findings::default()), stopped: None }
+    }
+
+    pub fn add(&mut self, check: Check, sc: &mut ScopeContext) {
+        let (pass, stop) = match self.logic {
+            CheckLogic::All => (check.if_true, check.if_false),
+            CheckLogic::Any => (check.if_false, check.if_true),
+            CheckLogic::Unknown => return,
+        };
+        add_findings(&mut sc.known, pass.as_ref());
+        let stop = both_findings(stop, self.passed.as_ref());
+        self.stopped = common_findings(self.stopped.take(), stop);
+        self.passed = both_findings(self.passed.take(), pass.as_ref());
+    }
+
+    pub fn finish(self) -> Check {
+        match self.logic {
+            CheckLogic::All => Check { if_true: self.passed, if_false: self.stopped },
+            CheckLogic::Any => Check { if_true: self.stopped, if_false: self.passed },
+            CheckLogic::Unknown => Check::default(),
+        }
+    }
+}
+
+/// An event or `on_action` that is fired by a scripted effect. It is validated when the scopes of
+/// the effect's caller are known.
+#[derive(Clone, Debug)]
+struct Fired {
+    trace: ActionOrEvent,
+    sc: ScopeContext,
+}
 
 /// The `ScopeContext` represents what we know about the scopes leading to the `Block`
 /// currently being validated.
@@ -32,12 +231,10 @@ pub struct ScopeContext {
     /// root is always a `ScopeEntry::Scope`
     root: ScopeEntry,
 
-    /// Names of named scopes; the values are indices into the `named` vector.
-    scope_names: ScopeNames,
+    /// Names of named scopes and local variables; the values are indices into the `named` vector.
+    known: KnownNames,
     /// Names of named lists; the values are indices into the `named` vector.
     scope_list_names: TigerHashMap<&'static str, (usize, Temporary)>,
-    /// Names of local variables; the values are indices into the `named` vector.
-    local_names: TigerHashMap<&'static str, usize>,
     /// Names of local variable lists; the values are indices into the `named` vector.
     local_list_names: TigerHashMap<&'static str, usize>,
 
@@ -51,10 +248,29 @@ pub struct ScopeContext {
     /// Invariant: `named` and `is_input` are the same length.
     is_input: Vec<Option<Token>>,
 
+    /// The named scopes and local variables that must be set on entry to the current scope context,
+    /// even if the script saves something else in them later. The values are the indices of the
+    /// `named` entries for the values they have on entry.
+    inputs: Facts,
+
+    /// Indices of the `named` entries that are only known because the script checked that they
+    /// exist. They are available only where that check has passed.
+    checked: TigerHashSet<usize>,
+
+    /// What the most recently validated trigger says about the existence of names.
+    check: Check,
+
+    /// If this is the body of a scripted effect, the events and `on_actions` that it fires.
+    fired: Vec<Fired>,
+
     /// Where the script saved a named scope, set a local variable, or added to a local variable list,
     /// by index into `named`. Entries that were supplied by the game engine or by the caller, or that
     /// are only known because the script checked them, are not here.
     saved_at: TigerHashMap<usize, Token>,
+
+    /// For the `named` entries that stand for values saved in different branches, what each of those
+    /// values can be.
+    alternatives: TigerHashMap<usize, Vec<(Scopes, Reason)>>,
 
     /// The sets of mutually exclusive branches that are being validated, with the innermost one last.
     branch_points: Vec<BranchPoint>,
@@ -62,12 +278,13 @@ pub struct ScopeContext {
     /// How many iterators or `while` loops are we inside of, in this scope context?
     loop_depth: usize,
 
-    /// Named scopes for which the script checked that they do not exist.
-    checked_absent: TigerHashSet<&'static str>,
-
-    /// Input scopes that are also saved by this scope context, but in a different branch than the one
+    /// Inputs that are also saved by this scope context, but in a different branch than the one
     /// that needs them. If the script runs in a loop, an earlier iteration may have saved them.
-    sibling_inputs: TigerHashSet<&'static str>,
+    sibling_inputs: TigerHashSet<(NameKind, &'static str)>,
+
+    /// Named scopes that were reported as missing from a localization. They are not added to `known`,
+    /// so that using them in script is still reported.
+    missing_in_text: TigerHashSet<&'static str>,
 
     /// Is this scope level a level in progress? `is_builder` is used when evaluating scope chains
     /// like `root.liege.primary_title`. It affects the handling of `prev`, because the builder
@@ -113,10 +330,12 @@ pub struct ScopeContext {
 /// A point where the script chooses at most one out of several branches, such as an `if`/`else` sequence.
 #[derive(Clone, Debug)]
 struct BranchPoint {
-    /// The named scopes that are known when entering the next branch.
-    base: ScopeNames,
-    /// The named scopes that were known at the end of each branch that has been validated.
-    finished: Vec<ScopeNames>,
+    /// The names that are known when entering the next branch.
+    base: KnownNames,
+    /// The names that were known at the end of each branch that has been validated.
+    finished: Vec<KnownNames>,
+    /// What is known because the conditions of the branches so far were false.
+    failed: Option<Findings>,
     /// Can the branches be executed more than once?
     in_loop: bool,
 }
@@ -190,6 +409,10 @@ pub struct StashedBuilder {
 /// has already been evaluated with a similar-enough `ScopeContext`.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Signature {
+    /// Where the chain of events started, and where the latest one was fired. These are included so
+    /// that a problem is reported for every caller, and not just for the first one to be validated.
+    origin: Loc,
+    fired_at: Option<Loc>,
     root: Scopes,
     // these are all sorted
     scope_names: Vec<(&'static str, Scopes)>,
@@ -203,6 +426,8 @@ pub enum Temporary {
     No,
     Yes,
     Wiped,
+    /// The script cleared the scope or removed the local variable.
+    Cleared,
 }
 
 /// Backref index to pass to refer to the `this` scope.
@@ -243,17 +468,21 @@ impl ScopeContext {
         ScopeContext {
             scope_stack: vec![ScopeEntry::Rootref],
             root: ScopeEntry::Scope(root, Reason::Builtin(token.clone())),
-            scope_names: TigerHashMap::default(),
+            known: KnownNames::default(),
             scope_list_names: TigerHashMap::default(),
-            local_names: TigerHashMap::default(),
             local_list_names: TigerHashMap::default(),
             named: Vec::new(),
             is_input: Vec::new(),
             saved_at: TigerHashMap::default(),
+            alternatives: TigerHashMap::default(),
             branch_points: Vec::new(),
             loop_depth: 0,
-            checked_absent: TigerHashSet::default(),
+            inputs: Facts::default(),
+            checked: TigerHashSet::default(),
+            check: Check::default(),
+            fired: Vec::new(),
             sibling_inputs: TigerHashSet::default(),
+            missing_in_text: TigerHashSet::default(),
             is_builder: false,
             is_unrooted: false,
             prev_levels: 0,
@@ -276,17 +505,21 @@ impl ScopeContext {
         ScopeContext {
             scope_stack: vec![ScopeEntry::Scope(this, Reason::Token(token.clone()))],
             root: ScopeEntry::Scope(Scopes::all(), Reason::Token(token.clone())),
-            scope_names: TigerHashMap::default(),
+            known: KnownNames::default(),
             scope_list_names: TigerHashMap::default(),
-            local_names: TigerHashMap::default(),
             local_list_names: TigerHashMap::default(),
             named: Vec::new(),
             is_input: Vec::new(),
             saved_at: TigerHashMap::default(),
+            alternatives: TigerHashMap::default(),
             branch_points: Vec::new(),
             loop_depth: 0,
-            checked_absent: TigerHashSet::default(),
+            inputs: Facts::default(),
+            checked: TigerHashSet::default(),
+            check: Check::default(),
+            fired: Vec::new(),
             sibling_inputs: TigerHashSet::default(),
+            missing_in_text: TigerHashSet::default(),
             is_builder: false,
             is_unrooted: true,
             prev_levels: 0,
@@ -337,48 +570,137 @@ impl ScopeContext {
         self.source = source.into();
     }
 
-    /// Helper function for `root_for_event` and `root_for_action`.
-    fn root_for(&self, trace: ActionOrEvent, data: &Everything) -> Option<Self> {
-        if !self.strict_scopes || self.no_warn || self.traceback.contains(&trace) {
-            return None;
-        }
+    /// Helper function for [`Self::fire()`]. Return a `ScopeContext` for something that is fired from
+    /// the current one.
+    fn root_for(&self, trace: ActionOrEvent, data: &Everything) -> Self {
         let mut new_sc = self.clone();
-        for named in &mut new_sc.named {
-            if matches!(named, ScopeEntry::Rootref) {
-                *named = new_sc.root.clone();
-            }
-        }
+        new_sc.unlink_root();
         let (scopes, reason) = new_sc.scopes_reason(data);
         new_sc.root = ScopeEntry::Scope(scopes, reason.clone());
-        new_sc.scope_stack = vec![ScopeEntry::Rootref];
-        new_sc.prev_levels = 0;
-        new_sc.is_unrooted = false;
-        new_sc.scripted_body = false;
-        new_sc.branch_points.clear();
-        new_sc.loop_depth = 0;
+        new_sc.reset_levels();
         new_sc.traceback.push(trace);
         new_sc.wipe_temporaries();
-        Some(new_sc)
+        new_sc
     }
 
-    /// Create a `ScopeContext` to use for a triggered event, if validating the event with this
-    /// scope context is useful.
-    pub fn root_for_event<T: Into<Token>>(&self, event_id: T, data: &Everything) -> Option<Self> {
-        self.root_for(ActionOrEvent::new_event(event_id.into()), data)
-    }
-
-    /// Create a `ScopeContext` to use for a triggered action, if validating the action with this
-    /// scope context is useful.
-    pub fn root_for_action<T: Into<Token>>(&self, action: T, data: &Everything) -> Option<Self> {
-        let action = action.into();
-        if self.source == action {
-            return None;
+    /// Make the named scopes that refer to `root` independent of it.
+    fn unlink_root(&mut self) {
+        for named in &mut self.named {
+            if matches!(named, ScopeEntry::Rootref) {
+                *named = self.root.clone();
+            }
         }
-        self.root_for(ActionOrEvent::new_action(action), data)
+    }
+
+    /// Go back to a single scope level that is the same as `root`, outside of any script.
+    fn reset_levels(&mut self) {
+        self.scope_stack = vec![ScopeEntry::Rootref];
+        self.prev_levels = 0;
+        self.is_unrooted = false;
+        self.scripted_body = false;
+        self.branch_points.clear();
+        self.loop_depth = 0;
+        self.check = Check::default();
+        self.fired.clear();
+    }
+
+    /// Validate event `event_id` with this scope context, if that is useful.
+    pub fn fire_event(&mut self, event_id: &Token, data: &Everything) {
+        self.fire(ActionOrEvent::new_event(event_id.clone()), data);
+    }
+
+    /// Validate `on_action` `action` with this scope context, if that is useful.
+    pub fn fire_action(&mut self, action: &Token, data: &Everything) {
+        if self.source != *action {
+            self.fire(ActionOrEvent::new_action(action.clone()), data);
+        }
+    }
+
+    fn fire(&mut self, trace: ActionOrEvent, data: &Everything) {
+        if self.no_warn || self.traceback.contains(&trace) {
+            return;
+        }
+        if self.strict_scopes {
+            let sc = self.root_for(trace.clone(), data);
+            Fired { trace, sc }.validate(data);
+        } else if self.scripted_body {
+            let sc = self.root_for(trace.clone(), data);
+            self.fired.push(Fired { trace, sc });
+        }
+    }
+
+    /// Validate the events and `on_actions` fired by the scripted effect that was just called.
+    ///
+    /// Don't call this while holding a lock on the cache of a scripted effect, because the events
+    /// may call the same effect.
+    pub fn validate_fired(&mut self, data: &Everything) {
+        if self.strict_scopes {
+            for fired in std::mem::take(&mut self.fired) {
+                fired.validate(data);
+            }
+        }
+    }
+
+    /// Take over the events and `on_actions` fired by the scripted effect with scope context `other`.
+    fn adopt_fired(&mut self, other: &ScopeContext, data: &Everything) {
+        if !self.strict_scopes && !self.scripted_body {
+            return;
+        }
+        for Fired { trace, sc: other_sc } in &other.fired {
+            if self.traceback.contains(trace) {
+                continue;
+            }
+            let mut sc = self.clone();
+            sc.unlink_root();
+            sc.wipe_temporaries();
+            sc.root = other_sc.root.clone();
+            sc.reset_levels();
+            sc.traceback.extend(other_sc.traceback.iter().cloned());
+            sc.adopt_names(other_sc, data);
+            self.fired.push(Fired { trace: trace.clone(), sc });
+        }
+    }
+
+    /// Take over the names from `other` that it didn't get from its caller.
+    #[allow(clippy::indexing_slicing)] // invariant guarantees no panic
+    fn adopt_names(&mut self, other: &ScopeContext, data: &Everything) {
+        for kind in [NameKind::Scope, NameKind::Local] {
+            for (&name, &(oidx, temp)) in other.known.get(kind) {
+                let checked = other.checked.contains(&oidx);
+                if other.is_input[oidx].is_some()
+                    || (checked && self.known.find(kind, name).is_some())
+                {
+                    continue;
+                }
+                let (scopes, reason) = other.resolve_named(oidx, data);
+                let entry = ScopeEntry::Scope(scopes, reason.clone());
+                let saved_at = other.saved_at.get(&oidx).cloned();
+                let idx = self.bind_name(kind, name, entry, temp, saved_at);
+                if checked {
+                    self.checked.insert(idx);
+                }
+            }
+        }
+        for (&name, &(oidx, temp)) in &other.scope_list_names {
+            if other.is_input[oidx].is_none() {
+                let (scopes, reason) = other.resolve_named(oidx, data);
+                self.scope_list_names.insert(name, (self.named.len(), temp));
+                self.named.push(ScopeEntry::Scope(scopes, reason.clone()));
+                self.is_input.push(None);
+            }
+        }
+        for (&name, &oidx) in &other.local_list_names {
+            if other.is_input[oidx].is_none() {
+                let (scopes, reason) = other.resolve_named(oidx, data);
+                self.local_list_names.insert(name, self.named.len());
+                self.named.push(ScopeEntry::Scope(scopes, reason.clone()));
+                self.is_input.push(None);
+            }
+        }
     }
 
     pub fn wipe_temporaries(&mut self) {
-        for (_, t) in self.scope_names.values_mut() {
+        for (_, t) in self.known.scopes.values_mut() {
             if *t == Temporary::Yes {
                 *t = Temporary::Wiped;
             }
@@ -390,26 +712,40 @@ impl ScopeContext {
         }
     }
 
-    /// Make `scope:name` refer to a new entry in `named`, and return the index of that entry.
+    /// Make a name refer to a new entry in `named`, and return the index of that entry.
     ///
     /// The previous entry, if any, is left alone because other branches may still refer to it.
     /// `saved_at` is the place in the script where the scope was saved, if it was saved by script.
     #[doc(hidden)]
-    fn bind_scope_name(
+    fn bind_name(
         &mut self,
+        kind: NameKind,
         name: &'static str,
         entry: ScopeEntry,
         temp: Temporary,
         saved_at: Option<Token>,
     ) -> usize {
         let idx = self.named.len();
-        let old = self.scope_names.insert(name, (idx, temp));
+        self.known.absent.remove(&(kind, name));
+        self.known.get_mut(kind).insert(name, (idx, temp));
         self.named.push(entry);
-        // Overwriting an input scope doesn't change that it was needed as input.
-        #[allow(clippy::indexing_slicing)] // invariant guarantees no panic
-        self.is_input.push(old.and_then(|(old_idx, _)| self.is_input[old_idx].clone()));
+        self.is_input.push(None);
         if let Some(token) = saved_at {
             self.saved_at.insert(idx, token);
+        }
+        idx
+    }
+
+    /// Make a name known that the script uses without having saved it. `token` is where it's used.
+    #[doc(hidden)]
+    fn bind_input(&mut self, kind: NameKind, name: &'static str, token: &Token) -> usize {
+        let entry = ScopeEntry::Scope(Scopes::all(), Reason::Token(token.clone()));
+        let is_sibling = self.saved_in_other_branch(kind, name).is_some();
+        let idx = self.bind_name(kind, name, entry, Temporary::No, None);
+        self.is_input[idx] = Some(token.clone());
+        self.inputs.entry((kind, name)).or_insert(idx);
+        if is_sibling {
+            self.sibling_inputs.insert((kind, name));
         }
         idx
     }
@@ -420,7 +756,7 @@ impl ScopeContext {
     /// The associated `token` will be used in error reports related to this named scope.
     pub fn define_name<T: Into<Token>>(&mut self, name: &'static str, scopes: Scopes, token: T) {
         let entry = ScopeEntry::Scope(scopes, Reason::Builtin(token.into()));
-        self.bind_scope_name(name, entry, Temporary::No, None);
+        self.bind_name(NameKind::Scope, name, entry, Temporary::No, None);
     }
 
     /// Declare that this `ScopeContext` contains a named scope of the given name and type,
@@ -437,7 +773,7 @@ impl ScopeContext {
     ) {
         let token = token.into();
         let entry = ScopeEntry::Scope(scopes, Reason::Token(token.clone()));
-        self.bind_scope_name(name, entry, temp, Some(token));
+        self.bind_name(NameKind::Scope, name, entry, temp, Some(token));
     }
 
     /// Start validating a set of mutually exclusive branches, and enter the first one.
@@ -445,72 +781,121 @@ impl ScopeContext {
     /// Call [`Self::next_branch()`] between branches and [`Self::finish_branches()`] at the end.
     pub fn start_branches(&mut self) {
         self.branch_points.push(BranchPoint {
-            base: self.scope_names.clone(),
+            base: self.known.clone(),
             finished: Vec::new(),
+            failed: Some(Findings::default()),
             in_loop: self.loop_depth > 0,
         });
+        self.check = Check::default();
     }
 
     /// Declare that the condition of the current branch has been validated and its body comes next.
     ///
-    /// The condition is evaluated before any later branch is tried, so the named scopes that are
-    /// saved in it are also available in the later branches.
-    pub fn branch_condition_done(&mut self) {
-        if let Some(point) = self.branch_points.last_mut() {
-            point.base.clone_from(&self.scope_names);
+    /// The names that are saved in the condition are also available in the later branches, but the
+    /// names that it only checked are not. If `in_order` is true, then the later branches are tried
+    /// only if this condition is false.
+    pub fn branch_condition_done(&mut self, in_order: bool) {
+        let check = self.take_check();
+        let Some(point) = self.branch_points.last_mut() else {
+            return;
+        };
+        let mut base = self.known.clone();
+        for kind in [NameKind::Scope, NameKind::Local] {
+            let old = point.base.get(kind);
+            base.get_mut(kind).retain(|name, (idx, _)| {
+                !self.checked.contains(idx) || old.get(name).is_some_and(|(old, _)| old == idx)
+            });
         }
+        base.absent.retain(|key, _| point.base.absent.contains_key(key));
+        if in_order {
+            add_findings(&mut base, check.if_false.as_ref());
+            point.failed = both_findings(point.failed.take(), check.if_false.as_ref());
+        }
+        point.base = base;
     }
 
-    /// Leave the current branch and enter the next one. The named scopes that were saved in the
-    /// body of the current branch will not be available there.
+    /// Return a check that is true if the conditions of the current set of branches so far are false.
+    pub fn failed_conditions(&self) -> Check {
+        let failed = self.branch_points.last().map_or_else(Default::default, |p| p.failed.clone());
+        Check { if_true: failed, if_false: None }
+    }
+
+    /// Leave the current branch and enter the next one. The names that were saved in the body of the
+    /// current branch will not be available there.
     pub fn next_branch(&mut self) {
         let point = self.branch_points.last_mut().expect("matching start_branches");
         let mut names = point.base.clone();
-        for (&name, &binding) in &self.scope_names {
-            // If the script checked that the scope does not exist, then the other branches are
-            // the ones where it does exist.
-            if !self.saved_at.contains_key(&binding.0)
-                || point.in_loop
-                || self.checked_absent.contains(name)
-            {
-                names.entry(name).or_insert(binding);
+        for kind in [NameKind::Scope, NameKind::Local] {
+            for (&name, &(idx, temp)) in self.known.get(kind) {
+                if temp != Temporary::Cleared
+                    && !self.checked.contains(&idx)
+                    && (point.in_loop || !self.saved_at.contains_key(&idx))
+                {
+                    names.get_mut(kind).entry(name).or_insert((idx, temp));
+                }
             }
         }
-        point.finished.push(std::mem::replace(&mut self.scope_names, names));
+        point.finished.push(std::mem::replace(&mut self.known, names));
+        self.check = Check::default();
     }
 
-    /// Leave the last branch. A named scope is considered to be available from here on if it is
-    /// available at the end of any of the branches.
+    /// Leave the last branch. A name is considered to be available from here on if it is set at the
+    /// end of any of the branches. If it was only checked, it must be available in all of them.
     ///
     /// `exhaustive` is true iff one of the branches is always executed.
     pub fn finish_branches(&mut self, exhaustive: bool, data: &Everything) {
         let point = self.branch_points.pop().expect("matching start_branches");
         let mut outcomes = point.finished;
-        outcomes.push(std::mem::take(&mut self.scope_names));
+        outcomes.push(std::mem::take(&mut self.known));
         if !exhaustive {
             outcomes.push(point.base);
         }
-
-        let mut bindings: TigerHashMap<&'static str, Vec<(usize, Temporary)>> =
-            TigerHashMap::default();
-        for (name, binding) in outcomes.into_iter().flatten() {
-            bindings.entry(name).or_default().push(binding);
-        }
-        for (name, mut bindings) in bindings {
-            if bindings.iter().any(|(_, temp)| *temp != Temporary::Wiped) {
-                bindings.retain(|(_, temp)| *temp != Temporary::Wiped);
+        let mut absent = outcomes.first().map(|names| names.absent.clone()).unwrap_or_default();
+        absent.retain(|key, _| outcomes.iter().all(|names| names.absent.contains_key(key)));
+        self.known.absent = absent;
+        for kind in [NameKind::Scope, NameKind::Local] {
+            let mut bindings: TigerHashMap<&'static str, Vec<(usize, Temporary)>> =
+                TigerHashMap::default();
+            for (&name, &binding) in outcomes.iter().flat_map(|names| names.get(kind)) {
+                bindings.entry(name).or_default().push(binding);
             }
-            let temp = if bindings.iter().any(|(_, temp)| *temp == Temporary::No) {
-                Temporary::No
-            } else {
-                bindings[0].1
-            };
-            let mut indices: Vec<usize> = bindings.into_iter().map(|(idx, _)| idx).collect();
-            indices.sort_unstable();
-            indices.dedup();
-            let idx = self.join_named(&indices, data);
-            self.scope_names.insert(name, (idx, temp));
+            for (name, bindings) in bindings {
+                if let Some(binding) = self.join_bindings(bindings, outcomes.len(), data) {
+                    self.known.get_mut(kind).insert(name, binding);
+                }
+            }
         }
+        self.check = Check::default();
+    }
+
+    /// Return the binding for a name that had `bindings` at the end of some out of `outcomes`
+    /// branches, or `None` if it should be considered unknown.
+    #[doc(hidden)]
+    fn join_bindings(
+        &mut self,
+        mut bindings: Vec<(usize, Temporary)>,
+        outcomes: usize,
+        data: &Everything,
+    ) -> Option<(usize, Temporary)> {
+        if bindings.iter().all(|(_, temp)| *temp == Temporary::Cleared) {
+            return (bindings.len() == outcomes).then(|| bindings[0]);
+        }
+        bindings.retain(|(_, temp)| *temp != Temporary::Cleared);
+        if bindings.len() < outcomes && bindings.iter().all(|(idx, _)| self.checked.contains(idx)) {
+            return None;
+        }
+        if bindings.iter().any(|(_, temp)| *temp != Temporary::Wiped) {
+            bindings.retain(|(_, temp)| *temp != Temporary::Wiped);
+        }
+        let temp = if bindings.iter().any(|(_, temp)| *temp == Temporary::No) {
+            Temporary::No
+        } else {
+            bindings[0].1
+        };
+        let mut indices: Vec<usize> = bindings.into_iter().map(|(idx, _)| idx).collect();
+        indices.sort_unstable();
+        indices.dedup();
+        Some((self.join_named(&indices, data), temp))
     }
 
     /// Return the index of a `named` entry that can stand for any of the entries in `indices`.
@@ -518,15 +903,23 @@ impl ScopeContext {
     #[doc(hidden)]
     #[allow(clippy::indexing_slicing)]
     fn join_named(&mut self, indices: &[usize], data: &Everything) -> usize {
-        let input = indices.iter().copied().find(|&idx| self.is_input[idx].is_some());
         let origin = self.named_origin(indices[0]);
         if indices.iter().all(|&idx| self.named_origin(idx) == origin) {
-            return input.unwrap_or(indices[0]);
+            // Prefer an entry that was set over one that was only checked.
+            let set = indices.iter().copied().find(|idx| !self.checked.contains(idx));
+            return set.unwrap_or(indices[0]);
         }
 
         let mut scopes = Scopes::empty();
+        let mut alternatives = Vec::new();
         for &idx in indices {
-            scopes |= self.resolve_named(idx, data).0;
+            let (s, reason) = self.resolve_named(idx, data);
+            scopes |= s;
+            if let Some(earlier) = self.alternatives.get(&idx) {
+                alternatives.extend(earlier.iter().cloned());
+            } else if !self.checked.contains(&idx) {
+                alternatives.push((s, reason.clone()));
+            }
         }
         let last = indices[indices.len() - 1];
         let reason = self.resolve_named(last, data).1.clone();
@@ -534,9 +927,13 @@ impl ScopeContext {
 
         let joined = self.named.len();
         self.named.push(ScopeEntry::Scope(scopes, reason));
-        self.is_input.push(input.and_then(|idx| self.is_input[idx].clone()));
+        self.is_input.push(None);
+        self.alternatives.insert(joined, alternatives);
         if let Some(token) = saved_at {
             self.saved_at.insert(joined, token);
+        }
+        if indices.iter().all(|idx| self.checked.contains(idx)) {
+            self.checked.insert(joined);
         }
         joined
     }
@@ -555,15 +952,15 @@ impl ScopeContext {
         }
     }
 
-    /// If `scope:name` was saved in a branch that excludes the current one, return the place where
-    /// it was saved.
+    /// If a name was saved in a branch that excludes the current one, return the place where it was
+    /// saved.
     #[doc(hidden)]
-    fn saved_in_other_branch(&self, name: &str) -> Option<&Token> {
+    fn saved_in_other_branch(&self, kind: NameKind, name: &'static str) -> Option<&Token> {
         self.branch_points
             .iter()
             .rev()
             .flat_map(|point| &point.finished)
-            .find_map(|names| names.get(name).and_then(|(idx, _)| self.saved_at.get(idx)))
+            .find_map(|names| names.find(kind, name).and_then(|(idx, _)| self.saved_at.get(&idx)))
     }
 
     /// Declare that the script being validated next may be executed repeatedly.
@@ -576,16 +973,144 @@ impl ScopeContext {
         self.loop_depth -= 1;
     }
 
-    /// This is called when the script checks that `scope:name` does not exist.
-    pub fn absent_scope(&mut self, name: &'static str) {
-        self.checked_absent.insert(name);
+    /// Return the result of the last trigger, and start over for the next one.
+    pub fn take_check(&mut self) -> Check {
+        std::mem::take(&mut self.check)
+    }
+
+    /// Set what is known from the trigger that was just validated.
+    pub fn set_check(&mut self, check: Check) {
+        self.check = check;
+    }
+
+    /// Continue on the assumption that the names that must exist for the trigger that was just
+    /// validated to be true, do exist.
+    pub fn assume_check(&mut self) {
+        if let Some(findings) = &self.check.if_true {
+            add_existing(&mut self.known, &findings.exists);
+        }
+    }
+
+    /// Continue on the assumption that the trigger that was just validated is true. Unlike
+    /// [`Self::assume_check()`], this includes the names that must not exist for that.
+    pub fn assume_true(&mut self) {
+        add_findings(&mut self.known, self.check.if_true.as_ref());
+    }
+
+    /// Return a value to pass to [`Self::forget_checks()`].
+    pub fn checkpoint(&self) -> usize {
+        self.named.len()
+    }
+
+    /// Forget what is only known from checks since `checkpoint`.
+    pub fn forget_checks(&mut self, checkpoint: usize) {
+        for kind in [NameKind::Scope, NameKind::Local] {
+            let checked = &self.checked;
+            self.known
+                .get_mut(kind)
+                .retain(|_, (idx, _)| *idx < checkpoint || !checked.contains(idx));
+        }
+        self.known.absent.retain(|_, idx| *idx < checkpoint);
+    }
+
+    /// Take over what is known from the scripted trigger with scope context `other`.
+    pub fn adopt_check(&mut self, other: &ScopeContext, data: &Everything) {
+        let if_true = self.adopt_findings(other, other.check.if_true.as_ref(), data);
+        let if_false = self.adopt_findings(other, other.check.if_false.as_ref(), data);
+        self.check = Check { if_true, if_false };
+    }
+
+    #[doc(hidden)]
+    fn adopt_findings(
+        &mut self,
+        other: &ScopeContext,
+        findings: Option<&Findings>,
+        data: &Everything,
+    ) -> Option<Findings> {
+        let findings = findings?;
+        let mut ours = Findings::default();
+        for (&(kind, name), &oidx) in &findings.exists {
+            if self.known.find(kind, name).is_none() {
+                let (scopes, reason) = other.resolve_named(oidx, data);
+                let idx = self.add_entry(ScopeEntry::Scope(scopes, reason.clone()));
+                self.checked.insert(idx);
+                ours.exists.insert((kind, name), idx);
+            }
+        }
+        for (&key, &oidx) in &findings.absent {
+            let (scopes, reason) = other.resolve_named(oidx, data);
+            let idx = self.add_entry(ScopeEntry::Scope(scopes, reason.clone()));
+            ours.absent.insert(key, idx);
+        }
+        Some(ours)
+    }
+
+    /// Add an entry to `named` that no name refers to yet, and return its index.
+    #[doc(hidden)]
+    fn add_entry(&mut self, entry: ScopeEntry) -> usize {
+        self.named.push(entry);
+        self.is_input.push(None);
+        self.named.len() - 1
+    }
+
+    /// This is called when the trigger being validated is false only if `scope:name` is not set.
+    pub fn false_if_no_scope(&mut self, name: &Token) {
+        self.false_if_absent(NameKind::Scope, name);
+    }
+
+    /// This is called when the trigger being validated is false only if `local_var:name` is not set.
+    pub fn false_if_no_local(&mut self, name: &Token) {
+        self.false_if_absent(NameKind::Local, name);
+    }
+
+    #[doc(hidden)]
+    fn false_if_absent(&mut self, kind: NameKind, name: &Token) {
+        let idx = self.add_entry(ScopeEntry::Scope(Scopes::all(), Reason::Token(name.clone())));
+        if let Some(findings) = &mut self.check.if_false {
+            findings.absent.insert((kind, name.as_str()), idx);
+        }
+    }
+
+    /// If the script checked that a name does not exist here, return the place where it did.
+    #[doc(hidden)]
+    #[allow(clippy::indexing_slicing)] // invariant guarantees no panic
+    fn absent_at(&self, kind: NameKind, name: &'static str) -> Option<&Token> {
+        match &self.named[*self.known.absent.get(&(kind, name))?] {
+            ScopeEntry::Scope(_, reason) => Some(reason.token()),
+            _ => None,
+        }
+    }
+
+    /// This is called when the script does `clear_saved_scope = name`.
+    pub fn clear_scope(&mut self, name: &Token) {
+        self.clear_name(NameKind::Scope, name);
+    }
+
+    /// This is called when the script does `remove_local_variable = name`.
+    pub fn clear_local(&mut self, name: &Token) {
+        self.clear_name(NameKind::Local, name);
+    }
+
+    #[doc(hidden)]
+    fn clear_name(&mut self, kind: NameKind, name: &Token) {
+        let entry = ScopeEntry::Scope(Scopes::all(), Reason::Token(name.clone()));
+        self.bind_name(kind, name.as_str(), entry, Temporary::Cleared, Some(name.clone()));
+    }
+
+    /// If the script cleared a name, return the place where it did.
+    #[doc(hidden)]
+    fn cleared_at(&self, kind: NameKind, name: &str) -> Option<&Token> {
+        match self.known.get(kind).get(name) {
+            Some((idx, Temporary::Cleared)) => self.saved_at.get(idx),
+            _ => None,
+        }
     }
 
     /// Look up a named scope and return its scope types if it's known.
     ///
     /// Callers should probably check [`Self::is_strict()`] as well.
-    pub fn is_name_defined(&mut self, name: &str, data: &Everything) -> Option<Scopes> {
-        if let Some(&(idx, temp)) = self.scope_names.get(name) {
+    pub fn is_name_defined(&mut self, name: &'static str, data: &Everything) -> Option<Scopes> {
+        if let Some((idx, temp)) = self.known.find(NameKind::Scope, name) {
             if temp == Temporary::Wiped {
                 None
             } else {
@@ -603,31 +1128,35 @@ impl ScopeContext {
         }
     }
 
-    /// This is called when the script does `exists = scope:name`.
+    /// This is called when the script does `exists = scope:name`, or uses `scope:name` in a way that
+    /// does nothing if it does not exist.
     ///
-    /// It records `name` as "known", but with no scope type information, and records that the
-    /// caller is expected to provide this scope.
-    ///
-    /// The `ScopeContext` only tracks which branch a scope was saved in. It assumes that if you do
-    /// `exists` on a scope, then from that point on it exists.
+    /// It records `name` as "known", but with no scope type information. Use
+    /// [`Self::forget_checks()`] to end the part of the script that depends on the check.
     pub fn exists_scope<T: Into<Token>>(&mut self, name: &'static str, token: T) {
-        if !self.scope_names.contains_key(name) {
-            let idx = self.named.len();
-            self.scope_names.insert(name, (idx, Temporary::No));
-            self.named.push(ScopeEntry::Scope(Scopes::all(), Reason::Token(token.into())));
-            self.is_input.push(None);
-        }
+        self.exists_name(NameKind::Scope, name, token.into());
     }
 
     /// This is called when the script does `exists = local_var:name` or `has_local_variable = name`.
-    ///
-    /// It records `name` as "known", but with no scope type information, and records that the
-    /// caller is expected to provide this local variable.
+    /// It works like [`Self::exists_scope()`].
     pub fn exists_local<T: Into<Token>>(&mut self, name: &'static str, token: T) {
-        if !self.local_names.contains_key(name) {
-            self.local_names.insert(name, self.named.len());
-            self.named.push(ScopeEntry::Scope(Scopes::all(), Reason::Token(token.into())));
-            self.is_input.push(None);
+        self.exists_name(NameKind::Local, name, token.into());
+    }
+
+    #[doc(hidden)]
+    fn exists_name(&mut self, kind: NameKind, name: &'static str, token: Token) {
+        let idx = if let Some((idx, _)) = self.known.find(kind, name) {
+            idx
+        } else {
+            let entry = ScopeEntry::Scope(Scopes::all(), Reason::Token(token));
+            let idx = self.bind_name(kind, name, entry, Temporary::No, None);
+            self.checked.insert(idx);
+            idx
+        };
+        if self.checked.contains(&idx)
+            && let Some(findings) = &mut self.check.if_true
+        {
+            findings.exists.insert((kind, name), idx);
         }
     }
 
@@ -677,13 +1206,13 @@ impl ScopeContext {
     pub fn save_current_scope(&mut self, name: &Token, temp: Temporary) {
         let saved_at = name.clone();
         let name = name.as_str();
-        if let Some(&(idx, _)) = self.scope_names.get(name) {
+        if let Some((idx, _)) = self.known.find(NameKind::Scope, name) {
             // Guard against `scope:foo = { save_scope_as = foo }`
             if let ScopeEntry::Named(i) = self.resolve_backrefs(THIS)
                 && *i == idx
             {
                 // Leave the scope as its original value
-                self.scope_names.insert(name, (idx, temp));
+                self.known.scopes.insert(name, (idx, temp));
                 return;
             }
         }
@@ -700,21 +1229,13 @@ impl ScopeContext {
             // must be known to expect an interest group as `this`.
             std::mem::replace(this, ScopeEntry::Named(new_idx))
         };
-        self.bind_scope_name(name, entry, temp, Some(saved_at));
+        self.bind_name(NameKind::Scope, name, entry, temp, Some(saved_at));
     }
 
     /// Sets a local variable to the provided scope type
     pub fn set_local_variable(&mut self, name: &Token, scope: Scopes) {
-        if let Some(&idx) = self.local_names.get(name.as_str()) {
-            self.break_chains_to(idx);
-            self.named[idx] = ScopeEntry::Scope(scope, Reason::Token(name.clone()));
-            self.saved_at.insert(idx, name.clone());
-        } else {
-            self.saved_at.insert(self.named.len(), name.clone());
-            self.local_names.insert(name.as_str(), self.named.len());
-            self.named.push(ScopeEntry::Scope(scope, Reason::Token(name.clone())));
-            self.is_input.push(None);
-        }
+        let entry = ScopeEntry::Scope(scope, Reason::Token(name.clone()));
+        self.bind_name(NameKind::Local, name.as_str(), entry, Temporary::No, Some(name.clone()));
     }
 
     /// If list `name` exists, narrow its scope type down to `this` and narrow the `this` scope
@@ -823,12 +1344,8 @@ impl ScopeContext {
 
     /// Expect local variable `name` to be known and (with strict scopes) warn if it isn't.
     pub fn expect_local(&mut self, name: &Token, scope: Scopes, data: &Everything) {
-        if let Some(&idx) = self.local_names.get(name.as_str()) {
-            self.expect_named(idx, scope, &Reason::Token(name.clone()), data);
-        } else if self.strict_scopes {
-            let msg = "unknown local variable";
-            err(ErrorKey::UnknownVariable).msg(msg).loc(name).push();
-        }
+        let idx = self.local_index(name.as_str(), name);
+        self.expect_named(idx, scope, &Reason::Token(name.clone()), data);
     }
 
     /// Cut `idx` out of any [`ScopeEntry::Named`] chains. This avoids infinite loops.
@@ -902,12 +1419,12 @@ impl ScopeContext {
     pub fn signature(&self, data: &Everything) -> Signature {
         fn process_scope_names(
             sc: &ScopeContext,
-            names: &TigerHashMap<&'static str, (usize, Temporary)>,
+            names: &NameMap,
             data: &Everything,
         ) -> Vec<(&'static str, Scopes)> {
             let mut names: Vec<_> = names
                 .iter()
-                .filter(|(_, (_, temp))| *temp != Temporary::Wiped)
+                .filter(|(_, (_, temp))| !matches!(temp, Temporary::Wiped | Temporary::Cleared))
                 .map(|(&name, (i, _))| (name, sc.resolve_named(*i, data).0))
                 .collect();
             names.sort_by_key(|(name, _)| *name);
@@ -928,10 +1445,12 @@ impl ScopeContext {
         let root = self.resolve_root().0;
 
         Signature {
+            origin: self.source.loc,
+            fired_at: self.traceback.last().map(|trace| trace.token().loc),
             root,
-            scope_names: process_scope_names(self, &self.scope_names, data),
+            scope_names: process_scope_names(self, &self.known.present(NameKind::Scope), data),
             scope_list_names: process_scope_names(self, &self.scope_list_names, data),
-            local_names: process_local_names(self, &self.local_names, data),
+            local_names: process_scope_names(self, &self.known.present(NameKind::Local), data),
             local_list_names: process_local_names(self, &self.local_list_names, data),
         }
     }
@@ -1028,47 +1547,32 @@ impl ScopeContext {
     /// If a new index has to be created, and `strict_scopes` is on, then a warning will be emitted.
     #[doc(hidden)]
     fn named_index(&mut self, name: &'static str, token: &Token) -> usize {
-        if let Some(&(idx, t)) = self.scope_names.get(name) {
-            if t == Temporary::Wiped {
+        if let Some((idx, t)) = self.known.find(NameKind::Scope, name) {
+            if t == Temporary::Wiped && !self.no_warn {
                 let msg = format!("`scope:{name}` was temporary and is no longer available here");
                 self.log_traceback(err(ErrorKey::TemporaryScope).weak().msg(msg).loc(token)).push();
             }
             idx
         } else {
-            let idx = self.named.len();
-            self.named.push(ScopeEntry::Scope(Scopes::all(), Reason::Token(token.clone())));
-            if self.strict_scopes {
-                if !self.no_warn {
-                    if let Some(saved_at) = self.saved_in_other_branch(name) {
-                        let msg = format!("`scope:{name}` is not available in this branch");
-                        let info = "it is only saved in another branch, and at most one of those branches is executed";
-                        let builder = err(ErrorKey::StrictScopes).msg(msg).info(info).loc(token);
-                        self.log_traceback(builder.loc_msg(saved_at, "saved here")).push();
-                    } else {
-                        let msg = format!("scope:{name} might not be available here");
-                        let mut builder = err(ErrorKey::StrictScopes).weak().msg(msg);
-                        if self.scope_names.len() <= MAX_SCOPE_NAME_LIST
-                            && !self.scope_names.is_empty()
-                        {
-                            let mut names: Vec<_> = self.scope_names.keys().copied().collect();
-                            names.sort_unstable();
-                            let info = format!("available names are {}", stringify_choices(&names));
-                            builder = builder.info(info);
-                        }
-                        self.log_traceback(builder.loc(token)).push();
-                    }
-                }
-                // Don't treat it as an input scope, because we already warned about it
-                self.is_input.push(None);
-            } else {
-                self.is_input.push(Some(token.clone()));
-                if self.saved_in_other_branch(name).is_some() {
-                    self.sibling_inputs.insert(name);
-                }
-            }
-            // do this after the warnings above, so that it's not listed as available
-            self.scope_names.insert(name, (idx, Temporary::No));
-            idx
+            self.unknown_name(NameKind::Scope, name, token)
+        }
+    }
+
+    /// Expect `scope:name` to be available to a localization that uses it, and (with strict scopes)
+    /// warn if it isn't.
+    #[allow(clippy::indexing_slicing)] // invariant guarantees no panic
+    pub fn expect_scope_in_text(&mut self, token: &Token) {
+        let name = token.as_str();
+        if self.missing_in_text.contains(name)
+            || self.known.find(NameKind::Scope, name).is_some_and(|(_, t)| t != Temporary::Wiped)
+        {
+            return;
+        }
+        let known = self.known.clone();
+        let idx = self.named_index(name, token);
+        if self.is_input[idx].is_none() {
+            self.missing_in_text.insert(name);
+            self.known = known;
         }
     }
 
@@ -1077,33 +1581,63 @@ impl ScopeContext {
     /// If a new index has to be created, and `strict_scopes` is on, then a warning will be emitted.
     #[doc(hidden)]
     fn local_index(&mut self, name: &'static str, token: &Token) -> usize {
-        if let Some(&idx) = self.local_names.get(name) {
+        if let Some((idx, _)) = self.known.find(NameKind::Local, name) {
             idx
         } else {
-            let idx = self.named.len();
-            self.named.push(ScopeEntry::Scope(Scopes::all(), Reason::Token(token.clone())));
-            if self.strict_scopes {
-                if !self.no_warn {
-                    let msg = format!("local_var:{name} might not be available here");
-                    let mut builder = err(ErrorKey::StrictScopes).weak().msg(msg);
-                    if self.local_names.len() <= MAX_SCOPE_NAME_LIST && !self.local_names.is_empty()
-                    {
-                        let mut names: Vec<_> = self.local_names.keys().copied().collect();
-                        names.sort_unstable();
-                        let info = format!("available names are {}", stringify_choices(&names));
-                        builder = builder.info(info);
-                    }
-                    self.log_traceback(builder.loc(token)).push();
-                }
-                // Don't treat it as an input scope, because we already warned about it
-                self.is_input.push(None);
-            } else {
-                self.is_input.push(Some(token.clone()));
-            }
-            // do this after the warnings above, so that it's not listed as available
-            self.local_names.insert(name, idx);
-            idx
+            self.unknown_name(NameKind::Local, name, token)
         }
+    }
+
+    /// Create an index for a name that is used but not known, and warn about it if it can't come
+    /// from the caller.
+    #[doc(hidden)]
+    fn unknown_name(&mut self, kind: NameKind, name: &'static str, token: &Token) -> usize {
+        let cleared_at = self.cleared_at(kind, name);
+        let absent_at = self.absent_at(kind, name);
+        if !self.strict_scopes && cleared_at.is_none() && absent_at.is_none() {
+            return self.bind_input(kind, name, token);
+        }
+        if !self.no_warn {
+            let prefix = match kind {
+                NameKind::Scope => "scope",
+                NameKind::Local => "local_var",
+            };
+            let builder = if let Some(absent_at) = absent_at {
+                let msg = format!("`{prefix}:{name}` is not set here");
+                let info = "this script only runs if the check for it found that it does not exist";
+                let builder = err(ErrorKey::StrictScopes).msg(msg).info(info).loc(token);
+                builder.loc_msg(absent_at, "checked here")
+            } else if let Some(cleared_at) = cleared_at {
+                let msg = format!("`{prefix}:{name}` is no longer set here");
+                let builder = err(ErrorKey::StrictScopes).msg(msg).loc(token);
+                builder.loc_msg(cleared_at, "cleared here")
+            } else if let Some(saved_at) = self.saved_in_other_branch(kind, name) {
+                let msg = format!("`{prefix}:{name}` is not available in this branch");
+                let info = "it is only saved in another branch, and at most one of those branches is executed";
+                let builder = err(ErrorKey::StrictScopes).msg(msg).info(info).loc(token);
+                builder.loc_msg(saved_at, "saved here")
+            } else {
+                let msg = format!("{prefix}:{name} might not be available here");
+                let mut builder = err(ErrorKey::StrictScopes).weak().msg(msg);
+                let mut names: Vec<_> = self
+                    .known
+                    .get(kind)
+                    .iter()
+                    .filter(|(name, _)| self.known.find(kind, name).is_some())
+                    .map(|(&name, _)| name)
+                    .collect();
+                if names.len() <= MAX_SCOPE_NAME_LIST && !names.is_empty() {
+                    names.sort_unstable();
+                    let info = format!("available names are {}", stringify_choices(&names));
+                    builder = builder.info(info);
+                }
+                builder.loc(token)
+            };
+            self.log_traceback(builder).push();
+        }
+        // Don't treat it as an input, because we already warned about it
+        let entry = ScopeEntry::Scope(Scopes::all(), Reason::Token(token.clone()));
+        self.bind_name(kind, name, entry, Temporary::No, None)
     }
 
     /// Same as [`Self::named_index()`], but for lists. No warning is emitted if a new list is created.
@@ -1152,8 +1686,9 @@ impl ScopeContext {
     }
 
     /// Return the possible scope types of this local variable.
-    pub fn local_variable_scopes(&self, name: &str, data: &Everything) -> Scopes {
-        if let Some(idx) = self.local_names.get(name).copied() {
+    #[cfg(test)]
+    pub fn local_variable_scopes(&self, name: &'static str, data: &Everything) -> Scopes {
+        if let Some((idx, _)) = self.known.find(NameKind::Local, name) {
             self.resolve_named(idx, data).0
         } else {
             Scopes::all_but_none()
@@ -1339,6 +1874,22 @@ impl ScopeContext {
         }
     }
 
+    /// Warn if the named scope at `idx` was saved in a branch as something other than `scopes`.
+    #[doc(hidden)]
+    #[allow(clippy::indexing_slicing)]
+    fn expect_alternatives(&mut self, idx: usize, scopes: Scopes, token: &Token) {
+        let ScopeEntry::Scope(s, _) = self.named[idx] else { return };
+        if !s.intersects(scopes) {
+            return; // the caller reports this
+        }
+        let Some(alternatives) = self.alternatives.get_mut(&idx) else { return };
+        if let Some(i) = alternatives.iter().position(|(s, _)| !s.intersects(scopes)) {
+            let (s, reason) = alternatives.swap_remove(i);
+            let msg = format!("`{token}` is for {scopes} but scope may be {s}");
+            let msg2 = format!("in one of the branches, scope was {}", reason.msg());
+            warn(ErrorKey::Scopes).weak().msg(msg).loc(token).loc_msg(reason.token(), msg2).push();
+        }
+    }
     // TODO: find a way to report the chain of Named tokens to the user
     #[doc(hidden)]
     fn expect_named(&mut self, mut idx: usize, scopes: Scopes, reason: &Reason, data: &Everything) {
@@ -1352,6 +1903,7 @@ impl ScopeContext {
                 ScopeEntry::Named(i) => idx = i,
                 ScopeEntry::Backref(_) => unreachable!(),
                 ScopeEntry::Scope(_, _) | ScopeEntry::Variable(_, _) => {
+                    self.expect_alternatives(idx, scopes, reason.token());
                     Self::expect_check(&mut self.named[idx], scopes, reason, data);
                     return;
                 }
@@ -1379,6 +1931,7 @@ impl ScopeContext {
                 ScopeEntry::Named(i) => idx = i,
                 ScopeEntry::Backref(_) => unreachable!(),
                 ScopeEntry::Scope(_, _) | ScopeEntry::Variable(_, _) => {
+                    self.expect_alternatives(idx, scopes, key);
                     Self::expect_check3(&mut self.named[idx], scopes, reason, key, report, data);
                     return;
                 }
@@ -1532,57 +2085,25 @@ impl ScopeContext {
         // Compare restrictions on `from`
         // TODO: go all the way back up the chains
 
-        // Compare restrictions on named scopes
-        for (&name, &(oidx, otemp)) in &other.scope_names {
-            let saved_at = other.saved_at.contains_key(&oidx).then(|| key.clone());
-            // An earlier iteration of our loop may have saved the scope for them.
-            let from_earlier_call = self.loop_depth > 0 && other.sibling_inputs.contains(name);
-            if let Some((idx, t)) = self.scope_names.get(name).copied() {
+        // Compare restrictions on named scopes and local variables
+        self.expect_inputs(other, key, data);
+        self.adopt_fired(other, data);
+        for kind in [NameKind::Scope, NameKind::Local] {
+            for (&name, &(oidx, otemp)) in other.known.get(kind) {
                 let (s, reason) = other.resolve_named(oidx, data);
-                if other.is_input[oidx].is_some() {
-                    let report = format!("scope:{name}");
-                    if t == Temporary::Wiped {
-                        let msg = format!(
-                            "`{key}` expects {report} to be set but {report} was temporary and is no longer available here"
-                        );
-                        err(ErrorKey::TemporaryScope).weak().msg(msg).loc(key).push();
-                    }
-                    self.expect_named3(idx, s, reason, key, &report, data);
-                } else if saved_at.is_some() {
-                    // Their scopes now become our scopes.
+                if other.saved_at.contains_key(&oidx) {
+                    // Their names now become our names.
                     let entry = ScopeEntry::Scope(s, reason.clone());
-                    self.bind_scope_name(name, entry, otemp, saved_at);
-                } else if t != Temporary::Wiped {
-                    // They only checked whether the scope exists, so it is still our scope.
-                    let report = format!("scope:{name}");
-                    self.expect_named3(idx, s, reason, key, &report, data);
-                }
-            } else if self.strict_scopes && other.is_input[oidx].is_some() && !from_earlier_call {
-                let token = other.is_input[oidx].as_ref().unwrap();
-                let msg = format!("`{key}` expects scope:{name} to be set");
-                let msg2 = "here";
-                let mut builder =
-                    warn(ErrorKey::StrictScopes).msg(msg).loc(key).loc_msg(token, msg2);
-                if let Some(saved_at) = self.saved_in_other_branch(name) {
-                    builder = builder.loc_msg(saved_at, "only saved in another branch, here");
-                }
-                self.log_traceback(builder).push();
-            } else {
-                // Their scopes now become our scopes.
-                let (s, reason) = other.resolve_named(oidx, data);
-                let entry = ScopeEntry::Scope(s, reason.clone());
-                let idx = self.bind_scope_name(name, entry, otemp, saved_at);
-                if !from_earlier_call && other.is_input[oidx].is_some() {
-                    self.is_input[idx].clone_from(&other.is_input[oidx]);
-                    if other.sibling_inputs.contains(name)
-                        || self.saved_in_other_branch(name).is_some()
-                    {
-                        self.sibling_inputs.insert(name);
-                    }
+                    self.bind_name(kind, name, entry, otemp, Some(key.clone()));
+                } else if other.is_input[oidx].is_none()
+                    && let Some((idx, t)) = self.known.find(kind, name)
+                    && t != Temporary::Wiped
+                {
+                    // They only checked whether it exists, so it is still ours.
+                    self.expect_named3(idx, s, reason, key, &report_name(kind, name), data);
                 }
             }
         }
-        self.checked_absent.extend(&other.checked_absent);
 
         // Compare restrictions on lists
         for (name, &(oidx, otemp)) in &other.scope_list_names {
@@ -1615,41 +2136,6 @@ impl ScopeContext {
                 // Their lists now become our lists.
                 let (s, reason) = other.resolve_named(oidx, data);
                 self.scope_list_names.insert(name, (self.named.len(), otemp));
-                self.named.push(ScopeEntry::Scope(s, reason.clone()));
-                self.is_input.push(other.is_input[oidx].clone());
-            }
-        }
-
-        // Compare restrictions on local variables
-        for (name, &oidx) in &other.local_names {
-            let saved = other.saved_at.contains_key(&oidx);
-            if let Some(idx) = self.local_names.get(name).copied() {
-                let (s, reason) = other.resolve_named(oidx, data);
-                if other.is_input[oidx].is_none() && saved {
-                    // Their variables now become our variables
-                    self.break_chains_to(idx);
-                    self.named[idx] = ScopeEntry::Scope(s, reason.clone());
-                    self.saved_at.insert(idx, key.clone());
-                } else {
-                    // They need it as input or only checked it, so it is still ours.
-                    let report = format!("local_var:{name}");
-                    self.expect_named3(idx, s, reason, key, &report, data);
-                }
-            } else if self.strict_scopes && other.is_input[oidx].is_some() {
-                let token = other.is_input[oidx].as_ref().unwrap();
-                let msg = format!("`{key}` expects local_var:{name} to be set");
-                let msg2 = "here";
-                self.log_traceback(
-                    warn(ErrorKey::StrictScopes).msg(msg).loc(key).loc_msg(token, msg2),
-                )
-                .push();
-            } else {
-                // Their variables now become our variables
-                let (s, reason) = other.resolve_named(oidx, data);
-                if saved {
-                    self.saved_at.insert(self.named.len(), key.clone());
-                }
-                self.local_names.insert(name, self.named.len());
                 self.named.push(ScopeEntry::Scope(s, reason.clone()));
                 self.is_input.push(other.is_input[oidx].clone());
             }
@@ -1690,6 +2176,91 @@ impl ScopeContext {
             }
         }
     }
+
+    /// Compare the names that `other` must get from its caller to the names that are known here.
+    #[allow(clippy::indexing_slicing)] // invariant guarantees no panic
+    fn expect_inputs(&mut self, other: &ScopeContext, key: &Token, data: &Everything) {
+        for (&(kind, name), &oidx) in &other.inputs {
+            let report = report_name(kind, name);
+            let (s, reason) = other.resolve_named(oidx, data);
+            if let Some((idx, t)) = self.known.find(kind, name) {
+                if t == Temporary::Wiped {
+                    let msg = format!(
+                        "`{key}` expects {report} to be set but {report} was temporary and is no longer available here"
+                    );
+                    err(ErrorKey::TemporaryScope).weak().msg(msg).loc(key).push();
+                }
+                self.expect_named3(idx, s, reason, key, &report, data);
+                continue;
+            }
+            // An earlier iteration of our loop may have saved the name for them.
+            let is_sibling = other.sibling_inputs.contains(&(kind, name));
+            if self.loop_depth > 0 && is_sibling {
+                continue;
+            }
+            let Some(token) = &other.is_input[oidx] else { continue };
+            let cleared_at = self.cleared_at(kind, name);
+            let absent_at = self.absent_at(kind, name);
+            if self.strict_scopes || cleared_at.is_some() || absent_at.is_some() {
+                let msg = format!("`{key}` expects {report} to be set");
+                let mut builder =
+                    warn(ErrorKey::StrictScopes).msg(msg).loc(key).loc_msg(token, "here");
+                if let Some(absent_at) = absent_at {
+                    builder = builder.loc_msg(absent_at, "checked here that it does not exist");
+                } else if let Some(cleared_at) = cleared_at {
+                    builder = builder.loc_msg(cleared_at, "cleared here");
+                } else if let Some(saved_at) = self.saved_in_other_branch(kind, name) {
+                    builder = builder.loc_msg(saved_at, "only saved in another branch, here");
+                }
+                self.log_traceback(builder).push();
+            } else {
+                let idx = self.bind_input(kind, name, token);
+                self.named[idx] = ScopeEntry::Scope(s, reason.clone());
+                if is_sibling {
+                    self.sibling_inputs.insert((kind, name));
+                }
+            }
+        }
+    }
+}
+
+impl Fired {
+    fn validate(mut self, data: &Everything) {
+        self.sc.strict_scopes = true;
+        match &self.trace {
+            ActionOrEvent::Event(token, _, _) => data.event_validate_call(token, &mut self.sc),
+            ActionOrEvent::Action(token) => {
+                data.on_actions.validate_call(token, data, &mut self.sc);
+            }
+        }
+    }
+}
+
+fn report_name(kind: NameKind, name: &str) -> String {
+    match kind {
+        NameKind::Scope => format!("scope:{name}"),
+        NameKind::Local => format!("local_var:{name}"),
+    }
+}
+
+/// Make the names in `facts` known, unless they already are.
+fn add_existing(known: &mut KnownNames, facts: &Facts) {
+    for (&(kind, name), &idx) in facts {
+        known.absent.remove(&(kind, name));
+        if known.find(kind, name).is_none() {
+            known.get_mut(kind).insert(name, (idx, Temporary::No));
+        }
+    }
+}
+
+/// Apply `findings` to the names in `known`.
+fn add_findings(known: &mut KnownNames, findings: Option<&Findings>) {
+    if let Some(findings) = findings {
+        add_existing(known, &findings.exists);
+        for (&key, &idx) in &findings.absent {
+            known.absent.entry(key).or_insert(idx);
+        }
+    }
 }
 
 impl Drop for ScopeContext {
@@ -1724,6 +2295,22 @@ impl IfElseBranches {
         Self { key_if, key_elseif, key_else, open: false, exhaustive: false }
     }
 
+    /// Return true iff field `key` is another branch of the sequence in progress.
+    pub fn continues(&self, key: &Token) -> bool {
+        self.open
+            && !self.exhaustive
+            && (key.lowercase_is(self.key_else) || key.lowercase_is(self.key_elseif))
+    }
+
+    /// Return true iff there is a sequence in progress in which possibly no branch is executed.
+    pub fn may_skip_all(&self) -> bool {
+        self.open && !self.exhaustive
+    }
+
+    /// Return true iff there is a sequence in progress.
+    pub fn is_open(&self) -> bool {
+        self.open
+    }
     /// Call this for every field in the block, before validating it.
     pub fn next_field(&mut self, key: &Token, bv: &BV, sc: &mut ScopeContext, data: &Everything) {
         let is_else = key.lowercase_is(self.key_else);
@@ -1772,17 +2359,17 @@ mod tests {
     fn saved_scope_is_hidden_from_other_branch() {
         let mut sc = ScopeContext::new(Scopes::Country, token("root"));
         enter_second_branch(&mut sc);
-        assert!(!sc.scope_names.contains_key("x"));
-        assert!(sc.saved_in_other_branch("x").is_some());
+        assert!(!sc.known.scopes.contains_key("x"));
+        assert!(sc.saved_in_other_branch(NameKind::Scope, "x").is_some());
     }
 
     #[test]
     fn resaved_scope_has_original_binding_in_other_branch() {
         let mut sc = ScopeContext::new(Scopes::Country, token("root"));
         sc.define_name("x", Scopes::State, token("x"));
-        let original = sc.scope_names["x"];
+        let original = sc.known.scopes["x"];
         enter_second_branch(&mut sc);
-        assert_eq!(sc.scope_names["x"], original);
+        assert_eq!(sc.known.scopes["x"], original);
     }
 
     #[test]
@@ -1790,9 +2377,9 @@ mod tests {
         let mut sc = ScopeContext::new(Scopes::Country, token("root"));
         sc.start_branches();
         sc.save_current_scope(&token("x"), Temporary::Yes);
-        sc.branch_condition_done();
+        sc.branch_condition_done(true);
         sc.next_branch();
-        assert!(sc.scope_names.contains_key("x"));
+        assert!(sc.known.scopes.contains_key("x"));
     }
 
     #[test]
@@ -1800,15 +2387,117 @@ mod tests {
         let mut sc = ScopeContext::new(Scopes::Country, token("root"));
         sc.enter_loop();
         enter_second_branch(&mut sc);
-        assert!(sc.scope_names.contains_key("x"));
+        assert!(sc.known.scopes.contains_key("x"));
+    }
+
+    /// Validate `exists = scope:x` or its negation as the condition of the first of two branches.
+    fn check_in_condition(sc: &mut ScopeContext, negated: bool) {
+        let checkpoint = sc.checkpoint();
+        sc.start_branches();
+        sc.exists_scope("x", token("scope:x"));
+        let check = sc.take_check();
+        sc.forget_checks(checkpoint);
+        sc.set_check(if negated { check.negate() } else { check });
+        sc.assume_check();
+        sc.branch_condition_done(true);
     }
 
     #[test]
-    fn absence_check_implies_scope_exists_in_other_branch() {
+    fn checked_scope_is_known_only_where_the_check_passed() {
+        for negated in [false, true] {
+            let data = no_data();
+            let mut sc = ScopeContext::new(Scopes::Country, token("root"));
+            check_in_condition(&mut sc, negated);
+            assert_eq!(sc.known.scopes.contains_key("x"), !negated);
+            sc.next_branch();
+            assert_eq!(sc.known.scopes.contains_key("x"), negated);
+            sc.finish_branches(true, &data);
+            assert!(!sc.known.scopes.contains_key("x"));
+        }
+    }
+
+    #[test]
+    fn scope_saved_if_missing_is_known_afterwards() {
+        let data = no_data();
         let mut sc = ScopeContext::new(Scopes::Country, token("root"));
-        sc.absent_scope("x");
-        enter_second_branch(&mut sc);
-        assert!(sc.scope_names.contains_key("x"));
+        check_in_condition(&mut sc, true);
+        sc.save_current_scope(&token("x"), Temporary::No);
+        sc.finish_branches(false, &data);
+        assert!(sc.known.scopes.contains_key("x"));
+    }
+
+    #[test]
+    fn scope_is_absent_only_where_the_check_failed() {
+        let data = no_data();
+        let mut sc = ScopeContext::new(Scopes::Country, token("root"));
+        sc.define_name("x", Scopes::State, token("x"));
+        sc.start_branches();
+        sc.exists_scope("x", token("scope:x"));
+        sc.false_if_no_scope(&token("x"));
+        sc.branch_condition_done(true);
+        assert!(sc.known.find(NameKind::Scope, "x").is_some());
+        sc.next_branch();
+        assert!(sc.known.find(NameKind::Scope, "x").is_none());
+        sc.finish_branches(true, &data);
+        assert_eq!(sc.is_name_defined("x", &data), Some(Scopes::State));
+    }
+
+    #[test]
+    fn scope_saved_as_other_type_in_a_branch_is_reported_once() {
+        let data = no_data();
+        let mut sc = ScopeContext::new(Scopes::Country, token("root"));
+        sc.define_name("x", Scopes::Country, token("x"));
+        sc.start_branches();
+        sc.define_name("x", Scopes::State, token("x"));
+        sc.finish_branches(false, &data);
+        let idx = sc.named_index("x", &token("scope:x"));
+        assert_eq!(sc.alternatives[&idx].len(), 2);
+        sc.expect_named(idx, Scopes::Country, &Reason::Token(token("t")), &data);
+        assert_eq!(sc.alternatives[&idx].len(), 1);
+        assert_eq!(sc.alternatives[&idx][0].0, Scopes::Country);
+    }
+
+    #[test]
+    fn any_logic_assumes_earlier_triggers_are_false() {
+        let mut sc = ScopeContext::new(Scopes::Country, token("root"));
+        let checkpoint = sc.checkpoint();
+        sc.exists_scope("x", token("scope:x"));
+        let missing = sc.take_check().negate();
+        sc.forget_checks(checkpoint);
+        let mut builder = CheckBuilder::new(CheckLogic::Any);
+        builder.add(missing, &mut sc);
+        assert!(sc.known.scopes.contains_key("x"));
+        let check = builder.finish();
+        assert!(check.if_true.unwrap().exists.is_empty());
+        assert_eq!(check.if_false.unwrap().exists.len(), 1);
+    }
+
+    #[test]
+    fn input_keeps_its_type_when_overwritten() {
+        let data = no_data();
+        let mut sc = ScopeContext::new(Scopes::Country, token("root"));
+        sc.define_name("x", Scopes::Country, token("x"));
+        let mut callee = callee();
+        let idx = callee.named_index("x", &token("scope:x"));
+        callee.expect_named(idx, Scopes::Country, &Reason::Token(token("t")), &data);
+        callee.define_name_token("x", Scopes::State, token("x"), Temporary::No);
+        assert_eq!(
+            callee.resolve_named(callee.inputs[&(NameKind::Scope, "x")], &data).0,
+            Scopes::Country
+        );
+        sc.expect_compatibility(&callee, &token("callee"), &data);
+        assert_eq!(sc.is_name_defined("x", &data), Some(Scopes::State));
+    }
+
+    #[test]
+    fn scope_cleared_in_callee_is_cleared_in_caller() {
+        let data = no_data();
+        let mut sc = ScopeContext::new(Scopes::Country, token("root"));
+        sc.define_name("x", Scopes::State, token("x"));
+        let mut callee = callee();
+        callee.clear_scope(&token("x"));
+        sc.expect_compatibility(&callee, &token("callee"), &data);
+        assert_eq!(sc.is_name_defined("x", &data), None);
     }
 
     fn no_data() -> Everything {
@@ -1842,6 +2531,14 @@ mod tests {
         callee.define_name_token("x", Scopes::Character, token("x"), Temporary::No);
         sc.expect_compatibility(&callee, &token("callee"), &data);
         assert_eq!(sc.is_name_defined("x", &data), Some(Scopes::Character));
+    }
+
+    #[test]
+    fn scope_missing_from_text_is_still_missing_from_script() {
+        let mut sc = ScopeContext::new(Scopes::Country, token("root"));
+        sc.expect_scope_in_text(&token("x"));
+        assert!(sc.missing_in_text.contains("x"));
+        assert!(!sc.known.scopes.contains_key("x"));
     }
 
     #[test]
