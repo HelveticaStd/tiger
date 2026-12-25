@@ -64,6 +64,7 @@ impl DbKind for Ideology {
             let mut vd = Validator::new(block, data);
             vd.unknown_value_fields(|key, value| {
                 data.verify_exists(Item::LawType, key);
+                warn_law_variant(key, data);
                 if !STANCES.contains(&value.as_str()) {
                     let msg = format!("expected one of {}", stringify_choices(STANCES));
                     warn(ErrorKey::Choice).msg(msg).loc(value).push();
@@ -81,6 +82,17 @@ impl DbKind for Ideology {
         _data: &Everything,
     ) -> bool {
         property == "character_ideology" && block.field_value_is("character_ideology", "yes")
+    }
+}
+
+/// Warn if `law` is a variant law, meaning a law with a `parent`.
+fn warn_law_variant(law: &Token, data: &Everything) {
+    if let Some((_, block)) = data.get_key_block(Item::LawType, law.as_str())
+        && let Some(parent) = block.get_field_value("parent")
+    {
+        let msg = format!("`{law}` is a variant of `{parent}`");
+        let info = "law variants inherit their ideological stances from the parent law";
+        warn(ErrorKey::WrongUse).msg(msg).info(info).loc(law).loc_msg(parent, "parent law").push();
     }
 }
 
