@@ -177,23 +177,47 @@ def on_actions():
             print(f"  NEW   {n}  expected scope {scope}")
 
 
-def modifiers():
-    print("===== static modifiers (includes script-defined ones from modifier_type_definitions)")
-    log = read(DOCS / "modifiers.log").split("--- Dynamic modifier types ---")[0]
-    doc, cur = {}, None
-    for line in log.splitlines():
+def modifier_masks(path, dynamic=False):
+    """modifiers.log: `name:` ... `  Mask: a`, for either the static or the dynamic modifier types"""
+    static, _, generated = read(path).partition("--- Dynamic modifier types ---")
+    out, cur = {}, None
+    for line in (generated if dynamic else static).splitlines():
         if m := re.match(r"^(\S+):$", line):
             cur = m.group(1)
         elif (m := re.match(r"^  Mask: (.*)$", line)) and cur:
-            doc[cur] = m.group(1)
+            out[cur] = m.group(1)
+    return out
+
+
+def modifiers():
+    print("===== static modifiers (includes script-defined ones from modifier_type_definitions)")
+    doc = modifier_masks(DOCS / "modifiers.log")
     src = read(TABLES / "modifs.rs")
-    tbl = dict(re.findall(r'\("([a-z0-9_]+)", (ModifKinds::[A-Za-z]+(?: *\| *ModifKinds::[A-Za-z]+)*)\)', src))
+    tbl = dict(re.findall(r'\(\s*"([a-z0-9_]+)",\s*(ModifKinds::[A-Za-z]+(?: *\| *ModifKinds::[A-Za-z]+)*),?\s*\)', src))
     print(f"  docs {len(doc)}, table {len(tbl)}; only differences from docs listed")
     for n in sorted(set(doc) - set(tbl)):
         print(f"  DOC-ONLY   {n}  mask={doc[n]}")
-    for n in sorted(set(tbl) - set(doc)):
+    dynamic = modifier_masks(DOCS / "modifiers.log", dynamic=True)
+    for n in sorted(set(tbl) - set(doc) - set(dynamic)):
         if not n.endswith("_"):
             print(f"  TABLE-ONLY {n}  {tbl[n]}")
+    for n in sorted(set(tbl) & set(doc)):
+        kind = tbl[n].replace("ModifKinds::", "")
+        if kind.startswith("Unit"):
+            kind = "Unit"
+        if camel(doc[n]) != kind:
+            print(f"  MASK       {n}  doc={doc[n]} tbl={kind}")
+
+    print("===== dynamic modifiers (compared with the `// prefix_$Item$_suffix` comments)")
+    patterns = {}
+    for p in re.findall(r"^\s*// (\S*\$\w+\$\S*)$", src, re.M):
+        patterns[p] = re.compile(re.sub(r"\$\w+\$", r"\\w+", p))
+    unknown = [n for n in dynamic if n not in tbl and not any(r.fullmatch(n) for r in patterns.values())]
+    for n in sorted(unknown):
+        print(f"  DOC-ONLY   {n}  mask={dynamic[n]}")
+    for p, r in sorted(patterns.items()):
+        if not any(r.fullmatch(n) for n in [*dynamic, *doc]):
+            print(f"  TABLE-ONLY {p}")
 
 
 def main():

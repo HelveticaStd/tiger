@@ -63,8 +63,9 @@ fields (reports an error pointing to the replacement), `ban_field(name, || "wher
   e.g. `1.15`, `1.15.1`). Diffing those commits is the most reliable way to see what changed.
   `sound/` is not tracked there.
 - **Script docs**: `~/.local/share/Paradox Interactive/Victoria 3/docs/` (`triggers.log`,
-  `effects.log`, `event_targets.log`, `on_actions.log`, `modifiers.log`). The maintainer
-  regenerates them in game. They can contain invalid UTF-8: use `grep -a`, decode with `"replace"`.
+  `effects.log`, `event_targets.log`, `on_actions.log`, `modifiers.log`). Regenerate them
+  headless with `update-scripts/dump_docs.py`. They can contain invalid UTF-8: use `grep -a`,
+  decode with `"replace"`.
 - **GUI datatype dumps**: `~/.local/share/Paradox Interactive/Victoria 3/logs/data_types/`.
 - `common/**/*.md` files in the game are Paradox's own schema docs; diffs to them announce new
   fields.

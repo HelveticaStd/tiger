@@ -14,8 +14,9 @@ Paths default to the Steam install and Paradox user dir; override with env vars:
 
 ## The drill
 
-Before starting, run the game once so `docs/` (script_docs) and `logs/data_types/` are regenerated
-(`script_docs` and `dump_data_types` console commands).
+Before starting, run `./update-scripts/dump_docs.py` to regenerate `docs/` (script_docs) and
+`logs/data_types/` with a headless, unmodded game. It needs `~/Projects/vic3-harness` and keeps the
+previous files in `out/previous/`.
 
 1. `./update-scripts/game_diff.sh` — what changed in the game between the last two commits of the
    game folder's own git repo. `--full` shows diffs of the schema-relevant files
