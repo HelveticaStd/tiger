@@ -183,7 +183,7 @@ impl DbKind for AiStrategy {
         });
         vd.replaced_field("ship_group_weights", "`ai_ship_category_weights`");
         vd.field_script_value_rooted("max_ship_design_complexity", Scopes::Country);
-        vd.field_script_value_rooted("wanted_naval_fortification_levels", Scopes::Country);
+        vd.field_script_value_rooted("wanted_naval_fortification_levels", Scopes::State);
 
         vd.field_validated_key_block(
             "combat_unit_group_weights",

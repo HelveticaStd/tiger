@@ -25,6 +25,14 @@ impl PoliticalLobby {
 
 impl DbKind for PoliticalLobby {
     fn validate(&self, key: &Token, block: &Block, data: &Everything) {
+        // can_create is documented as having interest group scope,
+        // but it's actually country (verified in 1.15.3).
+        fn sc_can_create(key: &Token) -> ScopeContext {
+            let mut sc = ScopeContext::new(Scopes::Country, key);
+            sc.define_name("target_country", Scopes::Country, key);
+            sc
+        }
+
         fn sc_no_lobby(key: &Token) -> ScopeContext {
             let mut sc = ScopeContext::new(Scopes::InterestGroup, key);
             // sc.define_name("country", Scopes::Country, key); // Docs lie about this scope existing (1.9.6)
@@ -67,7 +75,7 @@ impl DbKind for PoliticalLobby {
         vd.field_choice("category", &["foreign_pro_country", "foreign_anti_country", "foreign"]);
         vd.field_item("texture", Item::File);
 
-        vd.field_trigger_builder("can_create", Tooltipped::No, sc_no_lobby);
+        vd.field_trigger_builder("can_create", Tooltipped::No, sc_can_create);
         vd.field_effect_builder("on_created", Tooltipped::No, sc_with_lobby);
 
         vd.multi_field_validated_block("requirement_to_maintain", |block, data| {

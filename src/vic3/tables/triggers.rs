@@ -2019,7 +2019,7 @@ const TRIGGER: &[(Scopes, &str, Trigger)] = &[
     (
         Scopes::State,
         "state_exports",
-        Block(&[
+        BlockOrCompareValue(&[
             ("?target", Scope(Scopes::State)),
             ("?goods", Item(Item::Goods)),
             ("value", CompareValue),
@@ -2047,7 +2047,7 @@ const TRIGGER: &[(Scopes, &str, Trigger)] = &[
     (
         Scopes::State,
         "state_imports",
-        Block(&[
+        BlockOrCompareValue(&[
             ("?target", Scope(Scopes::State)),
             ("?goods", Item(Item::Goods)),
             ("value", CompareValue),

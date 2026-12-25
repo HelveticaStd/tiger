@@ -206,12 +206,13 @@ impl DbKind for TreatyArticle {
             });
         }
 
-        vd.field_trigger_rooted("visible", Tooltipped::No, Scopes::Country);
-        vd.field_trigger_builder("possible", Tooltipped::Yes, |key| {
-            let mut sc = ScopeContext::new(Scopes::Country, key);
-            sc.define_name("other_country", Scopes::Country, key);
-            sc
-        });
+        for (field, tooltipped) in &[("visible", Tooltipped::No), ("possible", Tooltipped::Yes)] {
+            vd.field_trigger_builder(field, *tooltipped, |key| {
+                let mut sc = ScopeContext::new(Scopes::Country, key);
+                sc.define_name("other_country", Scopes::Country, key);
+                sc
+            });
+        }
         vd.multi_field_validated_block("requirement_to_maintain", |block, data| {
             let mut vd = Validator::new(block, data);
             vd.field_trigger_builder("trigger", Tooltipped::Yes, |key| {
