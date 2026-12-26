@@ -2,6 +2,7 @@ use std::path::PathBuf;
 
 use crate::block::{BV, Block};
 use crate::context::ScopeContext;
+use crate::dead_code::CodeGraph;
 use crate::everything::Everything;
 use crate::fileset::{FileEntry, FileHandler};
 use crate::helpers::{
@@ -84,6 +85,12 @@ impl ScriptValues {
             if let Some(block) = &item.bv.get_block() {
                 registry.scan(block);
             }
+        }
+    }
+
+    pub fn add_to_graph<'a>(&'a self, graph: &mut CodeGraph<'a>) {
+        for item in self.script_values.values() {
+            graph.add_item(Item::ScriptValue, &item.key, [&item.bv]);
         }
     }
 

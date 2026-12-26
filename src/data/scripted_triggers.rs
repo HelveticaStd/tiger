@@ -2,6 +2,7 @@ use std::path::PathBuf;
 
 use crate::block::Block;
 use crate::context::ScopeContext;
+use crate::dead_code::CodeGraph;
 use crate::everything::Everything;
 use crate::fileset::{FileEntry, FileHandler};
 use crate::helpers::{
@@ -56,6 +57,12 @@ impl Triggers {
     pub fn scan_variables(&self, registry: &mut Variables) {
         for item in self.triggers.values() {
             registry.scan(&item.block);
+        }
+    }
+
+    pub fn add_to_graph<'a>(&'a self, graph: &mut CodeGraph<'a>) {
+        for item in self.triggers.values() {
+            graph.add_item(Item::ScriptedTrigger, &item.key, [&item.block]);
         }
     }
 

@@ -13,6 +13,7 @@ use strum::EnumCount;
 
 use crate::block::Block;
 use crate::context::ScopeContext;
+use crate::dead_code::{CodeGraph, REFERENCED_DB_ITEMS};
 use crate::everything::Everything;
 use crate::helpers::{TigerHashMap, TigerHashSet, identical_override_untidy};
 use crate::item::Item;
@@ -170,6 +171,22 @@ impl Db {
             for entry in map.values() {
                 registry.scan(&entry.block);
             }
+        }
+    }
+
+    pub fn add_to_graph<'a>(&'a self, graph: &mut CodeGraph<'a>) {
+        for (idx, map) in self.database.iter().enumerate() {
+            let itype = REFERENCED_DB_ITEMS.iter().find(|&&itype| itype as usize == idx);
+            for entry in map.values() {
+                if let Some(&itype) = itype {
+                    graph.add_item(itype, &entry.key, [&entry.block]);
+                } else {
+                    graph.add_root(&entry.block);
+                }
+            }
+        }
+        for entry in &self.anonymous {
+            graph.add_root(&entry.block);
         }
     }
 

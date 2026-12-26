@@ -23,6 +23,7 @@ use crate::block::Block;
 use crate::context::ScopeContext;
 use crate::datacontext::DataContext;
 use crate::datatype::{CodeChain, Datatype, validate_datatypes};
+use crate::dead_code::CodeGraph;
 use crate::everything::Everything;
 use crate::fileset::{FileEntry, FileHandler, FileKind};
 use crate::helpers::TigerHashMapExt;
@@ -535,6 +536,16 @@ impl Localization {
                 });
             }
         });
+    }
+
+    /// This uses all loaded languages, because a mod that lacks a language still uses the vanilla
+    /// localization for it.
+    pub fn add_to_graph(&self, graph: &mut CodeGraph) {
+        for entry in self.locas.0.iter().flat_map(TigerHashMap::values) {
+            if let Some(orig) = &entry.orig {
+                graph.add_root_localization(orig.as_str());
+            }
+        }
     }
 
     pub fn mark_category_used(&self, prefix: &str) {

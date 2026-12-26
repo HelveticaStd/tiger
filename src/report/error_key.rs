@@ -61,6 +61,7 @@ pub enum ErrorKey {
     UnusedLocalization,
     LocalizationKeyCollision,
     UnusedFile,
+    UnusedItem,
     UnknownList,
     UnknownVariable,
     Choice,

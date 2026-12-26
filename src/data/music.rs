@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use crate::block::Block;
 use crate::context::ScopeContext;
 use crate::db::{Db, DbKind};
+use crate::dead_code::CodeGraph;
 use crate::everything::Everything;
 use crate::fileset::{FileEntry, FileHandler};
 use crate::helpers::{TigerHashMap, dup_error};
@@ -35,6 +36,12 @@ impl Musics {
     pub fn scan_variables(&self, registry: &mut Variables) {
         for item in self.musics.values() {
             registry.scan(&item.block);
+        }
+    }
+
+    pub fn add_to_graph<'a>(&'a self, graph: &mut CodeGraph<'a>) {
+        for item in self.musics.values() {
+            graph.add_root(&item.block);
         }
     }
 

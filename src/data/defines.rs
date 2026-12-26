@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 
 use crate::block::{BV, Block};
+use crate::dead_code::CodeGraph;
 use crate::everything::Everything;
 use crate::fileset::{FileEntry, FileHandler};
 use crate::helpers::{TigerHashMap, dup_error};
@@ -24,6 +25,12 @@ impl Defines {
             dup_error(&name, &other.name, "define");
         }
         self.defines.insert(key, Define::new(group, name, bv.clone()));
+    }
+
+    pub fn add_to_graph<'a>(&'a self, graph: &mut CodeGraph<'a>) {
+        for item in self.defines.values() {
+            graph.add_root(&item.bv);
+        }
     }
 
     pub fn exists(&self, key: &str) -> bool {

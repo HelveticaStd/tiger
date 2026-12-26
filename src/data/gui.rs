@@ -8,6 +8,7 @@ use rayon::iter::{IntoParallelRefIterator, ParallelIterator};
 
 use crate::block::{BV, Block, BlockItem, Field};
 use crate::datacontext::DataContext;
+use crate::dead_code::CodeGraph;
 use crate::everything::Everything;
 use crate::fileset::{FileEntry, FileHandler};
 use crate::gui::{BuiltinWidget, GuiBlock, GuiBlockFrom};
@@ -37,6 +38,18 @@ pub struct Gui {
 }
 
 impl Gui {
+    pub fn add_to_graph<'a>(&'a self, graph: &mut CodeGraph<'a>) {
+        for item in self.files.values().flatten() {
+            graph.add_root(&item.block);
+        }
+        for item in self.templates.values() {
+            graph.add_root(&item.block);
+        }
+        for item in self.types.values() {
+            graph.add_root(&item.block);
+        }
+    }
+
     #[allow(clippy::collapsible_else_if)] // clippy is suggesting bad style here
     fn load_widget(&mut self, filename: PathBuf, key: Token, mut block: Block) {
         if key.is("texticon") {

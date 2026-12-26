@@ -2,9 +2,11 @@ use std::path::PathBuf;
 
 use crate::block::Block;
 use crate::context::ScopeContext;
+use crate::dead_code::CodeGraph;
 use crate::everything::Everything;
 use crate::fileset::{FileEntry, FileHandler};
 use crate::helpers::{TigerHashMap, dup_error};
+use crate::item::Item;
 use crate::macros::CallCache;
 use crate::parse::ParserMemory;
 use crate::pdxfile::PdxFile;
@@ -34,6 +36,12 @@ impl ScriptedLists {
     pub fn scan_variables(&self, registry: &mut Variables) {
         for item in self.lists.values() {
             registry.scan(&item.block);
+        }
+    }
+
+    pub fn add_to_graph<'a>(&'a self, graph: &mut CodeGraph<'a>) {
+        for item in self.lists.values() {
+            graph.add_item(Item::ScriptedList, &item.key, [&item.block]);
         }
     }
 

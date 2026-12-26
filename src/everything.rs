@@ -34,6 +34,7 @@ use crate::data::{
 };
 use crate::db::{Db, DbKind};
 use crate::dds::DdsFiles;
+use crate::dead_code::CodeGraph;
 use crate::fileset::{FileEntry, FileKind, Fileset};
 use crate::helpers::TigerHashSet;
 use crate::item::{Item, ItemExt, ItemLoader};
@@ -480,6 +481,33 @@ impl Everything {
     pub fn check_unused(&mut self) {
         self.localization.check_unused(self);
         self.fileset.check_unused_dds(self);
+        self.check_dead_code();
+    }
+
+    /// Warn about script items that can't be reached from anything the game engine uses.
+    fn check_dead_code(&self) {
+        let mut graph = CodeGraph::default();
+        self.triggers.add_to_graph(&mut graph);
+        self.effects.add_to_graph(&mut graph);
+        self.on_actions.add_to_graph(&mut graph);
+        self.events.add_to_graph(&mut graph);
+        self.history.add_to_graph(&mut graph);
+        self.coas.add_to_graph(&mut graph);
+        self.scripted_lists.add_to_graph(&mut graph);
+        self.scripted_modifiers.add_to_graph(&mut graph);
+        self.script_values.add_to_graph(&mut graph);
+        self.music.add_to_graph(&mut graph);
+        self.database.add_to_graph(&mut graph);
+        self.defines.add_to_graph(&mut graph);
+        self.gui.add_to_graph(&mut graph);
+        self.data_bindings.add_to_graph(&mut graph);
+        self.localization.add_to_graph(&mut graph);
+
+        // Problems in macro expansions have already been reported during validation.
+        set_muted(true);
+        let dead_code = graph.analyze(&self.parser.pdxfile);
+        set_muted(false);
+        dead_code.report();
     }
 
     pub(crate) fn item_has_property(&self, itype: Item, key: &str, property: &str) -> bool {

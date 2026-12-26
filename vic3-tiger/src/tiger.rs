@@ -140,7 +140,9 @@ pub fn run(current_version: &'static str, bin_name: &'static str) -> Result<()> 
     }
 
     if args.unused {
-        eprintln!("Showing warnings for unused localization. There will be many false positives.");
+        eprintln!(
+            "Showing warnings for unused localization, files, and script. There will be many false positives."
+        );
     }
 
     if args.no_color {

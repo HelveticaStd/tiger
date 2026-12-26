@@ -4,6 +4,7 @@ use std::path::PathBuf;
 use crate::block::Block;
 use crate::data::localization::LocaValue;
 use crate::datatype::{Code, CodeArg, CodeChain};
+use crate::dead_code::CodeGraph;
 use crate::everything::Everything;
 use crate::fileset::{FileEntry, FileHandler};
 use crate::helpers::{TigerHashMap, dup_error};
@@ -38,6 +39,12 @@ impl DataBindings {
             dup_error(&key, &other.key, "data binding");
         }
         self.bindings.insert(key.as_str(), DataBinding::new(key, block));
+    }
+
+    pub fn add_to_graph<'a>(&'a self, graph: &mut CodeGraph<'a>) {
+        for item in self.bindings.values() {
+            graph.add_root(&item.block);
+        }
     }
 
     pub fn get(&self, key: &str) -> Option<&DataBinding> {

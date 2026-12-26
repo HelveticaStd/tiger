@@ -4,6 +4,7 @@ use rayon::iter::{IntoParallelRefIterator, ParallelIterator};
 
 use crate::block::Block;
 use crate::context::ScopeContext;
+use crate::dead_code::CodeGraph;
 use crate::effect::validate_effect;
 use crate::everything::Everything;
 use crate::fileset::{FileEntry, FileHandler};
@@ -39,6 +40,19 @@ impl OnActions {
         for item in self.on_actions.values() {
             for (_, block) in &item.actions {
                 registry.scan(block);
+            }
+        }
+    }
+
+    /// The game engine fires the builtin on_actions. Others have to be fired by script.
+    pub fn add_to_graph<'a>(&'a self, graph: &mut CodeGraph<'a>) {
+        for item in self.on_actions.values() {
+            let key = &item.actions[0].0;
+            let blocks = item.actions.iter().map(|(_, block)| block);
+            if on_action_scopecontext(key).is_some() {
+                blocks.for_each(|block| graph.add_root(block));
+            } else {
+                graph.add_item(Item::OnAction, key, blocks);
             }
         }
     }

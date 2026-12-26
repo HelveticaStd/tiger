@@ -8,6 +8,7 @@ use crate::block::{Block, BlockItem, Field};
 use crate::context::{Reason, ScopeContext, Signature};
 use crate::data::scripted_effects::Effect;
 use crate::data::scripted_triggers::Trigger;
+use crate::dead_code::CodeGraph;
 use crate::everything::Everything;
 use crate::fileset::{FileEntry, FileHandler};
 use crate::helpers::{TigerHashMap, TigerHashSet, dup_error};
@@ -75,6 +76,18 @@ impl Events {
         }
         for item in self.effects.values() {
             registry.scan(&item.block);
+        }
+    }
+
+    pub fn add_to_graph<'a>(&'a self, graph: &mut CodeGraph<'a>) {
+        for item in self.events.values() {
+            graph.add_item(Item::Event, &item.key, [&item.block]);
+        }
+        for item in self.triggers.values() {
+            graph.add_item(Item::ScriptedTrigger, &item.key, [&item.block]);
+        }
+        for item in self.effects.values() {
+            graph.add_item(Item::ScriptedEffect, &item.key, [&item.block]);
         }
     }
 

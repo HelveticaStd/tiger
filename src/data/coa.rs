@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use crate::block::{BV, Block};
 use crate::context::ScopeContext;
 use crate::db::{Db, DbKind};
+use crate::dead_code::CodeGraph;
 use crate::everything::Everything;
 use crate::fileset::{FileEntry, FileHandler};
 use crate::helpers::{TigerHashMap, dup_error, exact_dup_advice};
@@ -69,6 +70,12 @@ impl Coas {
             if let Some(block) = &item.bv.get_block() {
                 registry.scan(block);
             }
+        }
+    }
+
+    pub fn add_to_graph<'a>(&'a self, graph: &mut CodeGraph<'a>) {
+        for item in self.coas.values().chain(self.templates.values()) {
+            graph.add_root(&item.bv);
         }
     }
 

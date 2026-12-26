@@ -26,6 +26,7 @@ mod datatype;
 mod date;
 mod db;
 mod dds;
+mod dead_code;
 mod defines;
 mod desc;
 mod effect;
