@@ -337,6 +337,7 @@ impl Everything {
                 (loader.adder())(&mut self.database, key, block);
             }
         }
+        self.database.apply_prefixed();
     }
 
     pub fn load_all(&mut self) {

@@ -1,3 +1,4 @@
+use std::mem::take;
 use std::path::PathBuf;
 
 use crate::block::{BV, Block};
@@ -23,6 +24,8 @@ use crate::variables::Variables;
 pub struct ScriptValues {
     scope_overrides: TigerHashMap<&'static str, Scopes>,
     script_values: TigerHashMap<&'static str, ScriptValue>,
+    /// Items with a prefix such as `REPLACE:`, to be loaded after all the others.
+    prefixed: Vec<(Token, BV)>,
 }
 
 impl ScriptValues {
@@ -164,7 +167,17 @@ impl FileHandler<Block> for ScriptValues {
 
     fn handle_file(&mut self, _entry: &FileEntry, block: Block) {
         for (key, bv) in block.iter_assignments_and_definitions_warn() {
-            self.load_item(key, bv);
+            if key.as_str().contains(':') {
+                self.prefixed.push((key.clone(), bv.clone()));
+            } else {
+                self.load_item(key, bv);
+            }
+        }
+    }
+
+    fn finalize(&mut self) {
+        for (key, bv) in take(&mut self.prefixed) {
+            self.load_item(&key, &bv);
         }
     }
 }

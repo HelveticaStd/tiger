@@ -122,9 +122,43 @@ pub fn injectable(itype: Item) -> bool {
                 | Item::PortraitModifierGroup
                 | Item::Music
                 | Item::MusicPlayerCategory
-                // undocumented
+                // undocumented, but accepted by the game
+                | Item::AiRegionalObjectiveType
+                | Item::AiShipCategory
+                | Item::AiStrategicRegionStanceType
+                | Item::AirGraphics
+                | Item::CityCenterpiece
+                | Item::CityGraphicsType
+                | Item::CityVfx
+                | Item::CustomLocalization
+                | Item::EffectLocalization
+                | Item::FleetEntity
+                | Item::FrontGraphics
+                | Item::GameRule
+                | Item::GradientBorderSettings
+                | Item::InterestTierType
+                | Item::MapInteractionType
+                | Item::MapMode
+                | Item::MapModeDefault
+                | Item::MapNotificationType
+                | Item::MediaAlias
+                | Item::Message
                 | Item::Modifier
+                | Item::NavalBattleCondition
+                | Item::NavalMissionType
                 | Item::PortraitAnimation
+                | Item::PortraitCamera
+                | Item::PortraitEnvironment
+                | Item::RegionalExilePool
+                | Item::ShipGroup
+                | Item::ShipModification
+                | Item::ShipModificationSlot
+                | Item::ShipNameDefinition
+                | Item::ShipType
+                | Item::ShipVeterancyLevel
+                | Item::StraitDefinition
+                | Item::TechnologyEra
+                | Item::TriggerLocalization
     )
 }
 

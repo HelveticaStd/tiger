@@ -1,3 +1,4 @@
+use std::mem::take;
 use std::path::PathBuf;
 
 use crate::block::Block;
@@ -26,6 +27,8 @@ use crate::variables::Variables;
 pub struct Triggers {
     scope_overrides: TigerHashMap<&'static str, Scopes>,
     triggers: TigerHashMap<&'static str, Trigger>,
+    /// Items with a prefix such as `REPLACE:`, to be loaded after all the others.
+    prefixed: Vec<(Token, Block)>,
 }
 
 impl Triggers {
@@ -128,6 +131,16 @@ impl FileHandler<Block> for Triggers {
 
     fn handle_file(&mut self, _entry: &FileEntry, mut block: Block) {
         for (key, block) in block.drain_definitions_warn() {
+            if key.as_str().contains(':') {
+                self.prefixed.push((key, block));
+            } else {
+                self.load_item(key, block);
+            }
+        }
+    }
+
+    fn finalize(&mut self) {
+        for (key, block) in take(&mut self.prefixed) {
             self.load_item(key, block);
         }
     }

@@ -41,6 +41,8 @@ pub struct Db {
     anonymous: Vec<DbEntry>,
     /// Lowercased registry of database items and flags, for case insensitive lookups
     items_lc: Vec<TigerHashMap<Lowercase<'static>, &'static str>>,
+    /// Items with a prefix such as `REPLACE:`, waiting for [`Db::apply_prefixed`].
+    prefixed: Vec<(Item, DbEntry)>,
 }
 
 impl Default for Db {
@@ -50,13 +52,28 @@ impl Default for Db {
             flags: (0..Item::COUNT).map(|_| (TigerHashSet::default(), None)).collect(),
             anonymous: Vec::new(),
             items_lc: (0..Item::COUNT).map(|_| TigerHashMap::default()).collect(),
+            prefixed: Vec::new(),
         }
     }
 }
 
 impl Db {
+    /// Add an item to the database. Items with a prefix such as `REPLACE:` are only added when
+    /// [`Db::apply_prefixed`] is called.
     pub fn add(&mut self, item: Item, key: Token, block: Block, kind: Box<dyn DbKind>) {
-        self.add_inner(item, key, block, kind);
+        if item.injectable() && key.as_str().contains(':') {
+            self.prefixed.push((item, DbEntry { key, block, kind }));
+        } else {
+            self.add_inner(item, key, block, kind);
+        }
+    }
+
+    /// Apply the prefixed items in the order they were added. This must be done after all files are
+    /// loaded, because the game lets a prefixed item refer to an item from a later file.
+    pub fn apply_prefixed(&mut self) {
+        for (item, DbEntry { key, block, kind }) in take(&mut self.prefixed) {
+            self.add_inner(item, key, block, kind);
+        }
     }
 
     fn add_inner(&mut self, item: Item, key: Token, block: Block, kind: Box<dyn DbKind>) {
