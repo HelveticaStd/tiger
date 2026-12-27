@@ -1,15 +1,15 @@
 //! Contains the core [`Token`] and [`Loc`] types, which represent pieces of game script and where
 //! in the game files they came from.
 
-use std::borrow::{Borrow, Cow};
+use std::borrow::Borrow;
 use std::cmp::Ordering;
-use std::ffi::OsStr;
 use std::fmt::{Debug, Display, Error, Formatter};
 use std::hash::Hash;
 use std::mem::ManuallyDrop;
 use std::ops::{Bound, Range, RangeBounds};
 use std::path::{Path, PathBuf};
 use std::slice::SliceIndex;
+use std::sync::Arc;
 
 use bumpalo::Bump;
 
@@ -34,22 +34,19 @@ pub struct Loc {
 impl Loc {
     #[must_use]
     pub(crate) fn for_file(pathname: PathBuf, kind: FileKind, fullpath: PathBuf) -> Self {
-        let idx = PathTable::store(pathname, fullpath);
+        let idx = PathTable::store(kind, pathname, fullpath);
         Loc { idx, kind, line: 0, column: 0, link_idx: None }
     }
 
-    pub fn filename(self) -> Cow<'static, str> {
-        PathTable::lookup_path(self.idx)
-            .file_name()
-            .unwrap_or_else(|| OsStr::new(""))
-            .to_string_lossy()
+    pub fn filename(self) -> String {
+        self.pathname().file_name().unwrap_or_default().to_string_lossy().into_owned()
     }
 
-    pub fn pathname(self) -> &'static Path {
+    pub fn pathname(self) -> Arc<Path> {
         PathTable::lookup_path(self.idx)
     }
 
-    pub fn fullpath(self) -> &'static Path {
+    pub fn fullpath(self) -> Arc<Path> {
         PathTable::lookup_fullpath(self.idx)
     }
 

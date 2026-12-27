@@ -3,10 +3,10 @@
 //! Injecting into a modifier block sums the values of duplicate modifiers. The annotation states
 //! the expected totals after injection, so that changes to the game's own values get noticed.
 
-use std::path::Path;
 use std::sync::{LazyLock, Mutex};
 
 use crate::helpers::TigerHashMap;
+use crate::pathtable::PathTableIndex;
 use crate::report::{ErrorKey, err, warn};
 use crate::token::{Loc, Token};
 
@@ -21,7 +21,7 @@ pub struct InjectAnnotation {
 }
 
 /// Annotations by the file and line of the item or modifier block they precede.
-type AnnotationMap = TigerHashMap<(&'static Path, u32), Vec<InjectAnnotation>>;
+type AnnotationMap = TigerHashMap<(PathTableIndex, u32), Vec<InjectAnnotation>>;
 
 static ANNOTATIONS: LazyLock<Mutex<AnnotationMap>> =
     LazyLock::new(|| Mutex::new(AnnotationMap::default()));
@@ -67,10 +67,10 @@ pub fn parse_inject_comment(comment: &Token) -> Option<InjectAnnotation> {
     Some(InjectAnnotation { loc: comment.loc, values })
 }
 
-/// Attach an annotation to the item that starts on `line` of the file `path`.
-pub fn register_inject_annotation(path: &'static Path, line: u32, annotation: InjectAnnotation) {
+/// Attach an annotation to the item that starts on the line of `item`.
+pub fn register_inject_annotation(item: Loc, annotation: InjectAnnotation) {
     let mut map = ANNOTATIONS.lock().unwrap();
-    let entry = map.entry((path, line)).or_default();
+    let entry = map.entry((item.idx, item.line)).or_default();
     // Files with macros are lexed again when the macros are expanded.
     if !entry.iter().any(|a| a.loc == annotation.loc) {
         entry.push(annotation);
@@ -80,7 +80,7 @@ pub fn register_inject_annotation(path: &'static Path, line: u32, annotation: In
 /// Remove and return the annotations attached to the item or modifier block at `loc`, merged
 /// into one.
 pub fn take_inject_annotation(loc: Loc) -> Option<InjectAnnotation> {
-    let mut annotations = ANNOTATIONS.lock().unwrap().remove(&(loc.pathname(), loc.line))?;
+    let mut annotations = ANNOTATIONS.lock().unwrap().remove(&(loc.idx, loc.line))?;
     let mut merged = annotations.remove(0);
     for mut a in annotations {
         merged.values.append(&mut a.values);
@@ -95,6 +95,11 @@ pub fn report_unused_inject_annotations() {
         let msg = format!("`{DIRECTIVE}` is not followed by an injected modifier block");
         warn(ErrorKey::InjectedValue).msg(msg).loc(annotation.loc).push();
     }
+}
+
+/// Forget the annotations. Some are registered again when macros are expanded during validation.
+pub fn clear_inject_annotations() {
+    ANNOTATIONS.lock().unwrap().clear();
 }
 
 #[cfg(test)]

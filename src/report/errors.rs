@@ -9,7 +9,7 @@ use std::mem::take;
 use std::ops::{Bound, RangeBounds};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{self, AtomicBool};
-use std::sync::{LazyLock, Mutex, MutexGuard};
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
 
 use encoding_rs::{UTF_8, WINDOWS_1252};
 use rayon::iter::{IntoParallelIterator, ParallelIterator};
@@ -17,6 +17,9 @@ use rayon::iter::{IntoParallelIterator, ParallelIterator};
 use crate::helpers::{TigerHashMap, TigerHashSet};
 use crate::macros::MACRO_MAP;
 use crate::parse::ignore::IgnoreFilter;
+use crate::parse::inject::clear_inject_annotations;
+use crate::parse::no_ideology::clear_no_ideology_annotations;
+use crate::pathtable::{PathTable, PathTableIndex};
 use crate::report::error_loc::ErrorLoc;
 use crate::report::filter::ReportFilter;
 use crate::report::suppress::{Suppression, SuppressionKey};
@@ -63,7 +66,7 @@ pub struct Errors<'a> {
     pub(crate) suppress: TigerHashMap<SuppressionKey<'a>, Vec<Suppression>>,
     // The range is decomposed into its start and end bounds in order to
     // avoid dyn shenanigans with the RangeBounds trait.
-    ignore: TigerHashMap<&'a Path, Vec<IgnoreEntry>>,
+    ignore: TigerHashMap<PathTableIndex, Vec<IgnoreEntry>>,
 
     /// All reports that passed the checks, stored here to be sorted before being emitted all at once.
     /// The "abbreviated" reports don't participate in this. They are still emitted immediately.
@@ -80,7 +83,7 @@ impl Errors<'_> {
                     continue;
                 }
                 for (s, p) in suppression.iter().zip(pointers.iter()) {
-                    if s.path == p.loc.pathname()
+                    if *s.path == *p.loc.pathname()
                         && s.tag == p.msg
                         && s.line.as_deref() == self.cache.get_line(p.loc)
                     {
@@ -94,7 +97,7 @@ impl Errors<'_> {
 
     fn should_ignore(&self, report: &LogReportMetadata, pointers: &LogReportPointers) -> bool {
         for p in pointers {
-            if let Some(vec) = self.ignore.get(p.loc.pathname()) {
+            if let Some(vec) = self.ignore.get(&p.loc.idx) {
                 for entry in vec {
                     if (entry.start, entry.end).contains(&p.loc.line)
                         && entry.filter.matches(report.key, &report.msg)
@@ -272,7 +275,7 @@ impl Cache {
         if loc.line == 0 {
             return None;
         }
-        let fullpath = loc.fullpath();
+        let fullpath = &*loc.fullpath();
         if let Some(lines) = linecache.get(fullpath) {
             return lines.get(loc.line as usize - 1).copied();
         }
@@ -299,11 +302,16 @@ impl Cache {
         let mut linecache = self.linecache.borrow_mut();
 
         let mut seen = TigerHashSet::default();
-        let todo: Vec<(&'static Path, Option<&'static str>)> = locs
+        let todo: Vec<(Arc<Path>, Option<&'static str>)> = locs
             .filter(|loc| loc.line != 0)
             .map(Loc::fullpath)
-            .filter(|fullpath| !linecache.contains_key(*fullpath) && seen.insert(*fullpath))
-            .map(|fullpath| (fullpath, filecache.get(fullpath).copied()))
+            .filter(|fullpath| {
+                !linecache.contains_key(&**fullpath) && seen.insert(Arc::clone(fullpath))
+            })
+            .map(|fullpath| {
+                let cached = filecache.get(&*fullpath).copied();
+                (fullpath, cached)
+            })
             .collect();
 
         let loaded: Vec<_> = todo
@@ -312,7 +320,7 @@ impl Cache {
                 let (contents, from_disk) = match cached {
                     Some(contents) => (contents, false),
                     // If the file can't be read, leave it to get_line to fail on it again.
-                    None => (read_source(fullpath)?, true),
+                    None => (read_source(&fullpath)?, true),
                 };
                 let lines: Vec<_> = contents.lines().collect();
                 Some((fullpath, contents, from_disk, lines))
@@ -439,11 +447,17 @@ pub fn take_reports() -> TigerHashMap<LogReportMetadata, TigerHashSet<LogReportP
 /// Forget everything that was recorded about the loaded files, so that they can be loaded again.
 /// This includes the filter settings, which are loaded from the config file.
 /// The output style and the suppressed reports are kept.
+///
+/// Any [`Everything`](crate::Everything), [`Loc`] and reports from before this call must not be
+/// used anymore.
 pub fn reset_for_reload() {
     let mut errors = Errors::get_mut();
     let styles = take(&mut errors.styles);
     let suppress = take(&mut errors.suppress);
     *errors = Errors { styles, suppress, ..Errors::default() };
+    clear_inject_annotations();
+    clear_no_ideology_annotations();
+    PathTable::clear();
 }
 
 /// Put back reports that were extracted with [`take_reports`], next to any newer ones.
@@ -460,14 +474,15 @@ pub fn store_source_file(fullpath: PathBuf, source: &'static str) {
     Errors::get_mut().store_source_file(fullpath, source);
 }
 
-pub fn register_ignore_filter<R>(pathname: &'static Path, lines: R, filter: IgnoreFilter)
+/// Don't show reports about these lines of the file that `file` is in, if they match the filter.
+pub fn register_ignore_filter<R>(file: Loc, lines: R, filter: IgnoreFilter)
 where
     R: RangeBounds<u32>,
 {
     let start = lines.start_bound().cloned();
     let end = lines.end_bound().cloned();
     let entry = IgnoreEntry { start, end, filter };
-    Errors::get_mut().ignore.entry(pathname).or_default().push(entry);
+    Errors::get_mut().ignore.entry(file.idx).or_default().push(entry);
 }
 
 // =================================================================================================

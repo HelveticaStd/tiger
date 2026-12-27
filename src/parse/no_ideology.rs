@@ -3,17 +3,17 @@
 //! The annotation exempts the law defined on the following line from the check that ideologies
 //! list every law of a lawgroup.
 
-use std::path::Path;
 use std::sync::{LazyLock, Mutex};
 
 use crate::helpers::TigerHashMap;
+use crate::pathtable::PathTableIndex;
 use crate::report::{ErrorKey, warn};
 use crate::token::{Loc, Token};
 
 const DIRECTIVE: &str = "tiger-no-ideology";
 
 /// The locations of the comments, by the file and line of the law they precede.
-type AnnotationMap = TigerHashMap<(&'static Path, u32), Loc>;
+type AnnotationMap = TigerHashMap<(PathTableIndex, u32), Loc>;
 
 static ANNOTATIONS: LazyLock<Mutex<AnnotationMap>> =
     LazyLock::new(|| Mutex::new(AnnotationMap::default()));
@@ -24,14 +24,14 @@ pub fn is_no_ideology_comment(comment: &Token) -> bool {
     comment.as_str().split_whitespace().next() == Some(DIRECTIVE)
 }
 
-/// Attach the annotation at `comment_loc` to the item that starts on `line` of the file `path`.
-pub fn register_no_ideology_annotation(path: &'static Path, line: u32, comment_loc: Loc) {
-    ANNOTATIONS.lock().unwrap().insert((path, line), comment_loc);
+/// Attach the annotation at `comment_loc` to the item that starts on the line of `item`.
+pub fn register_no_ideology_annotation(item: Loc, comment_loc: Loc) {
+    ANNOTATIONS.lock().unwrap().insert((item.idx, item.line), comment_loc);
 }
 
 /// Remove the annotation attached to the item at `loc`, and return whether there was one.
 pub fn take_no_ideology_annotation(loc: Loc) -> bool {
-    ANNOTATIONS.lock().unwrap().remove(&(loc.pathname(), loc.line)).is_some()
+    ANNOTATIONS.lock().unwrap().remove(&(loc.idx, loc.line)).is_some()
 }
 
 /// Report the annotations that were not consumed by a law.
@@ -41,6 +41,11 @@ pub fn report_unused_no_ideology_annotations() {
         let msg = format!("`{DIRECTIVE}` is not followed by a law definition");
         warn(ErrorKey::WrongUse).msg(msg).loc(loc).push();
     }
+}
+
+/// Forget the annotations. Some are registered again when macros are expanded during validation.
+pub fn clear_no_ideology_annotations() {
+    ANNOTATIONS.lock().unwrap().clear();
 }
 
 #[cfg(test)]

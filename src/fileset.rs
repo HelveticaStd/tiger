@@ -97,7 +97,8 @@ impl FileEntry {
 
     fn store_in_pathtable(&mut self) {
         assert!(self.idx.is_none());
-        self.idx = Some(PathTable::store(self.path.clone(), self.fullpath.clone()));
+        let idx = PathTable::store(self.kind, self.path.clone(), self.fullpath.clone());
+        self.idx = Some(idx);
     }
 
     pub fn path_idx(&self) -> Option<PathTableIndex> {
@@ -280,7 +281,7 @@ impl Fileset {
             let label =
                 block.get_field_value("label").map_or_else(default_label, ToString::to_string);
 
-            if let Some(pathdir) = get_mod(&label, config_path, block, workshop_dir) {
+            if let Some(pathdir) = get_mod(&label, &config_path, block, workshop_dir) {
                 match ModMetadata::read(&pathdir) {
                     Ok(metadata) => {
                         eprintln!(
@@ -423,9 +424,10 @@ impl Fileset {
         }
 
         for entry in &mut self.ordered_files {
+            // Do this first, so that the token's loc uses the same index.
+            entry.store_in_pathtable();
             let token = Token::new(&entry.filename().to_string_lossy(), (&*entry).into());
             self.filename_tokens.push(token);
-            entry.store_in_pathtable();
             self.filenames.insert(entry.path.clone());
         }
     }

@@ -125,8 +125,8 @@ impl FilterRule {
             },
             FilterRule::Key(key) => report.key == *key,
             FilterRule::File(pattern) => pointers.iter().any(|pointer| {
-                pattern.matches_path(pointer.loc.pathname())
-                    || pointer.loc.pathname().starts_with(Path::new(pattern.as_str()))
+                let path = pointer.loc.pathname();
+                pattern.matches_path(&path) || path.starts_with(Path::new(pattern.as_str()))
             }),
             FilterRule::Text(s) => {
                 report.msg.to_ascii_lowercase().contains(&s.to_ascii_lowercase())

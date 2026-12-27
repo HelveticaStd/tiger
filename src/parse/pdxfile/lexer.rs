@@ -241,23 +241,15 @@ impl<'input> Lexer<'input> {
 
     /// Apply the pending line-ignores and annotations to the current line.
     fn apply_line_ignores(&mut self) {
-        // This is called for every token, so avoid the path lookup in the common case.
-        if self.pending_line_ignores.is_empty()
-            && self.pending_inject_annotations.is_empty()
-            && self.pending_no_ideology.is_none()
-        {
-            return;
-        }
-        let line = self.loc.line;
-        let path = self.loc.pathname();
+        let loc = self.loc;
         for filter in self.pending_line_ignores.drain(..) {
-            register_ignore_filter(path, line..=line, filter);
+            register_ignore_filter(loc, loc.line..=loc.line, filter);
         }
         for annotation in self.pending_inject_annotations.drain(..) {
-            register_inject_annotation(path, line, annotation);
+            register_inject_annotation(loc, annotation);
         }
         if let Some(comment_loc) = self.pending_no_ideology.take() {
-            register_no_ideology_annotation(path, line, comment_loc);
+            register_no_ideology_annotation(loc, comment_loc);
         }
     }
 
@@ -270,13 +262,9 @@ impl<'input> Lexer<'input> {
 
     /// Check which open block-ignores can now be closed and registered.
     fn close_block_ignores(&mut self) {
-        if self.active_block_ignores.is_empty() {
-            return;
-        }
-        let path = self.loc.pathname();
         while let Some((depth, line, filter)) = self.active_block_ignores.last() {
             if self.brace_depth == *depth {
-                register_ignore_filter(path, *line..=self.loc.line, filter.clone());
+                register_ignore_filter(self.loc, *line..=self.loc.line, filter.clone());
                 self.active_block_ignores.pop();
             } else {
                 break;
@@ -551,8 +539,7 @@ impl Iterator for Lexer<'_> {
                             IgnoreSize::Line => self.pending_line_ignores.push(spec.filter),
                             IgnoreSize::Block => self.pending_block_ignores.push(spec.filter),
                             IgnoreSize::File => {
-                                let path = self.loc.pathname();
-                                register_ignore_filter(path, .., spec.filter);
+                                register_ignore_filter(self.loc, .., spec.filter);
                             }
                             IgnoreSize::Begin => {
                                 self.active_range_ignores.push((self.loc.line + 1, spec.filter));
@@ -560,8 +547,8 @@ impl Iterator for Lexer<'_> {
                             IgnoreSize::End => {
                                 if let Some((start_line, filter)) = self.active_range_ignores.pop()
                                 {
-                                    let path = self.loc.pathname();
-                                    register_ignore_filter(path, start_line..self.loc.line, filter);
+                                    let lines = start_line..self.loc.line;
+                                    register_ignore_filter(self.loc, lines, filter);
                                 }
                             }
                         }
