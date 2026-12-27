@@ -82,3 +82,20 @@ INJECT:law_example = {
 Tiger reports an error when the summed value of a listed modifier differs from the stated total, for example after a game update changes the vanilla value. It also reports a listed modifier that the annotated block doesn't contain, and a `tiger-inject` comment that isn't followed by an injected modifier block. These reports use the key `injected-value`.
 
 When an injection sums a modifier with a value already in the corresponding modifier block and the modifier isn't listed in that block's `tiger-inject` comment, tiger reports it as untidy. Modifiers that the injection adds to the block for the first time aren't reported.
+
+## Laws without ideology stances
+
+Tiger reports an ideology that lists some laws of a lawgroup but omits others. To exempt a law from this check, put the comment
+```#tiger-no-ideology```
+on the line before the law's definition:
+
+```
+#tiger-no-ideology
+law_example = {
+    group = lawgroup_example
+}
+```
+
+Ideologies can then omit `law_example` without a report. Other laws missing from the same lawgroup are still reported. To exempt a law from the base game, put the comment before an `INJECT:` or `REPLACE:` of that law.
+
+Tiger warns about a `tiger-no-ideology` comment that isn't followed by a law definition, with the key `wrong-use`.

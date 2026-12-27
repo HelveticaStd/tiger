@@ -5,6 +5,7 @@ pub mod ignore;
 pub mod inject;
 pub mod json;
 pub mod localization;
+pub mod no_ideology;
 pub mod pdxfile;
 
 /// Global state for parser that need it. Can be passed down to the parser.

@@ -4,6 +4,7 @@ use crate::db::{Db, DbKind};
 use crate::everything::Everything;
 use crate::item::{Item, ItemLoader};
 use crate::modif::validate_modifs;
+use crate::parse::no_ideology::take_no_ideology_annotation;
 use crate::scopes::Scopes;
 use crate::token::Token;
 use crate::tooltipped::Tooltipped;
@@ -12,7 +13,11 @@ use crate::vic3::modif::ModifKinds;
 use crate::vic3::tables::modifs::maybe_warn_modifiable_capitalization;
 
 #[derive(Clone, Debug)]
-pub struct LawType {}
+pub struct LawType {
+    /// Whether the law has a `#tiger-no-ideology` annotation, which means that ideologies don't
+    /// need to list it.
+    no_ideology: bool,
+}
 
 inventory::submit! {
     ItemLoader::Normal(Item::LawType, LawType::add)
@@ -20,7 +25,8 @@ inventory::submit! {
 
 impl LawType {
     pub fn add(db: &mut Db, key: Token, block: Block) {
-        db.add(Item::LawType, key, block, Box::new(Self {}));
+        let no_ideology = take_no_ideology_annotation(key.loc);
+        db.add(Item::LawType, key, block, Box::new(Self { no_ideology }));
     }
 }
 
@@ -136,6 +142,22 @@ impl DbKind for LawType {
         vd.field_effect_builder("on_impose", Tooltipped::Yes, sc_impose);
 
         vd.field_script_value_no_breakdown_builder("ai_impose_chance", sc_impose_chance);
+    }
+
+    fn has_property(
+        &self,
+        _key: &Token,
+        _block: &Block,
+        property: &str,
+        _data: &Everything,
+    ) -> bool {
+        property == "no_ideology" && self.no_ideology
+    }
+
+    fn merge_in(&mut self, other: Box<dyn DbKind>) {
+        if let Some(other) = (*other).as_any().downcast_ref::<Self>() {
+            self.no_ideology |= other.no_ideology;
+        }
     }
 }
 

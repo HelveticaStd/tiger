@@ -43,6 +43,7 @@ use crate::macros::MACRO_MAP;
 use crate::parse::ParserMemory;
 use crate::parse::inject::report_unused_inject_annotations;
 use crate::parse::json::parse_json_file;
+use crate::parse::no_ideology::report_unused_no_ideology_annotations;
 use crate::pdxfile::PdxFile;
 use crate::report::err;
 use crate::report::warn;
@@ -387,6 +388,7 @@ impl Everything {
             self.variables.scan_macro_calls(&self.parser.pdxfile);
         });
         report_unused_inject_annotations();
+        report_unused_no_ideology_annotations();
     }
 
     /// Validate everything that can contain script that sets variables.

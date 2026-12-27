@@ -98,6 +98,7 @@ fn warn_law_variant(law: &Token, data: &Everything) {
 
 /// Report an ideology's `lawgroup` entry if it omits any non-variant law of that lawgroup.
 /// Variant laws are those with a `parent`. They inherit their stance from the parent law.
+/// Laws with a `#tiger-no-ideology` annotation are exempt.
 fn check_partial_lawgroup(lawgroup: &Token, stances: &Block, data: &Everything) {
     let mut missing: Vec<&str> = data
         .database
@@ -106,6 +107,7 @@ fn check_partial_lawgroup(lawgroup: &Token, stances: &Block, data: &Everything) 
             block.field_value_is("group", lawgroup.as_str())
                 && !block.has_key("parent")
                 && !stances.has_key(law.as_str())
+                && !data.item_has_property(Item::LawType, law.as_str(), "no_ideology")
         })
         .map(|(law, _)| law.as_str())
         .collect();

@@ -6,6 +6,7 @@ use crate::block::Comparator;
 use crate::block::Eq::Single;
 use crate::parse::ignore::{IgnoreFilter, IgnoreSize, parse_comment};
 use crate::parse::inject::{InjectAnnotation, parse_inject_comment, register_inject_annotation};
+use crate::parse::no_ideology::{is_no_ideology_comment, register_no_ideology_annotation};
 use crate::parse::pdxfile::{CharExt, Cob};
 use crate::report::{ErrorKey, err, register_ignore_filter, untidy, warn};
 use crate::token::{Loc, Token};
@@ -156,6 +157,9 @@ pub struct Lexer<'input> {
     active_range_ignores: Vec<(u32, IgnoreFilter)>,
     /// `tiger-inject` annotations targeting the next non-blank non-comment line.
     pending_inject_annotations: Vec<InjectAnnotation>,
+    /// The location of a `tiger-no-ideology` annotation targeting the next non-blank non-comment
+    /// line.
+    pending_no_ideology: Option<Loc>,
 }
 
 impl<'input> Lexer<'input> {
@@ -174,6 +178,7 @@ impl<'input> Lexer<'input> {
             active_block_ignores: Vec::new(),
             active_range_ignores: Vec::new(),
             pending_inject_annotations: Vec::new(),
+            pending_no_ideology: None,
         }
     }
 
@@ -234,10 +239,13 @@ impl<'input> Lexer<'input> {
         true
     }
 
-    /// Apply the pending line-ignores and inject annotations to the current line.
+    /// Apply the pending line-ignores and annotations to the current line.
     fn apply_line_ignores(&mut self) {
         // This is called for every token, so avoid the path lookup in the common case.
-        if self.pending_line_ignores.is_empty() && self.pending_inject_annotations.is_empty() {
+        if self.pending_line_ignores.is_empty()
+            && self.pending_inject_annotations.is_empty()
+            && self.pending_no_ideology.is_none()
+        {
             return;
         }
         let line = self.loc.line;
@@ -247,6 +255,9 @@ impl<'input> Lexer<'input> {
         }
         for annotation in self.pending_inject_annotations.drain(..) {
             register_inject_annotation(path, line, annotation);
+        }
+        if let Some(comment_loc) = self.pending_no_ideology.take() {
+            register_no_ideology_annotation(path, line, comment_loc);
         }
     }
 
@@ -531,6 +542,9 @@ impl Iterator for Lexer<'_> {
                     let s = comment.as_str();
                     if let Some(annotation) = parse_inject_comment(&comment) {
                         self.pending_inject_annotations.push(annotation);
+                    }
+                    if is_no_ideology_comment(&comment) {
+                        self.pending_no_ideology = Some(comment.loc);
                     }
                     if let Some(spec) = parse_comment(s) {
                         match spec.size {
