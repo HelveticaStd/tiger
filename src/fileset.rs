@@ -22,6 +22,7 @@ use crate::report::{
     ErrorKey, Severity, add_loaded_dlc_root, add_loaded_mod_root, err, fatal, report, untidy,
 };
 use crate::token::Token;
+use crate::unsaved;
 use crate::util::fix_slashes_for_target_platform;
 
 /// Note that ordering of these enum values matters.
@@ -536,7 +537,7 @@ impl Fileset {
         for entry in &self.ordered_files {
             if let Some(vanilla) = self.shadowed_vanilla.get(&entry.path)
                 && let (Ok(ours), Ok(theirs)) =
-                    (std::fs::read(&entry.fullpath), std::fs::read(vanilla))
+                    (unsaved::read(&entry.fullpath), unsaved::read(vanilla))
                 && ours == theirs
             {
                 let msg = "file is identical to the vanilla file it overrides";

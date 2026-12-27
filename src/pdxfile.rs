@@ -2,13 +2,12 @@
 //!
 //! The main entry point is [`PdxFile`].
 
-use std::fs::read_to_string;
-
 use crate::block::Block;
 use crate::fileset::FileEntry;
 use crate::parse::ParserMemory;
 use crate::parse::pdxfile::parse_pdx_file;
 use crate::report::{ErrorKey, err, warn};
+use crate::unsaved::read_to_string;
 
 const BOM_UTF8_BYTES: &[u8] = b"\xef\xbb\xbf";
 const BOM_UTF8_LEN: usize = BOM_UTF8_BYTES.len();

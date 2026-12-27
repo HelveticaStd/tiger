@@ -3,6 +3,8 @@
 //! It makes random edits to a copy of the mod. After each one, it validates the mod again in this
 //! process and also in a new process, and compares the reports. The edits depend only on the seed,
 //! so a failure can be reproduced.
+//!
+//! This process gets the edits as unsaved changes, while the new process reads them from disk.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::env::{current_exe, temp_dir};
@@ -17,7 +19,8 @@ use anyhow::{Context, Result, bail, ensure};
 use clap::Parser;
 use serde_json::Value;
 use tiger_lib::{
-    Everything, ModMetadata, emit_reports, reset_for_reload, set_show_loaded_mods, set_show_vanilla,
+    Everything, ModMetadata, emit_reports, reset_for_reload, set_show_loaded_mods,
+    set_show_vanilla, set_unsaved_files,
 };
 
 /// How many fresh runs to compare with before deciding that a difference is real.
@@ -72,9 +75,17 @@ fn replay(cli: &Cli, root: &Path) -> Result<usize> {
     let mut reloaded = Reports::new();
     for i in 0..=cli.edits {
         let description = if i == 0 { "no edits".to_owned() } else { editor.edit(&reloaded)? };
+        let edited = editor.undo_on_disk()?;
+        // Editors don't include the byte order mark
+        set_unsaved_files(edited.iter().map(|(path, contents)| {
+            (path.clone(), contents.trim_start_matches('\u{feff}').to_owned())
+        }));
         let start = Instant::now();
         reloaded = parse_reports(&validate(cli, root)?)?;
         let elapsed = start.elapsed().as_millis();
+        for (path, contents) in edited {
+            fs::write(path, contents)?;
+        }
         let count: usize = reloaded.values().sum();
         println!("{i}: {description}: {count} reports in {elapsed} ms");
         if !compare(cli, root, &reloaded)? {
@@ -223,6 +234,16 @@ impl Editor {
             bail!("the mod has no files to edit");
         }
         Ok(Self { root: root.to_owned(), files, originals: Vec::new(), random: Random(seed) })
+    }
+
+    /// Put the original contents of the edited files back on disk, and return the edited contents.
+    fn undo_on_disk(&self) -> Result<Vec<(PathBuf, String)>> {
+        let mut edited = Vec::new();
+        for (path, original) in &self.originals {
+            edited.push((path.clone(), fs::read_to_string(path)?));
+            fs::write(path, original)?;
+        }
+        Ok(edited)
     }
 
     /// Make one edit, and return a description of it.

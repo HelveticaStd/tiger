@@ -1,12 +1,15 @@
-use std::io::{BufWriter, Write, stdout};
+use std::collections::BTreeMap;
+use std::io::{BufWriter, Write, stdin, stdout};
 use std::{mem::forget, path::PathBuf};
 
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 use clap::{Parser, error::ErrorKind};
+use serde::Deserialize;
 use tiger_lib::ModMetadata;
 use tiger_lib::{
-    Everything, disable_ansi_colors, emit_reports, get_version_from_launcher, set_show_loaded_mods,
-    set_show_vanilla, suppress_from_json, validate_config_file,
+    Everything, disable_ansi_colors, emit_reports, get_version_from_launcher, reset_for_reload,
+    set_show_loaded_mods, set_show_vanilla, set_unsaved_files, suppress_from_json,
+    validate_config_file,
 };
 
 use crate::gamedir::{find_game_directory_steam, find_workshop_directory_steam};
@@ -53,6 +56,9 @@ struct Cli {
     /// Load a JSON file of reports to remove from the output.
     #[clap(long)]
     suppress: Option<PathBuf>,
+    /// Keep running, and check the mod each time a request is read from stdin. Used by tiger-lsp.
+    #[clap(long, conflicts_with_all = ["vanilla", "consolidate"])]
+    serve: bool,
 }
 
 /// Run the main tiger application.
@@ -124,9 +130,9 @@ pub fn run(current_version: &'static str, bin_name: &'static str) -> Result<()> 
 
     args.config = validate_config_file(args.config);
 
-    if let Some(suppress) = args.suppress {
+    if let Some(suppress) = &args.suppress {
         eprintln!("Suppressing reports from: {}", suppress.display());
-        suppress_from_json(&suppress)?;
+        suppress_from_json(suppress)?;
     }
 
     if args.show_vanilla {
@@ -150,22 +156,11 @@ pub fn run(current_version: &'static str, bin_name: &'static str) -> Result<()> 
         disable_ansi_colors();
     }
 
-    let replace_paths = if let Some(modpath) = &args.modpath {
-        let metadata = ModMetadata::read(modpath)?;
-        eprintln!("Using mod directory: {}", metadata.modpath().display());
-        metadata.replace_paths()
-    } else {
-        eprintln!("Checking the base game without a mod.");
-        Vec::new()
-    };
+    if args.serve {
+        return serve(&args);
+    }
 
-    let mut everything = Everything::new(
-        args.config.as_deref(),
-        args.game.as_deref(),
-        args.workshop.as_deref(),
-        args.modpath.as_deref(),
-        replace_paths,
-    )?;
+    let mut everything = load(&args)?;
 
     // Print a blank line between the preamble and the first report:
     eprintln!();
@@ -188,7 +183,43 @@ pub fn run(current_version: &'static str, bin_name: &'static str) -> Result<()> 
     if args.no_color {
         disable_ansi_colors();
     }
-    // Same logic applies to showing vanilla and other mods
+    validate(&args, &mut everything);
+
+    let any_printed = emit_reports(&mut output, args.json, args.consolidate, true);
+    output.flush()?;
+
+    if !args.json && !any_printed {
+        eprintln!("No problems found.");
+    }
+
+    // Properly dropping `everything` takes a noticeable amount of time, and we're exiting anyway.
+    forget(everything);
+    Ok(())
+}
+
+/// Read the config and find all the files.
+fn load(args: &Cli) -> Result<Everything> {
+    let replace_paths = if let Some(modpath) = &args.modpath {
+        let metadata = ModMetadata::read(modpath)?;
+        eprintln!("Using mod directory: {}", metadata.modpath().display());
+        metadata.replace_paths()
+    } else {
+        eprintln!("Checking the base game without a mod.");
+        Vec::new()
+    };
+
+    Everything::new(
+        args.config.as_deref(),
+        args.game.as_deref(),
+        args.workshop.as_deref(),
+        args.modpath.as_deref(),
+        replace_paths,
+    )
+}
+
+/// Load and validate the files.
+fn validate(args: &Cli, everything: &mut Everything) {
+    // The command line options override the config, so apply them after the config was loaded.
     if args.show_vanilla {
         set_show_vanilla(true);
     }
@@ -203,15 +234,36 @@ pub fn run(current_version: &'static str, bin_name: &'static str) -> Result<()> 
     if args.unused {
         everything.check_unused();
     }
+}
 
-    let any_printed = emit_reports(&mut output, args.json, args.consolidate, true);
-    output.flush()?;
+/// A request to check the mod.
+#[derive(Deserialize)]
+struct Request {
+    /// The contents of files with unsaved changes, by full path.
+    unsaved: BTreeMap<PathBuf, String>,
+}
 
-    if !args.json && !any_printed {
-        eprintln!("No problems found.");
+/// Check the mod once for every request, until stdin is closed.
+///
+/// Each request is a JSON object on one line. The response to it is the JSON array of reports, also
+/// on one line. If a check fails then the process exits with an error.
+fn serve(args: &Cli) -> Result<()> {
+    for line in stdin().lines() {
+        let request: Request = serde_json::from_str(&line?).context("invalid request")?;
+        reset_for_reload();
+        set_unsaved_files(request.unsaved);
+        let mut everything = load(args)?;
+        everything.load_config_filtering_rules();
+        validate(args, &mut everything);
+
+        let mut response = Vec::new();
+        emit_reports(&mut response, true, false, false);
+        // Newlines inside strings are escaped, so these are only there for formatting.
+        response.retain(|&c| c != b'\n');
+        response.push(b'\n');
+        let mut output = stdout().lock();
+        output.write_all(&response)?;
+        output.flush()?;
     }
-
-    // Properly dropping `everything` takes a noticeable amount of time, and we're exiting anyway.
-    forget(everything);
     Ok(())
 }

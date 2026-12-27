@@ -4,7 +4,6 @@ use std::borrow::Borrow;
 use std::cmp::Ordering;
 use std::collections::hash_map::Entry;
 use std::ffi::OsStr;
-use std::fs::read_to_string;
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
@@ -35,6 +34,7 @@ use crate::parse::localization::{ValueParser, parse_loca};
 use crate::report::{ErrorKey, Severity, err, report, tips, warn};
 use crate::scopes::Scopes;
 use crate::token::Token;
+use crate::unsaved::read_to_string;
 use crate::vic3::tables::localization::BUILTIN_MACROS_VIC3;
 
 #[derive(Debug)]

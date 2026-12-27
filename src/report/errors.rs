@@ -3,7 +3,6 @@
 use std::borrow::Cow;
 use std::cell::RefCell;
 use std::cmp::{Ordering, min_by};
-use std::fs::read;
 use std::io::Write;
 use std::iter::{empty, once};
 use std::mem::take;
@@ -29,6 +28,7 @@ use crate::report::{
 };
 use crate::set;
 use crate::token::Loc;
+use crate::unsaved::read;
 
 /// Error types that should be logged once when consolidating reports
 static LOG_ONCE: LazyLock<TigerHashSet<ErrorKey>> = LazyLock::new(|| {

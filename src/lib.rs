@@ -14,6 +14,7 @@ pub use crate::report::{
     set_output_style, set_show_loaded_mods, set_show_vanilla, suppress_from_json, take_reports,
 };
 pub use crate::token::{Loc, Token};
+pub use crate::unsaved::set_unsaved_files;
 
 mod vic3;
 
@@ -53,6 +54,7 @@ mod special_tokens;
 mod token;
 mod tooltipped;
 mod trigger;
+mod unsaved;
 mod util;
 mod validate;
 mod validator;

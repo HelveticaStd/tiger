@@ -149,6 +149,7 @@ The various path options are only needed if Tiger can't find the paths on its ow
       --unused               Warn about items that are defined but unused
       --no-color             Omit color from the output. False by default. Can also be configured in the config file
       --suppress <SUPPRESS>  Load a JSON file of reports to remove from the output
+      --serve                Keep running, and check the mod each time a request is read from stdin. Used by tiger-lsp
   -h, --help                 Print help
   -V, --version              Print version
 ```

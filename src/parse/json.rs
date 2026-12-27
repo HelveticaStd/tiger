@@ -3,7 +3,6 @@
 //! `Block` is used, instead of a JSON-specific representation, for compatibility with the rest of the code.
 //! Unfortunately can't use serde-json because we need the locations for error reporting.
 
-use std::fs::read_to_string;
 use std::mem::{swap, take};
 
 use crate::block::Eq::Single;
@@ -11,6 +10,7 @@ use crate::block::{BV, Block, Comparator};
 use crate::fileset::FileEntry;
 use crate::report::{ErrorKey, err, warn};
 use crate::token::{Loc, Token};
+use crate::unsaved::read_to_string;
 
 #[derive(Copy, Clone, Debug)]
 enum State {
