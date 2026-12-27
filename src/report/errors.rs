@@ -175,9 +175,9 @@ impl Errors<'_> {
             }
             // If severity and confidence are the same, order by loc.
             cmp = ap.iter().map(|e| e.loc).cmp(bp.iter().map(|e| e.loc));
-            // Fallback: order by message text.
+            // Fallback: order by message text, then by info text.
             if cmp == Ordering::Equal {
-                cmp = a.msg.cmp(&b.msg);
+                cmp = a.msg.cmp(&b.msg).then_with(|| a.info.cmp(&b.info));
             }
             cmp
         });
@@ -434,6 +434,16 @@ pub fn emit_reports<O: Write + Send>(
 /// The stored reports will be left empty.
 pub fn take_reports() -> TigerHashMap<LogReportMetadata, TigerHashSet<LogReportPointers>> {
     take(&mut Errors::get_mut().storage)
+}
+
+/// Forget everything that was recorded about the loaded files, so that they can be loaded again.
+/// This includes the filter settings, which are loaded from the config file.
+/// The output style and the suppressed reports are kept.
+pub fn reset_for_reload() {
+    let mut errors = Errors::get_mut();
+    let styles = take(&mut errors.styles);
+    let suppress = take(&mut errors.suppress);
+    *errors = Errors { styles, suppress, ..Errors::default() };
 }
 
 /// Put back reports that were extracted with [`take_reports`], next to any newer ones.

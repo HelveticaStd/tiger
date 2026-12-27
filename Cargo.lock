@@ -1797,6 +1797,8 @@ dependencies = [
  "clap",
  "encoding_rs",
  "encoding_rs_rw",
+ "serde_json",
+ "tiger-lib",
 ]
 
 [[package]]
