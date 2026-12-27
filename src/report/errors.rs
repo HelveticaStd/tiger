@@ -14,6 +14,7 @@ use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
 use encoding_rs::{UTF_8, WINDOWS_1252};
 use rayon::iter::{IntoParallelIterator, ParallelIterator};
 
+use crate::filecache::{SideEffect, record};
 use crate::helpers::{TigerHashMap, TigerHashSet};
 use crate::macros::MACRO_MAP;
 use crate::parse::ignore::IgnoreFilter;
@@ -348,7 +349,7 @@ fn read_source(fullpath: &Path) -> Option<Text> {
 }
 
 #[derive(Debug, Clone)]
-struct IgnoreEntry {
+pub struct IgnoreEntry {
     start: Bound<u32>,
     end: Bound<u32>,
     filter: IgnoreFilter,
@@ -381,6 +382,7 @@ pub fn log((report, pointers): LogReport) {
     if MUTED.load(atomic::Ordering::Relaxed) {
         return;
     }
+    record(|| SideEffect::Report((report.clone(), pointers.clone())));
     let pointers = pointed_msg_expansion(pointers);
     Errors::get_mut().push_report(report, pointers);
 }
@@ -470,6 +472,7 @@ pub(crate) fn restore_reports(
 }
 
 pub fn store_source_file(fullpath: PathBuf, source: Text) {
+    record(|| SideEffect::SourceFile(fullpath.clone(), source.clone()));
     Errors::get_mut().store_source_file(fullpath, source);
 }
 
@@ -480,8 +483,12 @@ where
 {
     let start = lines.start_bound().cloned();
     let end = lines.end_bound().cloned();
-    let entry = IgnoreEntry { start, end, filter };
-    Errors::get_mut().ignore.entry(file.idx).or_default().push(entry);
+    register_ignore_entry(file.idx, IgnoreEntry { start, end, filter });
+}
+
+pub(crate) fn register_ignore_entry(file: PathTableIndex, entry: IgnoreEntry) {
+    record(|| SideEffect::Ignore(file, entry.clone()));
+    Errors::get_mut().ignore.entry(file).or_default().push(entry);
 }
 
 // =================================================================================================

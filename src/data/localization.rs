@@ -24,6 +24,7 @@ use crate::datacontext::DataContext;
 use crate::datatype::{CodeChain, Datatype, validate_datatypes};
 use crate::dead_code::CodeGraph;
 use crate::everything::Everything;
+use crate::filecache::FileCache;
 use crate::fileset::{FileEntry, FileHandler, FileKind};
 use crate::helpers::TigerHashMapExt;
 use crate::helpers::{TigerHashMap, dup_error, identical_override_untidy, stringify_list};
@@ -103,6 +104,13 @@ pub enum Language {
     Turkish,
 }
 
+static PARSED_FILES: FileCache<Vec<LocaEntry>> = FileCache::new();
+
+/// Forget the parsed files that were not used since the last call.
+pub fn remove_unused_files() {
+    PARSED_FILES.remove_unused();
+}
+
 static L_LANGS: LazyLock<Box<[Box<str>]>> =
     LazyLock::new(|| Language::iter().map(|l| format!("l_{l}").into_boxed_str()).collect());
 
@@ -141,6 +149,18 @@ pub struct LocaEntry {
     used: AtomicBool,
     /// Whether this entry has been validated with a `ScopeContext`
     validated: AtomicBool,
+}
+
+impl Clone for LocaEntry {
+    fn clone(&self) -> Self {
+        Self {
+            key: self.key.clone(),
+            value: self.value.clone(),
+            orig: self.orig.clone(),
+            used: AtomicBool::new(self.used.load(Relaxed)),
+            validated: AtomicBool::new(self.validated.load(Relaxed)),
+        }
+    }
 }
 
 impl PartialEq for LocaEntry {
@@ -646,16 +666,17 @@ impl FileHandler<(Language, Vec<LocaEntry>)> for Localization {
                 let info = "A localization file should be in a subdirectory corresponding to its language.";
                 warn(ErrorKey::Filename).msg(msg).info(info).loc(entry).push();
             }
-            match read_to_string(entry.fullpath()) {
-                Ok(content) => {
-                    return Some((filelang, parse_loca(entry, content, filelang)));
-                }
-                Err(e) => {
-                    let msg = "could not read file";
-                    let info = &format!("{e:#}");
-                    err(ErrorKey::ReadError).msg(msg).info(info).loc(entry).push();
-                }
-            }
+            let entries =
+                PARSED_FILES.get_or_parse(entry, || match read_to_string(entry.fullpath()) {
+                    Ok(content) => Some(parse_loca(entry, content, filelang)),
+                    Err(e) => {
+                        let msg = "could not read file";
+                        let info = &format!("{e:#}");
+                        err(ErrorKey::ReadError).msg(msg).info(info).loc(entry).push();
+                        None
+                    }
+                });
+            return entries.map(|entries| (filelang, entries));
         } else if entry.kind() >= FileKind::Vanilla {
             // Check for `FileKind::Vanilla` because Jomini and Clausewitz support more languages
             let msg = "could not determine language from filename";

@@ -1,6 +1,7 @@
 //! [`Block`] is the core type to represent Pdx script code
 
 use crate::date::Date;
+use crate::filecache::record_macro_expansion;
 use crate::macros::MACRO_MAP;
 use crate::parse::pdxfile::{MacroComponent, MacroComponentKind, PdxfileMemory, parse_pdx_macro};
 use crate::text::Text;
@@ -445,6 +446,7 @@ impl Block {
         loc: Loc,
         global: &PdxfileMemory,
     ) -> Option<Block> {
+        record_macro_expansion();
         let link_index = MACRO_MAP.get_or_insert_loc(loc);
         if let Some(block_source) = &self.source {
             let (ref source, ref local) = **block_source;

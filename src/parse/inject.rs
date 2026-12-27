@@ -5,6 +5,7 @@
 
 use std::sync::{LazyLock, Mutex};
 
+use crate::filecache::{SideEffect, record};
 use crate::helpers::TigerHashMap;
 use crate::pathtable::PathTableIndex;
 use crate::report::{ErrorKey, err, warn};
@@ -69,6 +70,7 @@ pub fn parse_inject_comment(comment: &Token) -> Option<InjectAnnotation> {
 
 /// Attach an annotation to the item that starts on the line of `item`.
 pub fn register_inject_annotation(item: Loc, annotation: InjectAnnotation) {
+    record(|| SideEffect::Inject(item, annotation.clone()));
     let mut map = ANNOTATIONS.lock().unwrap();
     let entry = map.entry((item.idx, item.line)).or_default();
     // Files with macros are lexed again when the macros are expanded.

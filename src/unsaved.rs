@@ -40,6 +40,10 @@ pub(crate) fn read(path: &Path) -> Result<Vec<u8>> {
     }
 }
 
+pub(crate) fn has_unsaved_changes(path: &Path) -> bool {
+    UNSAVED.read().unwrap().contains_key(path)
+}
+
 fn unsaved(path: &Path) -> Option<String> {
     let mut contents = UNSAVED.read().unwrap().get(path)?.clone();
     // Editors hide the byte order mark, but write it back when they save the file.

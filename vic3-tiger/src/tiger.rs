@@ -8,8 +8,8 @@ use serde::Deserialize;
 use tiger_lib::ModMetadata;
 use tiger_lib::{
     Everything, VariableTypes, disable_ansi_colors, emit_reports, get_version_from_launcher,
-    reset_for_reload, set_show_loaded_mods, set_show_vanilla, set_unsaved_files,
-    suppress_from_json, validate_config_file,
+    reset_for_reload, set_keep_parsed_files, set_show_loaded_mods, set_show_vanilla,
+    set_unsaved_files, suppress_from_json, validate_config_file,
 };
 
 use crate::gamedir::{find_game_directory_steam, find_workshop_directory_steam};
@@ -248,6 +248,7 @@ struct Request {
 /// Each request is a JSON object on one line. The response to it is the JSON array of reports, also
 /// on one line. If a check fails then the process exits with an error.
 fn serve(args: &Cli) -> Result<()> {
+    set_keep_parsed_files(true);
     let mut variable_types = VariableTypes::default();
     for line in stdin().lines() {
         let request: Request = serde_json::from_str(&line?).context("invalid request")?;

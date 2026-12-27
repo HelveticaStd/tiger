@@ -5,6 +5,7 @@
 
 use std::sync::{LazyLock, Mutex};
 
+use crate::filecache::{SideEffect, record};
 use crate::helpers::TigerHashMap;
 use crate::pathtable::PathTableIndex;
 use crate::report::{ErrorKey, warn};
@@ -26,6 +27,7 @@ pub fn is_no_ideology_comment(comment: &Token) -> bool {
 
 /// Attach the annotation at `comment_loc` to the item that starts on the line of `item`.
 pub fn register_no_ideology_annotation(item: Loc, comment_loc: Loc) {
+    record(|| SideEffect::NoIdeology(item, comment_loc));
     ANNOTATIONS.lock().unwrap().insert((item.idx, item.line), comment_loc);
 }
 

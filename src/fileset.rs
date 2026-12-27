@@ -95,7 +95,7 @@ impl FileEntry {
         self.path.file_name().unwrap()
     }
 
-    fn store_in_pathtable(&mut self) {
+    pub(crate) fn store_in_pathtable(&mut self) {
         assert!(self.idx.is_none());
         let idx = PathTable::store(self.kind, self.path.clone(), self.fullpath.clone());
         self.idx = Some(idx);

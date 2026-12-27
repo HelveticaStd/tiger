@@ -3,6 +3,7 @@
 
 pub use crate::config_load::validate_config_file;
 pub use crate::everything::Everything;
+pub use crate::filecache::set_keep_parsed_files;
 pub use crate::fileset::FileKind;
 pub use crate::helpers::{TigerHashMap, TigerHashSet};
 pub use crate::item::Item;
@@ -34,6 +35,7 @@ mod desc;
 mod effect;
 mod effect_validation;
 mod everything;
+mod filecache;
 mod fileset;
 mod gui;
 mod helpers;

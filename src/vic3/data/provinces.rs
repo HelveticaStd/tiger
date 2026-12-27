@@ -4,12 +4,15 @@ use image::{DynamicImage, Rgb};
 use itertools::Itertools;
 
 use crate::everything::Everything;
+use crate::filecache::FileCache;
 use crate::fileset::{FileEntry, FileHandler};
 use crate::helpers::TigerHashSet;
 use crate::item::{Item, ItemExt};
 use crate::parse::ParserMemory;
 use crate::report::{ErrorKey, Severity, err, report};
 use crate::token::Token;
+
+static COLORS: FileCache<TigerHashSet<Rgb<u8>>> = FileCache::new();
 
 #[derive(Clone, Debug, Default)]
 pub struct Vic3Provinces {
@@ -52,42 +55,48 @@ impl Vic3Provinces {
     pub fn validate(&self, _data: &Everything) {}
 }
 
-impl FileHandler<DynamicImage> for Vic3Provinces {
+impl FileHandler<TigerHashSet<Rgb<u8>>> for Vic3Provinces {
     fn subpath(&self) -> PathBuf {
         PathBuf::from("map_data/provinces.png")
     }
 
-    fn load_file(&self, entry: &FileEntry, _parser: &ParserMemory) -> Option<DynamicImage> {
+    fn load_file(
+        &self,
+        entry: &FileEntry,
+        _parser: &ParserMemory,
+    ) -> Option<TigerHashSet<Rgb<u8>>> {
         if entry.path().components().count() == 2 {
-            let img = match image::open(entry.fullpath()) {
-                Ok(img) => img,
-                Err(e) => {
-                    let msg = format!("could not read `{}`: {e:#}", entry.path().display());
-                    // TODO: does this crash?
-                    err(ErrorKey::ReadError).msg(msg).loc(entry).push();
-                    return None;
-                }
-            };
-            if let DynamicImage::ImageRgb8(_) = img {
-                return Some(img);
-            }
-            let msg = format!(
-                "`{}` has wrong color format `{:?}`, should be Rgb8",
-                entry.path().display(),
-                img.color()
-            );
-            // TODO: does this crash?
-            err(ErrorKey::ImageFormat).msg(msg).loc(entry).push();
+            return COLORS.get_or_parse(entry, || load_colors(entry));
         }
         None
     }
 
-    fn handle_file(&mut self, entry: &FileEntry, img: DynamicImage) {
+    fn handle_file(&mut self, entry: &FileEntry, colors: TigerHashSet<Rgb<u8>>) {
         self.provinces_png = Some(entry.clone());
-        if let DynamicImage::ImageRgb8(img) = img {
-            for pixel in img.pixels().dedup() {
-                self.colors.insert(*pixel);
-            }
-        }
+        self.colors = colors;
     }
+}
+
+/// Return all the colors in the image.
+fn load_colors(entry: &FileEntry) -> Option<TigerHashSet<Rgb<u8>>> {
+    let img = match image::open(entry.fullpath()) {
+        Ok(img) => img,
+        Err(e) => {
+            let msg = format!("could not read `{}`: {e:#}", entry.path().display());
+            // TODO: does this crash?
+            err(ErrorKey::ReadError).msg(msg).loc(entry).push();
+            return None;
+        }
+    };
+    if let DynamicImage::ImageRgb8(img) = img {
+        return Some(img.pixels().dedup().copied().collect());
+    }
+    let msg = format!(
+        "`{}` has wrong color format `{:?}`, should be Rgb8",
+        entry.path().display(),
+        img.color()
+    );
+    // TODO: does this crash?
+    err(ErrorKey::ImageFormat).msg(msg).loc(entry).push();
+    None
 }

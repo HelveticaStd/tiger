@@ -23,7 +23,7 @@ use crate::data::{
     assets::Assets,
     defines::Defines,
     gui::Gui,
-    localization::Localization,
+    localization::{self, Localization},
     on_actions::OnActions,
     scripted_effects::{Effect, Effects},
     scripted_triggers::{Trigger, Triggers},
@@ -44,7 +44,7 @@ use crate::parse::ParserMemory;
 use crate::parse::inject::report_unused_inject_annotations;
 use crate::parse::json::parse_json_file;
 use crate::parse::no_ideology::report_unused_no_ideology_annotations;
-use crate::pdxfile::PdxFile;
+use crate::pdxfile::{self, PdxFile};
 use crate::report::err;
 use crate::report::warn;
 use crate::report::{
@@ -392,6 +392,8 @@ impl Everything {
             self.database.scan_variables(&mut self.variables);
             self.variables.scan_macro_calls(&self.parser.pdxfile);
         });
+        pdxfile::remove_unused_files();
+        localization::remove_unused_files();
         report_unused_inject_annotations();
         report_unused_no_ideology_annotations();
     }

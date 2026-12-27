@@ -5,6 +5,7 @@
 //! so a failure can be reproduced.
 //!
 //! This process gets the edits as unsaved changes, while the new process reads them from disk.
+//! With `--saved`, both read them from disk, and some of the edits delete a whole file.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::env::{current_exe, temp_dir};
@@ -20,8 +21,8 @@ use anyhow::{Context, Result, bail, ensure};
 use clap::Parser;
 use serde_json::Value;
 use tiger_lib::{
-    Everything, ModMetadata, VariableTypes, emit_reports, reset_for_reload, set_show_loaded_mods,
-    set_show_vanilla, set_unsaved_files,
+    Everything, ModMetadata, VariableTypes, emit_reports, reset_for_reload, set_keep_parsed_files,
+    set_show_loaded_mods, set_show_vanilla, set_unsaved_files,
 };
 
 /// How many fresh runs to compare with before deciding that a difference is real.
@@ -44,6 +45,9 @@ struct Cli {
     edits: usize,
     #[clap(long, default_value_t = 1)]
     seed: u64,
+    /// Save the edits before reloading, instead of passing them as unsaved changes
+    #[clap(long)]
+    saved: bool,
     /// Validate the mod once and print the reports. Used for the fresh runs.
     #[clap(long, hide = true)]
     fresh: bool,
@@ -71,13 +75,14 @@ fn main() -> Result<()> {
 
 /// Return the number of edits after which the reports were wrong.
 fn replay(cli: &Cli, root: &Path) -> Result<usize> {
-    let mut editor = Editor::new(root, cli.seed)?;
+    set_keep_parsed_files(true);
+    let mut editor = Editor::new(root, cli.seed, cli.saved)?;
     let mut failures = 0;
     let mut reloaded = Reports::new();
     let mut variable_types = VariableTypes::default();
     for i in 0..=cli.edits {
         let description = if i == 0 { "no edits".to_owned() } else { editor.edit(&reloaded)? };
-        let edited = editor.undo_on_disk()?;
+        let edited = if cli.saved { Vec::new() } else { editor.undo_on_disk()? };
         // Editors don't include the byte order mark
         set_unsaved_files(edited.iter().map(|(path, contents)| {
             (path.clone(), contents.trim_start_matches('\u{feff}').to_owned())
@@ -222,10 +227,12 @@ struct Editor {
     /// The original contents of the files that were edited.
     originals: Vec<(PathBuf, String)>,
     random: Random,
+    /// Whether deleting a whole file is one of the possible edits.
+    delete_files: bool,
 }
 
 impl Editor {
-    fn new(root: &Path, seed: u64) -> Result<Self> {
+    fn new(root: &Path, seed: u64, delete_files: bool) -> Result<Self> {
         let mut files = Vec::new();
         for extension in ["txt", "yml", "gui"] {
             let mut found = Vec::new();
@@ -238,7 +245,13 @@ impl Editor {
         if files.is_empty() {
             bail!("the mod has no files to edit");
         }
-        Ok(Self { root: root.to_owned(), files, originals: Vec::new(), random: Random(seed) })
+        Ok(Self {
+            root: root.to_owned(),
+            files,
+            originals: Vec::new(),
+            random: Random(seed),
+            delete_files,
+        })
     }
 
     /// Put the original contents of the edited files back on disk, and return the edited contents.
@@ -275,6 +288,14 @@ impl Editor {
                 self.files[kind][self.random.below(self.files[kind].len())].clone()
             };
             let Ok(contents) = fs::read_to_string(&path) else { continue };
+            if self.delete_files && self.random.below(4) == 0 {
+                fs::remove_file(&path)?;
+                let description = format!("delete file {}", self.display(&path));
+                if !self.originals.iter().any(|(p, _)| *p == path) {
+                    self.originals.push((path, contents));
+                }
+                return Ok(description);
+            }
             let mut lines: Vec<String> = contents.lines().map(str::to_owned).collect();
             // Leave the first line alone, because it has the byte order mark.
             let mut candidates: Vec<usize> =
