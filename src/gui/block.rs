@@ -9,6 +9,7 @@ use crate::gui::{BuiltinWidget, GuiValidation, PropertyContainer, WidgetProperty
 use crate::helpers::{TigerHashMap, TigerHashSet};
 use crate::lowercase::Lowercase;
 use crate::report::{ErrorKey, err, untidy, warn};
+use crate::text::Text;
 use crate::token::Token;
 
 /// An element of a [`GuiBlock`]
@@ -70,7 +71,7 @@ impl GuiBlock {
         from: GuiBlockFrom,
         block: &Block,
         types: &TigerHashMap<Lowercase<'static>, GuiType>,
-        templates: &TigerHashMap<&'static str, GuiTemplate>,
+        templates: &TigerHashMap<Text, GuiTemplate>,
     ) -> Arc<Self> {
         enum Expecting<'a> {
             Field,

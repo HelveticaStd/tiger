@@ -337,7 +337,8 @@ pub fn validate_inside_iterator(
         if let Some(token) = vd.field_value("variable") {
             let owner = sc.variable_owner_prev(data);
             data.verify_variable_read(VarKind::List, token, owner);
-            sc.replace_variable(VarRef::new(VarKind::List, token.as_str(), owner), token);
+            let var = VarRef::new(VarKind::List, token.text().clone(), owner);
+            sc.replace_variable(var, token);
         }
     } else if name == "in_local_list" {
         vd.req_field("variable");
@@ -351,7 +352,8 @@ pub fn validate_inside_iterator(
         vd.ban_field("list", || format!("{listtype}_in_list"));
         if let Some(token) = vd.field_value("variable") {
             data.verify_variable_exists(VarKind::GlobalList, token);
-            sc.replace_variable(VarRef::global(VarKind::GlobalList, token.as_str()), token);
+            let var = VarRef::global(VarKind::GlobalList, token.text().clone());
+            sc.replace_variable(var, token);
         }
     } else if VARIABLE_MAP_ITERATORS.contains(&name.as_str()) {
         // The `variable` field is the name of the map; the iterated scope is its keys, which can

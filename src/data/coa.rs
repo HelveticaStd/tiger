@@ -12,6 +12,7 @@ use crate::parse::ParserMemory;
 use crate::pdxfile::{PdxEncoding, PdxFile};
 use crate::report::{ErrorKey, Severity, untidy, warn};
 use crate::scopes::Scopes;
+use crate::text::Text;
 use crate::token::Token;
 use crate::tooltipped::Tooltipped;
 use crate::trigger::validate_trigger_max_sev;
@@ -21,8 +22,8 @@ use crate::variables::Variables;
 
 #[derive(Clone, Debug, Default)]
 pub struct Coas {
-    coas: TigerHashMap<&'static str, Coa>,
-    templates: TigerHashMap<&'static str, Coa>,
+    coas: TigerHashMap<Text, Coa>,
+    templates: TigerHashMap<Text, Coa>,
 }
 
 impl Coas {
@@ -41,7 +42,7 @@ impl Coas {
                         }
                     }
                     self.templates.insert(
-                        key.as_str(),
+                        key.text().clone(),
                         Coa::new(key.clone(), BV::Block(block.clone().condense_tag("list"))),
                     );
                 }
@@ -56,7 +57,7 @@ impl Coas {
                     dup_error(key, &other.key, "coat of arms");
                 }
             }
-            self.coas.insert(key.as_str(), Coa::new(key.clone(), bv.clone()));
+            self.coas.insert(key.text().clone(), Coa::new(key.clone(), bv.clone()));
         }
     }
 

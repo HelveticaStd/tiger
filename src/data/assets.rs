@@ -9,6 +9,7 @@ use crate::parse::ParserMemory;
 use crate::pdxfile::PdxFile;
 use crate::report::{Confidence, Severity};
 use crate::report::{ErrorKey, warn};
+use crate::text::Text;
 use crate::token::Token;
 use crate::util::SmartJoin;
 use crate::validate::validate_numeric_range;
@@ -17,7 +18,7 @@ use crate::validator::Validator;
 #[derive(Clone, Debug, Default)]
 #[allow(clippy::struct_field_names)]
 pub struct Assets {
-    assets: TigerHashMap<&'static str, Asset>,
+    assets: TigerHashMap<Text, Asset>,
     attributes: TigerHashSet<Token>,
     blend_shapes: TigerHashSet<Token>,
     musics: TigerHashSet<Token>,
@@ -32,7 +33,8 @@ impl Assets {
             {
                 dup_error(name, &other.key, "asset");
             }
-            self.assets.insert(name.as_str(), Asset::new(key.clone(), name.clone(), block.clone()));
+            self.assets
+                .insert(name.text().clone(), Asset::new(key.clone(), name.clone(), block.clone()));
         }
     }
 

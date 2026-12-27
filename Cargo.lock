@@ -1599,7 +1599,6 @@ dependencies = [
  "bimap",
  "bitflags 2.11.1",
  "bitvec",
- "bumpalo",
  "divan",
  "encoding_rs",
  "glob",

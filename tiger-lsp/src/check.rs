@@ -79,8 +79,6 @@ pub enum EventKind {
 pub struct Worker {
     pub id: u64,
     pub root: PathBuf,
-    /// The number of requests sent so far.
-    pub requests: usize,
     child: Child,
     stdin: Option<ChildStdin>,
 }
@@ -132,12 +130,11 @@ impl Worker {
             }
             send(EventKind::Exited(log.join().unwrap_or_default()));
         });
-        Ok(Self { id, root, requests: 0, child, stdin })
+        Ok(Self { id, root, child, stdin })
     }
 
     /// Ask for a check. There must not be another one in progress.
     pub fn request(&mut self, request: &Request) -> Result<()> {
-        self.requests += 1;
         let mut line = serde_json::to_vec(request)?;
         line.push(b'\n');
         if let Some(stdin) = &mut self.stdin {

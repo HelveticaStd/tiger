@@ -204,7 +204,7 @@ impl Everything {
                     ("global_list:", VarKind::GlobalList),
                 ] {
                     if let Some(name) = key.strip_prefix(prefix) {
-                        variables.config_override(kind, name.as_str(), scopes);
+                        variables.config_override(kind, name.text().clone(), scopes);
                     }
                 }
             }

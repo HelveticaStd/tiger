@@ -9,6 +9,7 @@ use crate::parse::cob::Cob;
 use crate::parse::ignore::{IgnoreFilter, IgnoreSize, parse_comment};
 use crate::report::register_ignore_filter;
 use crate::report::{ErrorKey, untidy, warn};
+use crate::text::Text;
 use crate::token::{Loc, Token};
 
 fn is_key_char(c: char) -> bool {
@@ -22,11 +23,11 @@ fn is_code_char(c: char) -> bool {
 }
 
 #[derive(Clone, Debug)]
-struct LocaParser {
+struct LocaParser<'a> {
     loc: Loc,
     offset: usize,
-    content: &'static str,
-    chars: Peekable<Chars<'static>>,
+    content: &'a Text,
+    chars: Peekable<Chars<'a>>,
     language: Language,
     expecting_language: bool,
     loca_end: usize,
@@ -35,8 +36,8 @@ struct LocaParser {
     active_range_ignores: Vec<(u32, IgnoreFilter)>,
 }
 
-impl LocaParser {
-    fn new(entry: &FileEntry, content: &'static str, lang: Language) -> Self {
+impl<'a> LocaParser<'a> {
+    fn new(entry: &FileEntry, content: &'a Text, lang: Language) -> Self {
         let mut chars = content.chars().peekable();
         let mut offset = 0;
 
@@ -141,8 +142,7 @@ impl LocaParser {
                 break;
             }
         }
-        let s = &self.content[start_offset..self.offset];
-        Token::from_static_str(s, loc)
+        Token::from_text(self.content.slice(start_offset..self.offset), loc)
     }
 
     fn unexpected_char(&mut self, expected: &str) {
@@ -207,8 +207,8 @@ impl LocaParser {
         let mut offset = self.offset;
         while let Some(&c) = self.chars.peek() {
             if c == '$' {
-                let s = &self.content[offset..self.offset];
-                v.push(MacroValue::Text(Token::from_static_str(s, loc)));
+                let s = self.content.slice(offset..self.offset);
+                v.push(MacroValue::Text(Token::from_text(s, loc)));
 
                 if let Some(mv) = self.parse_keyword() {
                     v.push(mv);
@@ -219,8 +219,8 @@ impl LocaParser {
                 loc = self.loc;
                 offset = self.offset;
             } else if c == '"' && self.offset == self.loca_end {
-                let s = &self.content[offset..self.offset];
-                v.push(MacroValue::Text(Token::from_static_str(s, loc)));
+                let s = self.content.slice(offset..self.offset);
+                v.push(MacroValue::Text(Token::from_text(s, loc)));
                 self.value.push(LocaValue::Macro(v));
                 self.next_char();
                 return;
@@ -228,8 +228,8 @@ impl LocaParser {
                 self.next_char();
             }
         }
-        let s = &self.content[offset..self.offset];
-        v.push(MacroValue::Text(Token::from_static_str(s, loc)));
+        let s = self.content.slice(offset..self.offset);
+        v.push(MacroValue::Text(Token::from_text(s, loc)));
         self.value.push(LocaValue::Macro(v));
     }
 
@@ -247,8 +247,8 @@ impl LocaParser {
             return None;
         }
         self.next_char();
-        let s = &self.content[start_offset..end_offset];
-        Some(MacroValue::Keyword(Token::from_static_str(s, loc)))
+        let s = self.content.slice(start_offset..end_offset);
+        Some(MacroValue::Keyword(Token::from_text(s, loc)))
     }
 
     fn get_rest_of_line(&mut self) -> &str {
@@ -370,8 +370,8 @@ impl LocaParser {
         }
 
         self.value = Vec::new();
-        let s = &self.content[self.offset..self.loca_end];
-        let token = Token::from_static_str(s, self.loc);
+        let s = self.content.slice(self.offset..self.loca_end);
+        let token = Token::from_text(s, self.loc);
 
         // We also need to pre-parse because $macros$ can appear anywhere and
         // we don't know how to parse the results until we know what to
@@ -464,7 +464,7 @@ impl<'a> ValueParser<'a> {
 
     fn start_text(&self) -> Cob {
         let mut cob = Cob::new();
-        cob.set(self.content[self.content_idx].as_str(), self.offset, self.loc);
+        cob.set(self.content[self.content_idx].text().clone(), self.offset, self.loc);
         cob
     }
 
@@ -899,20 +899,9 @@ impl<'a> ValueParser<'a> {
     }
 }
 
-pub struct LocaReader {
-    parser: LocaParser,
-}
-
-impl Iterator for LocaReader {
-    type Item = LocaEntry;
-
-    fn next(&mut self) -> Option<Self::Item> {
-        self.parser.parse_loca()
-    }
-}
-
-pub fn parse_loca(entry: &FileEntry, content: String, lang: Language) -> LocaReader {
-    let content = content.leak();
-    let parser = LocaParser::new(entry, content, lang);
-    LocaReader { parser }
+/// Parse a whole localization file.
+pub fn parse_loca(entry: &FileEntry, content: String, lang: Language) -> Vec<LocaEntry> {
+    let content = Text::from(content);
+    let mut parser = LocaParser::new(entry, &content, lang);
+    std::iter::from_fn(|| parser.parse_loca()).collect()
 }

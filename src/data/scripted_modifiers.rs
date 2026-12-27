@@ -15,6 +15,7 @@ use crate::parse::ParserMemory;
 use crate::pdxfile::PdxFile;
 use crate::report::{ErrorKey, err};
 use crate::scopes::Scopes;
+use crate::text::Text;
 use crate::token::Token;
 use crate::tooltipped::Tooltipped;
 use crate::validate::{validate_modifiers, validate_scripted_modifier_calls};
@@ -23,7 +24,7 @@ use crate::variables::Variables;
 
 #[derive(Debug, Default)]
 pub struct ScriptedModifiers {
-    scripted_modifiers: TigerHashMap<&'static str, ScriptedModifier>,
+    scripted_modifiers: TigerHashMap<Text, ScriptedModifier>,
     /// Items with a prefix such as `REPLACE:`, to be loaded after all the others.
     prefixed: Vec<(Token, Block)>,
 }
@@ -46,7 +47,7 @@ impl ScriptedModifiers {
                 let identical = other.block.equivalent(&block);
                 identical_override_untidy(&name, &other.key, identical, "scripted modifier");
             }
-            self.scripted_modifiers.insert(name.as_str(), ScriptedModifier::new(name, block));
+            self.scripted_modifiers.insert(name.text().clone(), ScriptedModifier::new(name, block));
         }
     }
 
@@ -152,14 +153,14 @@ impl ScriptedModifier {
         }
     }
 
-    pub fn macro_parms(&self) -> Vec<&'static str> {
+    pub fn macro_parms(&self) -> Vec<Text> {
         self.block.macro_parms()
     }
 
     pub fn cached_compat(
         &self,
         key: &Token,
-        args: &[(&'static str, Token)],
+        args: &[(Text, Token)],
         sc: &mut ScopeContext,
         data: &Everything,
     ) -> bool {
@@ -171,7 +172,7 @@ impl ScriptedModifier {
     pub fn validate_macro_expansion(
         &self,
         key: &Token,
-        args: &[(&'static str, Token)],
+        args: &[(Text, Token)],
         data: &Everything,
         sc: &mut ScopeContext,
     ) {

@@ -39,7 +39,7 @@ pub fn validate_treaty_article(block: &Block, data: &Everything, sc: &mut ScopeC
     });
 }
 
-pub fn validate_locators(vd: &mut Validator) -> Vec<&'static str> {
+pub fn validate_locators(vd: &mut Validator) -> Vec<Token> {
     let mut locator_names = Vec::new();
     vd.multi_field_validated_block("locator", |block, data| {
         let mut vd = Validator::new(block, data);
@@ -62,7 +62,7 @@ pub fn validate_locators(vd: &mut Validator) -> Vec<&'static str> {
         vd.field_numeric("scale");
         vd.field_list_precise_numeric_exactly("bezier", 4);
     });
-    locator_names.into_iter().map(|n| n.as_str()).collect()
+    locator_names
 }
 
 /// Validate a `dlc` field that takes either a single dlc or a list of them.

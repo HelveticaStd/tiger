@@ -12,6 +12,7 @@ use crate::parse::ParserMemory;
 use crate::pdxfile::PdxFile;
 use crate::report::{ErrorKey, Severity, report, warn};
 use crate::scopes::Scopes;
+use crate::text::Text;
 use crate::token::Token;
 use crate::tooltipped::Tooltipped;
 use crate::validate::validate_optional_duration_int;
@@ -20,7 +21,7 @@ use crate::variables::Variables;
 
 #[derive(Clone, Debug, Default)]
 pub struct Musics {
-    musics: TigerHashMap<&'static str, Music>,
+    musics: TigerHashMap<Text, Music>,
 }
 
 impl Musics {
@@ -30,7 +31,7 @@ impl Musics {
         {
             dup_error(&key, &other.key, "music");
         }
-        self.musics.insert(key.as_str(), Music { key, block });
+        self.musics.insert(key.text().clone(), Music { key, block });
     }
 
     pub fn scan_variables(&self, registry: &mut Variables) {

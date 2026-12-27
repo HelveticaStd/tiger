@@ -27,9 +27,6 @@ use crate::uri::uri_to_path;
 
 /// How long to wait for more changes before starting a check.
 const CHANGE_DELAY: Duration = Duration::from_millis(300);
-/// Replace the tiger process after this many checks, because it never frees the files it loads.
-/// Each check adds 100 to 250 MB, depending on how many languages are loaded.
-const MAX_REQUESTS: usize = 4;
 
 #[derive(Debug)]
 pub struct Config {
@@ -270,8 +267,7 @@ impl Server<'_> {
     }
 
     fn start_check(&mut self, root: PathBuf, fresh: bool) -> Result<()> {
-        let reusable =
-            |worker: &Worker| !fresh && worker.root == root && worker.requests < MAX_REQUESTS;
+        let reusable = |worker: &Worker| !fresh && worker.root == root;
         let mut worker = match self.worker.take() {
             Some(worker) if reusable(&worker) => worker,
             old => {

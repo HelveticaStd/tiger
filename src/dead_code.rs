@@ -14,6 +14,7 @@ use crate::helpers::{TigerHashMap, TigerHashSet};
 use crate::item::Item;
 use crate::parse::pdxfile::PdxfileMemory;
 use crate::report::{ErrorKey, Severity, report};
+use crate::text::Text;
 use crate::token::{Loc, Token};
 
 /// The item types in the general database that are only used when something refers to them.
@@ -50,7 +51,7 @@ struct Node<'a> {
     key: &'a Token,
     bodies: Vec<Body<'a>>,
     /// The macro parameters taken by the item, if any.
-    parms: Vec<&'static str>,
+    parms: Vec<Text>,
 }
 
 /// A call to an item that takes macro parameters.
@@ -58,7 +59,7 @@ struct Node<'a> {
 struct MacroCall {
     node: usize,
     loc: Loc,
-    args: Vec<(&'static str, Token)>,
+    args: Vec<(Text, Token)>,
 }
 
 /// The references found in a piece of script.
@@ -72,13 +73,13 @@ struct References {
 pub struct CodeGraph<'a> {
     nodes: Vec<Node<'a>>,
     /// Items of different types can have the same name.
-    names: TigerHashMap<&'static str, Vec<usize>>,
+    names: TigerHashMap<&'a str, Vec<usize>>,
     /// Events are looked up by number, because the number can be written with leading zeroes.
-    events: TigerHashMap<(&'static str, u16), usize>,
+    events: TigerHashMap<(&'a str, u16), usize>,
     /// The script that is used by the game engine.
     root_bodies: Vec<Body<'a>>,
     /// The code blocks from localization.
-    root_texts: Vec<&'static str>,
+    root_texts: Vec<&'a str>,
 }
 
 impl<'a> CodeGraph<'a> {
@@ -113,7 +114,7 @@ impl<'a> CodeGraph<'a> {
     }
 
     /// Add a localization text. Only the code between `[` and `]` can refer to items.
-    pub fn add_root_localization(&mut self, text: &'static str) {
+    pub fn add_root_localization(&mut self, text: &'a str) {
         for part in text.split('[').skip(1) {
             self.root_texts.push(part.split(']').next().unwrap_or(part));
         }
@@ -185,7 +186,7 @@ impl<'a> CodeGraph<'a> {
             }
             let args: Option<Vec<_>> = parms
                 .iter()
-                .map(|&parm| block.get_field_value(parm).map(|arg| (parm, arg.clone())))
+                .map(|parm| block.get_field_value(parm).map(|arg| (parm.clone(), arg.clone())))
                 .collect();
             if let Some(args) = args {
                 refs.calls.push(MacroCall { node, loc: key.loc, args });
@@ -216,7 +217,7 @@ impl<'a> CodeGraph<'a> {
                 }
             } else if let Some(MacroCall { node, loc, args }) = refs.calls.pop() {
                 // Names that are built from macro parameters only show up in the expansion.
-                let signature: Vec<_> = args.iter().map(|(_, arg)| arg.as_str()).collect();
+                let signature: Vec<_> = args.iter().map(|(_, arg)| arg.text().clone()).collect();
                 if seen_calls.insert((node, signature)) {
                     for body in &self.nodes[node].bodies {
                         if let Body::Block(block) = body

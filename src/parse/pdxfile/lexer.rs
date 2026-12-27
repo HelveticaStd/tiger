@@ -217,7 +217,7 @@ impl<'input> Lexer<'input> {
     fn start_cob(&mut self) -> Cob {
         let mut cob = Cob::new();
         if let Some((i, _)) = self.peek() {
-            cob.set(self.inputs[self.inputs_index].as_str(), i, self.loc);
+            cob.set(self.inputs[self.inputs_index].text().clone(), i, self.loc);
         }
         cob
     }

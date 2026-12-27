@@ -5,19 +5,16 @@ use std::borrow::Borrow;
 use std::cmp::Ordering;
 use std::fmt::{Debug, Display, Error, Formatter};
 use std::hash::Hash;
-use std::mem::ManuallyDrop;
 use std::ops::{Bound, Range, RangeBounds};
 use std::path::{Path, PathBuf};
-use std::slice::SliceIndex;
 use std::sync::Arc;
-
-use bumpalo::Bump;
 
 use crate::date::Date;
 use crate::fileset::{FileEntry, FileKind};
 use crate::macros::{MACRO_MAP, MacroMapIndex};
 use crate::pathtable::{PathTable, PathTableIndex};
 use crate::report::{ErrorKey, err, untidy};
+use crate::text::Text;
 
 #[derive(Clone, Copy, Eq, PartialEq, Hash)]
 pub struct Loc {
@@ -113,48 +110,44 @@ impl Debug for Loc {
     }
 }
 
-thread_local!(static STR_BUMP: ManuallyDrop<Bump> = ManuallyDrop::new(Bump::new()));
-
-/// Allocate the string on heap with a bump allocator.
-///
-/// SAFETY: This is safe as long as no `Bump::reset` is called to deallocate memory
-/// and `STR_BUMP` is not dropped when thread exits.
-pub(crate) fn bump(s: &str) -> &'static str {
-    STR_BUMP.with(|bump| {
-        let s = bump.alloc_str(s);
-        unsafe {
-            let s_ptr: *const str = s;
-            &*s_ptr
-        }
-    })
-}
-
 /// A Token consists of a string and its location in the parsed files.
-#[allow(missing_copy_implementations)]
 #[derive(Clone, Debug)]
 pub struct Token {
-    s: &'static str,
+    s: Text,
     pub loc: Loc,
 }
 
 impl Token {
+    /// Create a `Token` with a copy of the string.
     #[must_use]
     pub fn new(s: &str, loc: Loc) -> Self {
-        Token { s: bump(s), loc }
+        Token { s: s.to_owned().into(), loc }
     }
 
     #[must_use]
     pub fn from_static_str(s: &'static str, loc: Loc) -> Self {
+        Token { s: Text::from_static(s), loc }
+    }
+
+    #[must_use]
+    pub(crate) fn from_text(s: Text, loc: Loc) -> Self {
         Token { s, loc }
     }
 
     /// Create a `Token` from a substring of the given `Token`.
     #[must_use]
-    pub fn subtoken<R>(&self, range: R, loc: Loc) -> Token
-    where
-        R: RangeBounds<usize> + SliceIndex<str, Output = str>,
-    {
-        Token { s: &self.s[range], loc }
+    pub fn subtoken<R: RangeBounds<usize>>(&self, range: R, loc: Loc) -> Token {
+        let start = match range.start_bound() {
+            Bound::Included(&i) => i,
+            Bound::Excluded(&i) => i + 1,
+            Bound::Unbounded => 0,
+        };
+        let end = match range.end_bound() {
+            Bound::Included(&i) => i + 1,
+            Bound::Excluded(&i) => i,
+            Bound::Unbounded => self.s.len(),
+        };
+        Token { s: self.s.slice(start..end), loc }
     }
 
     /// Create a `Token` from a subtring of the given `Token`,
@@ -186,15 +179,20 @@ impl Token {
                 break;
             }
         }
-        Token { s: &self.s[range], loc }
+        Token { s: self.s.slice(range), loc }
     }
 
-    pub fn as_str(&self) -> &'static str {
-        self.s
+    pub fn as_str(&self) -> &str {
+        &self.s
+    }
+
+    /// Return the string in a form that can be kept without copying it.
+    pub(crate) fn text(&self) -> &Text {
+        &self.s
     }
 
     pub fn is(&self, s: &str) -> bool {
-        self.s == s
+        self.as_str() == s
     }
 
     pub fn lowercase_is(&self, s: &str) -> bool {
@@ -234,16 +232,16 @@ impl Token {
 
     #[must_use]
     pub fn strip_suffix(&self, sfx: &str) -> Option<Token> {
-        self.s.strip_suffix(sfx).map(|pfx| Token::from_static_str(pfx, self.loc))
+        self.s.strip_suffix(sfx).map(|pfx| self.subtoken(..pfx.len(), self.loc))
     }
 
     #[must_use]
     pub fn strip_prefix(&self, pfx: &str) -> Option<Token> {
         #[allow(clippy::cast_possible_truncation)]
-        self.s.strip_prefix(pfx).map(|sfx| {
+        self.s.strip_prefix(pfx).map(|_| {
             let mut loc = self.loc;
             loc.column += pfx.chars().count() as u32;
-            Token::from_static_str(sfx, loc)
+            self.subtoken(pfx.len().., loc)
         })
     }
 
@@ -295,8 +293,8 @@ impl Token {
     pub fn combine(&mut self, other: &Token, c: char) {
         let mut s = self.s.to_string();
         s.push(c);
-        s.push_str(other.s);
-        self.s = bump(&s);
+        s.push_str(&other.s);
+        self.s = s.into();
     }
 
     #[must_use]
@@ -378,7 +376,7 @@ impl Token {
     /// Some files seem not to have the 5-decimal limitation
     pub fn expect_precise_number(&self) -> Option<f64> {
         // Trim "f" from the end of precise numbers
-        let s = if self.s.ends_with("inf") { self.s } else { self.s.trim_end_matches('f') };
+        let s = if self.s.ends_with("inf") { self.as_str() } else { self.s.trim_end_matches('f') };
         if let Ok(v) = s.parse::<f64>() {
             Some(v)
         } else {
@@ -459,19 +457,19 @@ impl Hash for Token {
 
 impl Borrow<str> for Token {
     fn borrow(&self) -> &str {
-        self.s
+        &self.s
     }
 }
 
 impl Borrow<str> for &Token {
     fn borrow(&self) -> &str {
-        self.s
+        &self.s
     }
 }
 
 impl From<Loc> for Token {
     fn from(loc: Loc) -> Self {
-        Token { s: "", loc }
+        Token { s: Text::default(), loc }
     }
 }
 

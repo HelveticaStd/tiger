@@ -10,13 +10,14 @@ use crate::context::ScopeContext;
 use crate::helpers::TigerHashMap;
 use crate::parse::pdxfile::parse_pdx_internal;
 use crate::scopes::Scopes;
+use crate::text::Text;
 use crate::token::Token;
 
 #[derive(Debug, Clone)]
 struct OnActionScopeContext {
     root: Scopes,
-    names: Vec<(String, Scopes)>,
-    lists: Vec<(String, Scopes)>,
+    names: Vec<(Text, Scopes)>,
+    lists: Vec<(Text, Scopes)>,
 }
 
 static ON_ACTION_SCOPES_MAP: LazyLock<TigerHashMap<String, OnActionScopeContext>> =
@@ -59,14 +60,14 @@ fn build_on_action_hashmap(
                         continue;
                     }
                     let s = Scopes::from_snake_case_multi(token.as_str()).expect("internal error");
-                    value.names.push((key.to_string(), s));
+                    value.names.push((key.text().clone(), s));
                 }
                 for (key, block) in block.iter_definitions() {
                     if key.is("list") {
                         for (key, token) in block.iter_assignments() {
                             let s = Scopes::from_snake_case_multi(token.as_str())
                                 .expect("internal error");
-                            value.lists.push((key.to_string(), s));
+                            value.lists.push((key.text().clone(), s));
                         }
                     }
                 }

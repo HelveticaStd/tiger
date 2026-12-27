@@ -72,6 +72,7 @@ fn validate_diorama(mut vd: Validator, is_army: bool) {
     vd.field_numeric("distance");
 
     let locator_names = validate_locators(&mut vd);
+    let locator_names: Vec<_> = locator_names.iter().map(Token::as_str).collect();
     vd.multi_field_validated_block("attach", |block, data| {
         let mut vd = Validator::new(block, data);
         vd.req_field("locator");

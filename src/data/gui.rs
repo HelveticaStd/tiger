@@ -18,22 +18,23 @@ use crate::lowercase::Lowercase;
 use crate::parse::ParserMemory;
 use crate::pdxfile::PdxFile;
 use crate::report::{ErrorKey, Severity, err, fatal, untidy, warn};
+use crate::text::Text;
 use crate::token::Token;
 use crate::validator::Validator;
 
 #[derive(Debug, Default)]
 pub struct Gui {
     files: TigerHashMap<PathBuf, Vec<GuiWidget>>,
-    templates: TigerHashMap<&'static str, GuiTemplate>,
+    templates: TigerHashMap<Text, GuiTemplate>,
     // Type keys are stored in lowercase because type lookup is case-insensitive
     types: TigerHashMap<Lowercase<'static>, GuiType>,
-    layers: TigerHashMap<&'static str, GuiLayer>,
+    layers: TigerHashMap<Text, GuiLayer>,
     // TextIcon is in a Vec because a single icon can have multiple definitions with different
     // iconsize parameters.
-    texticons: TigerHashMap<&'static str, Vec<TextIcon>>,
-    textformats: TigerHashMap<&'static str, TextFormat>,
+    texticons: TigerHashMap<Text, Vec<TextIcon>>,
+    textformats: TigerHashMap<Text, TextFormat>,
     // This is indexed by a (colorblindmode, textformatname) pair
-    textformats_colorblind: TigerHashMap<(&'static str, &'static str), TextFormat>,
+    textformats_colorblind: TigerHashMap<(Text, Text), TextFormat>,
     widget_names: TigerHashSet<Token>,
 }
 
@@ -150,7 +151,7 @@ impl Gui {
     }
 
     pub fn load_type(&mut self, key: Token, base: Token, block: Block) {
-        let key_lc = Lowercase::new(key.as_str());
+        let key_lc = Lowercase::from_string_unchecked(key.as_str().to_ascii_lowercase());
 
         // With gui types the earlier one takes precedence
         if let Some(other) = self.types.get(&key_lc) {
@@ -170,7 +171,7 @@ impl Gui {
             }
             return;
         }
-        self.templates.insert(key.as_str(), GuiTemplate::new(key, block));
+        self.templates.insert(key.text().clone(), GuiTemplate::new(key, block));
     }
 
     pub fn load_layer(&mut self, key: Token, block: Block) {
@@ -179,7 +180,7 @@ impl Gui {
         {
             dup_error(&key, &other.key, "gui layer");
         }
-        self.layers.insert(key.as_str(), GuiLayer::new(key, block));
+        self.layers.insert(key.text().clone(), GuiLayer::new(key, block));
     }
 
     pub fn load_texticon(&mut self, key: Token, block: Block) {
@@ -187,13 +188,13 @@ impl Gui {
         if let Some(vec) = self.texticons.get_mut(key.as_str()) {
             vec.push(TextIcon::new(key, block));
         } else {
-            self.texticons.insert(key.as_str(), vec![TextIcon::new(key, block)]);
+            self.texticons.insert(key.text().clone(), vec![TextIcon::new(key, block)]);
         }
     }
 
     pub fn load_textformat(&mut self, key: Token, block: Block, color_blind_mode: Option<Token>) {
         if let Some(cbm) = color_blind_mode {
-            let index = (cbm.as_str(), key.as_str());
+            let index = (cbm.text().clone(), key.text().clone());
             if let Some(other) = self.textformats_colorblind.get(&index)
                 && other.key.loc.kind >= key.loc.kind
             {
@@ -207,7 +208,7 @@ impl Gui {
             {
                 dup_error(&key, &other.key, "textformat");
             }
-            self.textformats.insert(key.as_str(), TextFormat::new(key, block, None));
+            self.textformats.insert(key.text().clone(), TextFormat::new(key, block, None));
         }
     }
 
@@ -522,7 +523,7 @@ impl GuiTemplate {
     pub fn calculate_gui_block(
         &self,
         types: &TigerHashMap<Lowercase<'static>, GuiType>,
-        templates: &TigerHashMap<&'static str, GuiTemplate>,
+        templates: &TigerHashMap<Text, GuiTemplate>,
     ) -> Arc<GuiBlock> {
         if let Ok(mut gui_block) = self.gui_block.try_write() {
             let calc = GuiBlock::from_block(GuiBlockFrom::Template, &self.block, types, templates);
@@ -538,7 +539,7 @@ impl GuiTemplate {
     pub fn gui_block(
         &self,
         types: &TigerHashMap<Lowercase<'static>, GuiType>,
-        templates: &TigerHashMap<&'static str, GuiTemplate>,
+        templates: &TigerHashMap<Text, GuiTemplate>,
     ) -> Arc<GuiBlock> {
         if let Ok(gui_block) = self.gui_block.try_read() {
             if let Some(gui_block) = gui_block.clone() {
@@ -638,7 +639,7 @@ impl GuiType {
     pub fn calculate_gui_block(
         &self,
         types: &TigerHashMap<Lowercase<'static>, GuiType>,
-        templates: &TigerHashMap<&'static str, GuiTemplate>,
+        templates: &TigerHashMap<Text, GuiTemplate>,
     ) -> Arc<GuiBlock> {
         if let Ok(mut gui_block) = self.gui_block.try_write() {
             let from = if self.is_builtin_wrapper {
@@ -659,7 +660,7 @@ impl GuiType {
     pub fn gui_block(
         &self,
         types: &TigerHashMap<Lowercase<'static>, GuiType>,
-        templates: &TigerHashMap<&'static str, GuiTemplate>,
+        templates: &TigerHashMap<Text, GuiTemplate>,
     ) -> Arc<GuiBlock> {
         if let Ok(gui_block) = self.gui_block.try_read() {
             // cloning the Option Arc

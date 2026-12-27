@@ -50,7 +50,7 @@ impl DbKind for ScriptedGui {
         vd.field_validated("ai_frequency", validate_non_dynamic_script_value);
 
         vd.field_validated_list("saved_scopes", |token, _| {
-            sc.define_name(token.as_str(), Scopes::all_but_none(), token);
+            sc.define_name(token.text(), Scopes::all_but_none(), token);
         });
         // validate_guicall() will evaluate these with strict scopes.
         sc.set_strict_scopes(false);

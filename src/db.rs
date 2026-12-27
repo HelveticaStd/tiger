@@ -21,6 +21,7 @@ use crate::item::ItemExt;
 use crate::lowercase::Lowercase;
 use crate::parse::inject::{InjectAnnotation, take_inject_annotation};
 use crate::report::{ErrorKey, err, untidy, warn};
+use crate::text::Text;
 use crate::token::Token;
 use crate::variables::Variables;
 use crate::vic3::item::modifier_block_paths;
@@ -32,15 +33,15 @@ pub type FlagValidator = fn(&Token, &Everything);
 pub struct Db {
     /// Items with full `DbEntries`, meaning a key and a block for each.
     /// The `Vec` is indexed with an `Item` discriminant.
-    database: Vec<TigerHashMap<&'static str, DbEntry>>,
+    database: Vec<TigerHashMap<Text, DbEntry>>,
     /// Items generated as side effects of the full items in `database`.
     /// It allows only a limited form of validation.
     /// The `Vec` is indexed with an `Item` discriminant.
     flags: Vec<(TigerHashSet<Token>, Option<FlagValidator>)>,
     /// Items that have object identity but no usable name
     anonymous: Vec<DbEntry>,
-    /// Lowercased registry of database items and flags, for case insensitive lookups
-    items_lc: Vec<TigerHashMap<Lowercase<'static>, &'static str>>,
+    /// Lowercased names of database items and flags, for case insensitive lookups
+    items_lc: Vec<TigerHashSet<Text>>,
     /// Items with a prefix such as `REPLACE:`, waiting for [`Db::apply_prefixed`].
     prefixed: Vec<(Item, DbEntry)>,
 }
@@ -51,7 +52,7 @@ impl Default for Db {
             database: (0..Item::COUNT).map(|_| TigerHashMap::default()).collect(),
             flags: (0..Item::COUNT).map(|_| (TigerHashSet::default(), None)).collect(),
             anonymous: Vec::new(),
-            items_lc: (0..Item::COUNT).map(|_| TigerHashMap::default()).collect(),
+            items_lc: (0..Item::COUNT).map(|_| TigerHashSet::default()).collect(),
             prefixed: Vec::new(),
         }
     }
@@ -158,12 +159,12 @@ impl Db {
 
     /// Actually add the item to the database, replacing any of the same name that were there before.
     fn add_inner2(&mut self, item: Item, key: Token, block: Block, kind: Box<dyn DbKind>) {
-        self.items_lc[item as usize].insert(Lowercase::new(key.as_str()), key.as_str());
-        self.database[item as usize].insert(key.as_str(), DbEntry { key, block, kind });
+        self.items_lc[item as usize].insert(key.text().lowercased());
+        self.database[item as usize].insert(key.text().clone(), DbEntry { key, block, kind });
     }
 
     pub fn add_flag(&mut self, item: Item, key: Token) {
-        self.items_lc[item as usize].insert(Lowercase::new(key.as_str()), key.as_str());
+        self.items_lc[item as usize].insert(key.text().lowercased());
         self.flags[item as usize].0.insert(key);
     }
 
@@ -230,7 +231,7 @@ impl Db {
     }
 
     pub fn exists_lc(&self, item: Item, key: &Lowercase) -> bool {
-        self.items_lc[item as usize].contains_key(key)
+        self.items_lc[item as usize].contains(key.as_str())
     }
 
     pub fn get_item<T: DbKind + Any>(&self, item: Item, key: &str) -> Option<(&Token, &Block, &T)> {

@@ -33,15 +33,16 @@ use crate::parse::ParserMemory;
 use crate::parse::localization::{ValueParser, parse_loca};
 use crate::report::{ErrorKey, Severity, err, report, tips, warn};
 use crate::scopes::Scopes;
+use crate::text::Text;
 use crate::token::Token;
 use crate::unsaved::read_to_string;
 use crate::vic3::tables::localization::BUILTIN_MACROS_VIC3;
 
 #[derive(Debug)]
-pub struct Languages([TigerHashMap<&'static str, LocaEntry>; Language::COUNT]);
+pub struct Languages([TigerHashMap<Text, LocaEntry>; Language::COUNT]);
 
 impl core::ops::Index<Language> for Languages {
-    type Output = TigerHashMap<&'static str, LocaEntry>;
+    type Output = TigerHashMap<Text, LocaEntry>;
 
     fn index(&self, index: Language) -> &Self::Output {
         &self.0[index.to_idx()]
@@ -168,10 +169,10 @@ impl LocaEntry {
     }
 
     // returns false to abort expansion in case of an error
-    fn expand_macros<'a>(
-        &'a self,
+    fn expand_macros(
+        &self,
         vec: &mut Vec<Token>,
-        from: &'a TigerHashMap<&'a str, LocaEntry>,
+        from: &TigerHashMap<Text, LocaEntry>,
         count: &mut usize,
         sc: &mut ScopeContext,
         link: Option<MacroMapIndex>,
@@ -205,7 +206,7 @@ impl LocaEntry {
                             // we can't know what value it really has, so replace it with itself to
                             // at least get comprehensible error messages
                             vec.push(keyword.clone().linked(link));
-                        } else if let Some(scopes) = sc.is_name_defined(keyword.as_str(), data) {
+                        } else if let Some(scopes) = sc.is_name_defined(keyword.text(), data) {
                             if scopes.contains(Scopes::Value) {
                                 // same as above... we can't know what value it really has
                                 vec.push(keyword.clone().linked(link));
@@ -457,9 +458,9 @@ impl Localization {
         }
     }
 
-    fn validate_loca<'b>(
+    fn validate_loca(
         entry: &LocaEntry,
-        from: &'b TigerHashMap<&'b str, LocaEntry>,
+        from: &TigerHashMap<Text, LocaEntry>,
         data: &Everything,
         sc: &mut ScopeContext,
         lang: Language,
@@ -540,7 +541,7 @@ impl Localization {
 
     /// This uses all loaded languages, because a mod that lacks a language still uses the vanilla
     /// localization for it.
-    pub fn add_to_graph(&self, graph: &mut CodeGraph) {
+    pub fn add_to_graph<'a>(&'a self, graph: &mut CodeGraph<'a>) {
         for entry in self.locas.0.iter().flat_map(TigerHashMap::values) {
             if let Some(orig) = &entry.orig {
                 graph.add_root_localization(orig.as_str());
@@ -647,7 +648,7 @@ impl FileHandler<(Language, Vec<LocaEntry>)> for Localization {
             }
             match read_to_string(entry.fullpath()) {
                 Ok(content) => {
-                    return Some((filelang, parse_loca(entry, content, filelang).collect()));
+                    return Some((filelang, parse_loca(entry, content, filelang)));
                 }
                 Err(e) => {
                     let msg = "could not read file";
@@ -693,18 +694,14 @@ impl FileHandler<(Language, Vec<LocaEntry>)> for Localization {
 }
 
 /// Insert the localization entries loaded from one file into the hash for its language.
-fn insert_locas(
-    hash: &mut TigerHashMap<&'static str, LocaEntry>,
-    entry: &FileEntry,
-    vec: Vec<LocaEntry>,
-) {
+fn insert_locas(hash: &mut TigerHashMap<Text, LocaEntry>, entry: &FileEntry, vec: Vec<LocaEntry>) {
     if hash.is_empty() {
         // empirically ~290k for each lang in a large game
         hash.reserve(300_000);
     }
 
     for loca in vec {
-        match hash.entry(loca.key.as_str()) {
+        match hash.entry(loca.key.text().clone()) {
             Entry::Occupied(mut occupied_entry) => {
                 let other = occupied_entry.get();
                 // Files are handled in path order, so either one may be the vanilla entry

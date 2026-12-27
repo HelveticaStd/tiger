@@ -12,12 +12,13 @@ use crate::parse::ParserMemory;
 use crate::parse::localization::ValueParser;
 use crate::pdxfile::PdxFile;
 use crate::report::{ErrorKey, err, warn};
+use crate::text::Text;
 use crate::token::Token;
 use crate::validator::Validator;
 
 #[derive(Clone, Debug, Default)]
 pub struct DataBindings {
-    bindings: TigerHashMap<&'static str, DataBinding>,
+    bindings: TigerHashMap<Text, DataBinding>,
 }
 
 impl DataBindings {
@@ -38,7 +39,7 @@ impl DataBindings {
         {
             dup_error(&key, &other.key, "data binding");
         }
-        self.bindings.insert(key.as_str(), DataBinding::new(key, block));
+        self.bindings.insert(key.text().clone(), DataBinding::new(key, block));
     }
 
     pub fn add_to_graph<'a>(&'a self, graph: &mut CodeGraph<'a>) {

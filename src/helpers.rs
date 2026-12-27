@@ -8,6 +8,7 @@ use std::str::FromStr;
 use crate::item::Item;
 use crate::report::err;
 use crate::report::{ErrorKey, tips, untidy, warn};
+use crate::text::Text;
 use crate::token::Token;
 
 pub type TigerHashMap<K, V> = HashMap<K, V>;
@@ -159,7 +160,7 @@ pub(crate) type BiTigerHashMap<L, R> = BiHashMap<L, R, RandomState, RandomState>
 #[derive(Debug, Clone)]
 pub(crate) enum ActionOrEvent {
     Action(Token),
-    Event(Token, &'static str, usize),
+    Event(Token, Text, usize),
 }
 
 impl ActionOrEvent {
@@ -168,13 +169,13 @@ impl ActionOrEvent {
     }
 
     pub(crate) fn new_event(key: Token) -> Self {
-        if let Some((namespace, nr)) = key.as_str().split_once('.')
-            && let Ok(nr) = usize::from_str(nr)
-        {
-            return Self::Event(key, namespace, nr);
-        }
-        let namespace = key.as_str();
-        Self::Event(key, namespace, 0)
+        let (len, nr) = key
+            .as_str()
+            .split_once('.')
+            .and_then(|(namespace, nr)| Some((namespace.len(), usize::from_str(nr).ok()?)))
+            .unwrap_or((key.as_str().len(), 0));
+        let namespace = key.text().slice(0..len);
+        Self::Event(key, namespace, nr)
     }
 
     pub(crate) fn token(&self) -> &Token {
@@ -251,13 +252,13 @@ pub fn camel_case_to_separated_words(s: &str) -> String {
 
 /// Used for scripted triggers, effects, and modifiers. Handles the `REPLACE:` etc prefixes, and
 /// returns the name to insert under iff the new item should be inserted.
-pub fn limited_item_prefix_should_insert<'a, 'b, F>(
+pub fn limited_item_prefix_should_insert<'b, F>(
     itype: Item,
     key: Token,
     get_other: F,
 ) -> Option<Token>
 where
-    F: Fn(&'a str) -> Option<&'b Token>,
+    F: Fn(&str) -> Option<&'b Token>,
 {
     #[allow(clippy::collapsible_else_if)]
     if let Some((prefix, name)) = key.split_once(':') {
@@ -304,9 +305,9 @@ pub enum PrefixShould {
 }
 
 /// Used for prefixed items other than effects, triggers, and modifiers.
-pub fn item_prefix_should<'a, 'b, F>(itype: Item, key: &Token, get_other: F) -> PrefixShould
+pub fn item_prefix_should<'b, F>(itype: Item, key: &Token, get_other: F) -> PrefixShould
 where
-    F: Fn(&'a str) -> Option<&'b Token>,
+    F: Fn(&str) -> Option<&'b Token>,
 {
     #[allow(clippy::collapsible_else_if)]
     if let Some((prefix, name)) = key.split_once(':') {

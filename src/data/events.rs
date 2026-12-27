@@ -18,16 +18,18 @@ use crate::pathtable::PathTableIndex;
 use crate::pdxfile::PdxFile;
 use crate::report::{ErrorKey, err, warn};
 use crate::scopes::Scopes;
+use crate::text::Text;
 use crate::token::Token;
 use crate::variables::Variables;
 
 #[derive(Debug, Default)]
 #[allow(clippy::struct_field_names)]
 pub struct Events {
-    events: TigerHashMap<(&'static str, u16), Event>,
+    /// The events by namespace and number.
+    events: TigerHashMap<Text, TigerHashMap<u16, Event>>,
     namespaces: TigerHashSet<Token>,
-    triggers: TigerHashMap<(PathTableIndex, &'static str), Trigger>,
-    effects: TigerHashMap<(PathTableIndex, &'static str), Effect>,
+    triggers: TigerHashMap<(PathTableIndex, Text), Trigger>,
+    effects: TigerHashMap<(PathTableIndex, Text), Effect>,
 }
 
 impl Events {
@@ -43,7 +45,8 @@ impl Events {
                 }
                 return;
             }
-            self.events.insert((key_a, id), Event::new(key, block));
+            let namespace = key.text().slice(0..key_a.len());
+            self.events.entry(namespace).or_default().insert(id, Event::new(key, block));
             return;
         }
         let msg = "Event names should be in the form NAMESPACE.NUMBER";
@@ -52,7 +55,7 @@ impl Events {
     }
 
     fn load_scripted_trigger(&mut self, key: Token, block: Block) {
-        let index = (key.loc.idx, key.as_str());
+        let index = (key.loc.idx, key.text().clone());
         if let Some(other) = self.triggers.get(&index) {
             dup_error(&key, &other.key, "scripted trigger");
         }
@@ -60,7 +63,7 @@ impl Events {
     }
 
     fn load_scripted_effect(&mut self, key: Token, block: Block) {
-        let index = (key.loc.idx, key.as_str());
+        let index = (key.loc.idx, key.text().clone());
         if let Some(other) = self.effects.get(&index) {
             dup_error(&key, &other.key, "scripted effect");
         }
@@ -68,7 +71,7 @@ impl Events {
     }
 
     pub fn scan_variables(&self, registry: &mut Variables) {
-        for item in self.events.values() {
+        for item in self.iter_events() {
             registry.scan(&item.block);
         }
         for item in self.triggers.values() {
@@ -80,7 +83,7 @@ impl Events {
     }
 
     pub fn add_to_graph<'a>(&'a self, graph: &mut CodeGraph<'a>) {
-        for item in self.events.values() {
+        for item in self.iter_events() {
             graph.add_item(Item::Event, &item.key, [&item.block]);
         }
         for item in self.triggers.values() {
@@ -93,7 +96,7 @@ impl Events {
 
     /// Forget the results of earlier validation.
     pub fn clear_caches(&self) {
-        for item in self.events.values() {
+        for item in self.iter_events() {
             item.visited.lock().unwrap().clear();
         }
         for item in self.triggers.values() {
@@ -104,13 +107,13 @@ impl Events {
         }
     }
 
-    fn get_event<'a>(&'a self, key: &'a str) -> Option<&'a Event> {
-        if let Some((namespace, id)) = key.split_once('.')
-            && let Ok(id) = u16::from_str(id)
-        {
-            return self.events.get(&(namespace, id));
-        }
-        None
+    fn iter_events(&self) -> impl Iterator<Item = &Event> {
+        self.events.values().flat_map(|events| events.values())
+    }
+
+    fn get_event(&self, key: &str) -> Option<&Event> {
+        let (namespace, id) = key.split_once('.')?;
+        self.events.get(namespace)?.get(&u16::from_str(id).ok()?)
     }
 
     pub fn check_scope(&self, token: &Token, sc: &mut ScopeContext, data: &Everything) {
@@ -128,17 +131,11 @@ impl Events {
     }
 
     pub fn exists(&self, key: &str) -> bool {
-        if let Some((namespace, id)) = key.split_once('.')
-            && let Ok(id) = u16::from_str(id)
-            && self.events.contains_key(&(namespace, id))
-        {
-            return true;
-        }
-        false
+        self.get_event(key).is_some()
     }
 
     pub fn iter_keys(&self) -> impl Iterator<Item = &Token> {
-        self.events.values().map(|item| &item.key)
+        self.iter_events().map(|item| &item.key)
     }
 
     pub fn validate(&self, data: &Everything) {
@@ -150,7 +147,7 @@ impl Events {
             item.validate(data);
         }
 
-        self.events.par_iter().for_each(|(_, item)| {
+        self.events.par_iter().flat_map(|(_, events)| events.par_iter()).for_each(|(_, item)| {
             item.validate(data);
         });
     }

@@ -38,7 +38,7 @@ struct Cli {
     /// Path to the game's workshop directory
     #[clap(long)]
     workshop: Option<PathBuf>,
-    /// Number of edits to make. Memory use grows with every edit.
+    /// Number of edits to make
     #[clap(long, default_value_t = 8)]
     edits: usize,
     #[clap(long, default_value_t = 1)]

@@ -11,6 +11,7 @@ use crate::parse::ParserMemory;
 use crate::pdxfile::PdxFile;
 use crate::report::{ErrorKey, err, warn};
 use crate::scopes::Scopes;
+use crate::text::Text;
 use crate::token::Token;
 use crate::tooltipped::Tooltipped;
 use crate::variables::Variables;
@@ -21,7 +22,7 @@ use crate::variables::Variables;
 
 #[derive(Clone, Debug, Default)]
 pub struct History {
-    history: TigerHashMap<&'static str, HistoryEffect>,
+    history: TigerHashMap<Text, HistoryEffect>,
 }
 
 impl History {
@@ -29,7 +30,7 @@ impl History {
         if let Some(entry) = self.history.get_mut(key.as_str()) {
             entry.block.append(&mut block);
         } else {
-            self.history.insert(key.as_str(), HistoryEffect::new(key, block));
+            self.history.insert(key.text().clone(), HistoryEffect::new(key, block));
         }
     }
 
@@ -47,7 +48,7 @@ impl History {
 
     pub fn validate(&self, data: &Everything) {
         for name in HISTORY_SEQUENCE {
-            if let Some(item) = self.history.get(name) {
+            if let Some(item) = self.history.get(*name) {
                 item.validate(data);
             }
         }
@@ -55,10 +56,10 @@ impl History {
         // Validate the remaining ones even if we don't know about them.
         // They may be for a newer game version.
         for (name, item) in &self.history {
-            if HISTORY_SEQUENCE.contains(name) {
+            if HISTORY_SEQUENCE.contains(&name.as_str()) {
                 continue;
             }
-            if *name == "CONSCRIPTION" {
+            if name.as_str() == "CONSCRIPTION" {
                 let msg = "CONSCRIPTION history is not processed by the game";
                 let info = "as of 1.9.7";
                 warn(ErrorKey::Bugs).msg(msg).info(info).loc(&item.key).push();

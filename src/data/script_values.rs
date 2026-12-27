@@ -17,13 +17,14 @@ use crate::pdxfile::PdxFile;
 use crate::report::{ErrorKey, err, warn};
 use crate::scopes::Scopes;
 use crate::script_value::{validate_non_dynamic_script_value, validate_script_value};
+use crate::text::Text;
 use crate::token::{Loc, Token};
 use crate::variables::Variables;
 
 #[derive(Debug, Default)]
 pub struct ScriptValues {
-    scope_overrides: TigerHashMap<&'static str, Scopes>,
-    script_values: TigerHashMap<&'static str, ScriptValue>,
+    scope_overrides: TigerHashMap<Text, Scopes>,
+    script_values: TigerHashMap<Text, ScriptValue>,
     /// Items with a prefix such as `REPLACE:`, to be loaded after all the others.
     prefixed: Vec<(Token, BV)>,
 }
@@ -52,8 +53,10 @@ impl ScriptValues {
                         identical_override_untidy(&name, &other.key, identical, "script value");
                     }
                     let scope_override = self.scope_overrides.get(name.as_str()).copied();
-                    self.script_values
-                        .insert(name.as_str(), ScriptValue::new(name, bv.clone(), scope_override));
+                    self.script_values.insert(
+                        name.text().clone(),
+                        ScriptValue::new(name, bv.clone(), scope_override),
+                    );
                 }
                 PrefixShould::Inject(name) => match bv {
                     BV::Value(value) => {
@@ -61,8 +64,8 @@ impl ScriptValues {
                         err(ErrorKey::Prefixes).msg(msg).loc(value).push();
                     }
                     BV::Block(block) => {
-                        self.script_values.entry(name.as_str()).and_modify(
-                            |entry| match &mut entry.bv {
+                        self.script_values.entry(name.text().clone()).and_modify(|entry| {
+                            match &mut entry.bv {
                                 BV::Value(value) => {
                                     let msg = "cannot inject into a simple value";
                                     err(ErrorKey::Prefixes)
@@ -74,8 +77,8 @@ impl ScriptValues {
                                 BV::Block(old_block) => {
                                     old_block.append(&mut block.clone());
                                 }
-                            },
-                        );
+                            }
+                        });
                     }
                 },
                 PrefixShould::Ignore => (),
@@ -148,7 +151,7 @@ impl FileHandler<Block> for ScriptValues {
                         }
                     }
                 }
-                self.scope_overrides.insert(key.as_str(), scopes);
+                self.scope_overrides.insert(key.text().clone(), scopes);
             }
         }
     }

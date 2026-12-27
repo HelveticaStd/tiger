@@ -30,6 +30,7 @@ use crate::report::{
     OutputStyle, PointedMessage,
 };
 use crate::set;
+use crate::text::Text;
 use crate::token::Loc;
 use crate::unsaved::read;
 
@@ -85,7 +86,7 @@ impl Errors<'_> {
                 for (s, p) in suppression.iter().zip(pointers.iter()) {
                     if *s.path == *p.loc.pathname()
                         && s.tag == p.msg
-                        && s.line.as_deref() == self.cache.get_line(p.loc)
+                        && s.line.as_deref() == self.cache.get_line(p.loc).as_deref()
                     {
                         return true;
                     }
@@ -232,7 +233,7 @@ impl Errors<'_> {
         result
     }
 
-    pub fn store_source_file(&mut self, fullpath: PathBuf, source: &'static str) {
+    pub fn store_source_file(&mut self, fullpath: PathBuf, source: Text) {
         self.cache.filecache.borrow_mut().insert(fullpath, source);
     }
 
@@ -260,36 +261,34 @@ impl Errors<'_> {
 pub(crate) struct Cache {
     /// Files that have been read in to get the lines where errors occurred.
     /// Cached here to avoid duplicate I/O and UTF-8 parsing.
-    filecache: RefCell<TigerHashMap<PathBuf, &'static str>>,
+    filecache: RefCell<TigerHashMap<PathBuf, Text>>,
 
     /// Files that have been linesplit, cached to avoid doing that work again
-    linecache: RefCell<TigerHashMap<PathBuf, Vec<&'static str>>>,
+    linecache: RefCell<TigerHashMap<PathBuf, Vec<Text>>>,
 }
 
 impl Cache {
     /// Fetch the contents of a single line from a script file.
-    pub(crate) fn get_line(&self, loc: Loc) -> Option<&'static str> {
-        let mut filecache = self.filecache.borrow_mut();
-        let mut linecache = self.linecache.borrow_mut();
-
+    pub(crate) fn get_line(&self, loc: Loc) -> Option<Text> {
         if loc.line == 0 {
             return None;
         }
+        let index = loc.line as usize - 1;
         let fullpath = &*loc.fullpath();
+        let mut linecache = self.linecache.borrow_mut();
         if let Some(lines) = linecache.get(fullpath) {
-            return lines.get(loc.line as usize - 1).copied();
+            return lines.get(index).cloned();
         }
-        if let Some(contents) = filecache.get(fullpath) {
-            let lines: Vec<_> = contents.lines().collect();
-            let line = lines.get(loc.line as usize - 1).copied();
-            linecache.insert(fullpath.to_path_buf(), lines);
-            return line;
-        }
-        let contents = read_source(fullpath)?;
-        filecache.insert(fullpath.to_path_buf(), contents);
-
-        let lines: Vec<_> = contents.lines().collect();
-        let line = lines.get(loc.line as usize - 1).copied();
+        let mut filecache = self.filecache.borrow_mut();
+        let lines = if let Some(contents) = filecache.get(fullpath) {
+            contents.split_lines()
+        } else {
+            let contents = read_source(fullpath)?;
+            let lines = contents.split_lines();
+            filecache.insert(fullpath.to_path_buf(), contents);
+            lines
+        };
+        let line = lines.get(index).cloned();
         linecache.insert(fullpath.to_path_buf(), lines);
         line
     }
@@ -302,14 +301,14 @@ impl Cache {
         let mut linecache = self.linecache.borrow_mut();
 
         let mut seen = TigerHashSet::default();
-        let todo: Vec<(Arc<Path>, Option<&'static str>)> = locs
+        let todo: Vec<(Arc<Path>, Option<Text>)> = locs
             .filter(|loc| loc.line != 0)
             .map(Loc::fullpath)
             .filter(|fullpath| {
                 !linecache.contains_key(&**fullpath) && seen.insert(Arc::clone(fullpath))
             })
             .map(|fullpath| {
-                let cached = filecache.get(&*fullpath).copied();
+                let cached = filecache.get(&*fullpath).cloned();
                 (fullpath, cached)
             })
             .collect();
@@ -322,7 +321,7 @@ impl Cache {
                     // If the file can't be read, leave it to get_line to fail on it again.
                     None => (read_source(&fullpath)?, true),
                 };
-                let lines: Vec<_> = contents.lines().collect();
+                let lines = contents.split_lines();
                 Some((fullpath, contents, from_disk, lines))
             })
             .collect();
@@ -337,7 +336,7 @@ impl Cache {
 }
 
 /// Read a script file for showing its lines in reports.
-fn read_source(fullpath: &Path) -> Option<&'static str> {
+fn read_source(fullpath: &Path) -> Option<Text> {
     let bytes = read(fullpath).ok()?;
     // Try decoding it as UTF-8. If that succeeds without errors, use it, otherwise fall back
     // to WINDOWS_1252. The decode method will do BOM stripping.
@@ -345,7 +344,7 @@ fn read_source(fullpath: &Path) -> Option<&'static str> {
         (contents, _, false) => contents,
         (_, _, true) => WINDOWS_1252.decode(&bytes).0,
     };
-    Some(contents.into_owned().leak())
+    Some(contents.into_owned().into())
 }
 
 #[derive(Debug, Clone)]
@@ -470,7 +469,7 @@ pub(crate) fn restore_reports(
     }
 }
 
-pub fn store_source_file(fullpath: PathBuf, source: &'static str) {
+pub fn store_source_file(fullpath: PathBuf, source: Text) {
     Errors::get_mut().store_source_file(fullpath, source);
 }
 

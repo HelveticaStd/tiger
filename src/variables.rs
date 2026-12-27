@@ -23,6 +23,7 @@ use crate::helpers::{TigerHashMap, TigerHashSet};
 use crate::parse::pdxfile::PdxfileMemory;
 use crate::report::{ErrorKey, warn};
 use crate::scopes::Scopes;
+use crate::text::Text;
 use crate::token::{Loc, Token};
 
 /// The separate namespaces of non-local script variables.
@@ -116,43 +117,48 @@ impl Display for VarKind {
 }
 
 /// A reference to a variable, list or map on a scope object.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VarRef {
     pub kind: VarKind,
-    pub name: &'static str,
+    pub name: Text,
     /// The possible types of the scope object. It's `Scopes::all()` if the type is not known, and
     /// for global variables.
     pub owner: Scopes,
 }
 
 impl VarRef {
-    pub fn new(kind: VarKind, name: &'static str, owner: Scopes) -> Self {
+    pub fn new(kind: VarKind, name: Text, owner: Scopes) -> Self {
         Self { kind, name, owner: if kind.is_global() { Scopes::all() } else { owner } }
     }
 
-    pub fn global(kind: VarKind, name: &'static str) -> Self {
+    pub fn global(kind: VarKind, name: Text) -> Self {
         Self { kind, name, owner: Scopes::all() }
     }
 
-    fn key(self) -> VarKey {
-        (self.kind, self.name)
+    fn key(&self) -> VarKey {
+        (self.kind, self.name.clone())
     }
 
     /// Is it known which scope type's namespace this variable is in?
-    fn is_owner_known(self) -> bool {
-        self.kind.is_global() || self.owner != Scopes::all()
+    fn is_owner_known(&self) -> bool {
+        is_owner_known(self.kind, self.owner)
     }
 }
 
+/// Is it known which scope type's namespace a variable on `owner` is in?
+fn is_owner_known(kind: VarKind, owner: Scopes) -> bool {
+    kind.is_global() || owner != Scopes::all()
+}
+
 /// What is known about a value that is stored in a variable or added to a variable list.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum VarValue {
     Known(Scopes),
     /// The value is taken directly from another variable.
     Copy(VarRef),
 }
 
-type VarKey = (VarKind, &'static str);
+type VarKey = (VarKind, Text);
 
 /// A place where a variable is set.
 #[derive(Debug, Clone, PartialEq)]
@@ -213,7 +219,7 @@ struct Conflict {
 #[derive(Debug)]
 pub struct Variables {
     /// The registered names, one map per [`VarKind`], with the places where they are set.
-    namespaces: [TigerHashMap<&'static str, TigerHashSet<Loc>>; 6],
+    namespaces: [TigerHashMap<Text, TigerHashSet<Loc>>; 6],
 
     /// Value types that were set in the config file. They apply regardless of the owner's scope type.
     overrides: TigerHashMap<VarKey, Scopes>,
@@ -234,11 +240,11 @@ pub struct Variables {
     /// Scripted effects that take macro parameters, with their parameter names.
     /// Variable names built from parameters can only be known at the call sites, so calls to
     /// these are expanded and scanned too.
-    macro_effects: TigerHashMap<&'static str, (Block, Vec<&'static str>)>,
+    macro_effects: TigerHashMap<Text, (Block, Vec<Text>)>,
     /// Calls to `macro_effects` found while scanning, waiting to be expanded.
-    pending_calls: Vec<(Token, Vec<(&'static str, Token)>)>,
+    pending_calls: Vec<(Token, Vec<(Text, Token)>)>,
     /// Calls that were already expanded, by effect name and argument values.
-    seen_calls: TigerHashSet<(&'static str, Vec<&'static str>)>,
+    seen_calls: TigerHashSet<(Text, Vec<Text>)>,
 }
 
 impl Variables {
@@ -259,7 +265,7 @@ impl Variables {
 
     /// Tell the registry about a scripted effect that takes macro parameters.
     /// This must be done before scanning.
-    pub fn add_macro_effect(&mut self, name: &'static str, block: &Block) {
+    pub fn add_macro_effect(&mut self, name: Text, block: &Block) {
         let parms = block.macro_parms();
         if !parms.is_empty() {
             self.macro_effects.insert(name, (block.clone(), parms));
@@ -267,11 +273,13 @@ impl Variables {
     }
 
     /// Set the type of a variable's value from the config file.
-    pub fn config_override(&mut self, kind: VarKind, name: &'static str, scopes: Scopes) {
+    pub fn config_override(&mut self, kind: VarKind, name: Text, scopes: Scopes) {
         self.overrides.insert((kind, name), scopes);
     }
+
     pub fn register(&mut self, kind: VarKind, name: &Token) {
-        self.namespaces[kind.index()].entry(name.as_str()).or_default().insert(unlinked(name.loc));
+        let places = self.namespaces[kind.index()].entry(name.text().clone()).or_default();
+        places.insert(unlinked(name.loc));
     }
 
     /// Recursively scan a block for effects that set a variable.
@@ -292,7 +300,9 @@ impl Variables {
                     // Collect the arguments the same way the effect validator does.
                     let args: Option<Vec<_>> = parms
                         .iter()
-                        .map(|&parm| block.get_field_value(parm).map(|arg| (parm, arg.clone())))
+                        .map(|parm| {
+                            block.get_field_value(parm).map(|arg| (parm.clone(), arg.clone()))
+                        })
                         .collect();
                     if let Some(args) = args {
                         self.pending_calls.push((key.clone(), args));
@@ -308,7 +318,8 @@ impl Variables {
     /// the calls found inside those expansions.
     pub fn scan_macro_calls(&mut self, memory: &PdxfileMemory) {
         while let Some((key, args)) = self.pending_calls.pop() {
-            let signature = (key.as_str(), args.iter().map(|(_, arg)| arg.as_str()).collect());
+            let values = args.iter().map(|(_, arg)| arg.text().clone()).collect();
+            let signature = (key.text().clone(), values);
             if !self.seen_calls.insert(signature) {
                 continue;
             }
@@ -341,7 +352,7 @@ impl Variables {
     }
 
     /// Record that the script sets variable `var` to `value`. `name` is the token that names it.
-    pub fn record_set(&self, var: VarRef, name: &Token, value: VarValue) {
+    pub fn record_set(&self, var: &VarRef, name: &Token, value: VarValue) {
         // The scopes of a copied value are determined in `solve`.
         let scopes = if let VarValue::Known(scopes) = value { scopes } else { Scopes::empty() };
         let info = SetInfo { token: name.clone(), owner: var.owner, value, scopes };
@@ -356,18 +367,18 @@ impl Variables {
     }
 
     /// Return the possible types of the variable's value.
-    pub fn scopes(&self, var: VarRef) -> Scopes {
+    pub fn scopes(&self, var: &VarRef) -> Scopes {
         self.value_scopes(&self.known.read().unwrap(), var)
     }
 
     /// Like [`Self::scopes`], but don't rely on how the variable is used.
-    pub fn scopes_from_sets(&self, var: VarRef) -> Scopes {
+    pub fn scopes_from_sets(&self, var: &VarRef) -> Scopes {
         self.set_scopes(&self.known.read().unwrap(), var)
     }
 
     /// Record that the variable's value is used as one of the types in `scopes`, and warn if it
     /// can't be one of those.
-    pub fn expect(&self, var: VarRef, token: &Token, scopes: Scopes) {
+    pub fn expect(&self, var: &VarRef, token: &Token, scopes: Scopes) {
         if is_unknown(scopes) {
             return;
         }
@@ -404,11 +415,12 @@ impl Variables {
 
     /// Return the types of the values that the variable is set to.
     /// Return `Scopes::all()` if that's not known.
-    fn set_scopes(&self, known: &TigerHashMap<VarKey, VarInfo>, var: VarRef) -> Scopes {
-        if let Some(scopes) = self.overrides.get(&var.key()) {
+    fn set_scopes(&self, known: &TigerHashMap<VarKey, VarInfo>, var: &VarRef) -> Scopes {
+        let key = var.key();
+        if let Some(scopes) = self.overrides.get(&key) {
             return *scopes;
         }
-        let Some(info) = known.get(&var.key()).filter(|info| !info.has_unseen_sets) else {
+        let Some(info) = known.get(&key).filter(|info| !info.has_unseen_sets) else {
             return Scopes::all();
         };
         info.sets
@@ -421,7 +433,7 @@ impl Variables {
 
     /// Like [`Self::set_scopes`], but if the types are not known then deduce them from how the
     /// variable is used.
-    fn value_scopes(&self, known: &TigerHashMap<VarKey, VarInfo>, var: VarRef) -> Scopes {
+    fn value_scopes(&self, known: &TigerHashMap<VarKey, VarInfo>, var: &VarRef) -> Scopes {
         let scopes = self.set_scopes(known, var);
         if !is_unknown(scopes) || !var.is_owner_known() {
             return scopes;
@@ -432,7 +444,7 @@ impl Variables {
         let used_as = info
             .uses
             .iter()
-            .filter(|u| VarRef { owner: u.owner, ..var }.is_owner_known())
+            .filter(|u| is_owner_known(var.kind, u.owner))
             .filter(|u| u.owner.intersects(var.owner))
             .fold(scopes, |acc, u| acc & u.scopes);
         // If the uses contradict each other then they're no help.
@@ -443,7 +455,7 @@ impl Variables {
     /// types of the values that are copied from other variables.
     fn solve(&self) -> TigerHashMap<VarKey, VarInfo> {
         let mut known: TigerHashMap<VarKey, VarInfo> = TigerHashMap::default();
-        for (&(kind, name), sets) in self.sets.lock().unwrap().iter() {
+        for ((kind, name), sets) in self.sets.lock().unwrap().iter() {
             let mut sets = sets.clone();
             // The same script may have been validated more than once
             sets.sort_by_key(|set| (set.token.loc, set.owner.bits(), set.scopes.bits()));
@@ -451,13 +463,14 @@ impl Variables {
             let seen: TigerHashSet<Loc> = sets.iter().map(|set| unlinked(set.token.loc)).collect();
             let places = self.namespaces[kind.index()].get(name);
             let has_unseen_sets = places.is_some_and(|places| !places.is_subset(&seen));
-            known.insert((kind, name), VarInfo { sets, uses: Vec::new(), has_unseen_sets });
+            let info = VarInfo { sets, uses: Vec::new(), has_unseen_sets };
+            known.insert((*kind, name.clone()), info);
         }
-        for (&key, uses) in self.uses.lock().unwrap().iter() {
+        for (key, uses) in self.uses.lock().unwrap().iter() {
             let mut uses = uses.clone();
             uses.sort_by_key(|u| (u.token.loc, u.owner.bits(), u.scopes.bits()));
             uses.dedup_by(|a, b| a.token.loc == b.token.loc && a == b);
-            known.entry(key).or_default().uses = uses;
+            known.entry(key.clone()).or_default().uses = uses;
         }
 
         // The copied values start out as empty, and gain types until nothing changes. That way,
@@ -483,22 +496,22 @@ impl Variables {
     #[allow(clippy::unused_self)] // it makes the calls easier to read
     fn update_copies<F>(&self, known: &mut TigerHashMap<VarKey, VarInfo>, f: F) -> bool
     where
-        F: Fn(&TigerHashMap<VarKey, VarInfo>, Scopes, VarRef) -> Scopes,
+        F: Fn(&TigerHashMap<VarKey, VarInfo>, Scopes, &VarRef) -> Scopes,
     {
         let mut updates = Vec::new();
-        for (&key, info) in &*known {
+        for (key, info) in &*known {
             for (i, set) in info.sets.iter().enumerate() {
-                if let VarValue::Copy(source) = set.value {
+                if let VarValue::Copy(source) = &set.value {
                     let scopes = f(known, set.scopes, source);
                     if scopes != set.scopes {
-                        updates.push((key, i, scopes));
+                        updates.push((key.clone(), i, scopes));
                     }
                 }
             }
         }
-        for &(key, i, scopes) in &updates {
-            if let Some(set) = known.get_mut(&key).and_then(|info| info.sets.get_mut(i)) {
-                set.scopes = scopes;
+        for (key, i, scopes) in &updates {
+            if let Some(set) = known.get_mut(key).and_then(|info| info.sets.get_mut(*i)) {
+                set.scopes = *scopes;
             }
         }
         !updates.is_empty()
@@ -530,7 +543,7 @@ impl Variables {
     ) -> Vec<(VarKind, Token, Scopes, Scopes, Token)> {
         let mut found = Vec::new();
         for (kind, name, from) in self.read_from.lock().unwrap().iter() {
-            if let Some(info) = known.get(&(*kind, name.as_str()))
+            if let Some(info) = known.get(&(*kind, name.text().clone()))
                 && !info.has_unseen_sets
                 // The sets are sorted by loc
                 && let Some(example) = info.sets.first()
@@ -551,8 +564,9 @@ impl Variables {
     /// is not known but which are used as different scope types.
     fn conflicts(&self, known: &TigerHashMap<VarKey, VarInfo>) -> Vec<Conflict> {
         let mut found = Vec::new();
-        for (&(kind, name), info) in known {
-            if self.overrides.contains_key(&(kind, name)) {
+        for (key, info) in known {
+            let (kind, name) = (key.0, &key.1);
+            if self.overrides.contains_key(key) {
                 continue;
             }
             let sets: Vec<_> =
@@ -561,14 +575,17 @@ impl Variables {
                 .uses
                 .iter()
                 // If the type is known then `expect` already checked the use.
-                .filter(|u| is_unknown(self.set_scopes(known, VarRef::new(kind, name, u.owner))))
+                .filter(|u| {
+                    let var = VarRef::new(kind, name.clone(), u.owner);
+                    is_unknown(self.set_scopes(known, &var))
+                })
                 .map(|u| (&u.token, u.owner, u.scopes))
                 .collect();
             for (is_set, places) in [(true, sets), (false, uses)] {
                 let places: Vec<_> = places
                     .into_iter()
                     .filter(|&(_, owner, scopes)| {
-                        VarRef { kind, name, owner }.is_owner_known() && !is_unknown(scopes)
+                        is_owner_known(kind, owner) && !is_unknown(scopes)
                     })
                     .collect();
                 for (i, &(token, owner, scopes)) in places.iter().enumerate() {
@@ -579,7 +596,7 @@ impl Variables {
                         })
                     {
                         found.push(Conflict {
-                            var: VarRef { kind, name, owner: owner & other_owner },
+                            var: VarRef { kind, name: name.clone(), owner: owner & other_owner },
                             is_set,
                             token: token.clone(),
                             scopes,
@@ -688,7 +705,7 @@ mod tests {
         let block = crate::parse::pdxfile::parse_pdx_internal(src, "test");
         let mut v = Variables::new();
         for Field(key, _, bv) in block.iter_fields() {
-            v.add_macro_effect(key.as_str(), bv.get_block().unwrap());
+            v.add_macro_effect(key.text().clone(), bv.get_block().unwrap());
         }
         for Field(_, _, bv) in block.iter_fields() {
             v.scan(bv.get_block().unwrap());
@@ -740,12 +757,12 @@ mod tests {
     }
 
     fn var(name: &'static str, owner: Scopes) -> VarRef {
-        VarRef::new(VarKind::Variable, name, owner)
+        VarRef::new(VarKind::Variable, name.into(), owner)
     }
 
     /// Register a new place that sets the variable, and pretend that validation found it.
-    fn set(v: &mut Variables, var: VarRef, value: VarValue) {
-        let name = token(var.name);
+    fn set(v: &mut Variables, var: &VarRef, value: VarValue) {
+        let name = token(&var.name);
         v.register(var.kind, &name);
         v.record_set(var, &name, value);
     }
@@ -753,7 +770,7 @@ mod tests {
     #[test]
     fn read_from_other_scope_type_is_misplaced() {
         let mut v = Variables::new();
-        set(&mut v, var("foo", Scopes::Character), VarValue::Known(Scopes::Value));
+        set(&mut v, &var("foo", Scopes::Character), VarValue::Known(Scopes::Value));
         v.record_read(VarKind::Variable, &foo_token(), Scopes::Character | Scopes::State);
         assert!(v.misplaced_reads(&v.solve()).is_empty());
         v.record_read(VarKind::Variable, &foo_token(), Scopes::Country);
@@ -763,7 +780,7 @@ mod tests {
     #[test]
     fn unvalidated_set_could_be_on_any_scope_type() {
         let mut v = Variables::new();
-        set(&mut v, var("foo", Scopes::Character), VarValue::Known(Scopes::Value));
+        set(&mut v, &var("foo", Scopes::Character), VarValue::Known(Scopes::Value));
         v.register(VarKind::Variable, &foo_token());
         v.record_read(VarKind::Variable, &foo_token(), Scopes::Country);
         assert!(v.misplaced_reads(&v.solve()).is_empty());
@@ -773,13 +790,13 @@ mod tests {
     fn type_is_inferred_through_copies() {
         let mut v = Variables::new();
         let [a, b, c] = ["a", "b", "c"].map(|name| var(name, Scopes::Country));
-        set(&mut v, c, VarValue::Copy(b));
-        set(&mut v, b, VarValue::Copy(a));
+        set(&mut v, &c, VarValue::Copy(b.clone()));
+        set(&mut v, &b, VarValue::Copy(a.clone()));
         // A cycle doesn't add any types
-        set(&mut v, a, VarValue::Copy(c));
-        set(&mut v, a, VarValue::Known(Scopes::State));
+        set(&mut v, &a, VarValue::Copy(c.clone()));
+        set(&mut v, &a, VarValue::Known(Scopes::State));
         assert!(v.finish_pass());
-        assert_eq!(v.scopes(c), Scopes::State);
+        assert_eq!(v.scopes(&c), Scopes::State);
     }
 
     #[test]
@@ -788,18 +805,18 @@ mod tests {
         let foo = var("foo", Scopes::Country);
         let name = token("foo");
         v.register(foo.kind, &name);
-        v.record_set(foo, &name, VarValue::Known(Scopes::State));
+        v.record_set(&foo, &name, VarValue::Known(Scopes::State));
         assert!(v.finish_pass());
 
         // The same place, but also seen through a macro call
         let link = crate::macros::MACRO_MAP.get_or_insert_loc(token("call").loc);
         v.start_pass();
-        v.record_set(foo, &name, VarValue::Known(Scopes::State));
-        v.record_set(foo, &name.clone().linked(Some(link)), VarValue::Known(Scopes::State));
+        v.record_set(&foo, &name, VarValue::Known(Scopes::State));
+        v.record_set(&foo, &name.clone().linked(Some(link)), VarValue::Known(Scopes::State));
         assert!(!v.finish_pass());
 
         v.start_pass();
-        v.record_set(foo, &name, VarValue::Known(Scopes::Character));
+        v.record_set(&foo, &name, VarValue::Known(Scopes::Character));
         assert!(v.finish_pass());
     }
 
@@ -807,10 +824,10 @@ mod tests {
     fn copies_without_origin_are_unknown() {
         let mut v = Variables::new();
         let [a, b] = ["a", "b"].map(|name| var(name, Scopes::Country));
-        set(&mut v, a, VarValue::Copy(b));
-        set(&mut v, b, VarValue::Copy(a));
+        set(&mut v, &a, VarValue::Copy(b.clone()));
+        set(&mut v, &b, VarValue::Copy(a.clone()));
         v.finish_pass();
-        assert_eq!(v.scopes(a), Scopes::all());
+        assert_eq!(v.scopes(&a), Scopes::all());
     }
 
     #[test]
@@ -818,20 +835,20 @@ mod tests {
         let mut v = Variables::new();
         let on_country = var("foo", Scopes::Country);
         let on_state = var("foo", Scopes::State);
-        set(&mut v, on_country, VarValue::Known(Scopes::Character));
-        set(&mut v, on_state, VarValue::Known(Scopes::Value));
+        set(&mut v, &on_country, VarValue::Known(Scopes::Character));
+        set(&mut v, &on_state, VarValue::Known(Scopes::Value));
         assert!(v.conflicts(&v.solve()).is_empty());
         v.finish_pass();
-        assert_eq!(v.scopes(on_country), Scopes::Character);
-        assert_eq!(v.scopes(on_state), Scopes::Value);
+        assert_eq!(v.scopes(&on_country), Scopes::Character);
+        assert_eq!(v.scopes(&on_state), Scopes::Value);
     }
 
     #[test]
     fn different_types_in_same_namespace_conflict() {
         let mut v = Variables::new();
         let foo = var("foo", Scopes::Country);
-        set(&mut v, foo, VarValue::Known(Scopes::Character));
-        set(&mut v, foo, VarValue::Known(Scopes::Value));
+        set(&mut v, &foo, VarValue::Known(Scopes::Character));
+        set(&mut v, &foo, VarValue::Known(Scopes::Value));
         assert_eq!(v.conflicts(&v.solve()).len(), 1);
     }
 }

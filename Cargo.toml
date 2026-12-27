@@ -40,7 +40,6 @@ atomic_enum = "0.3.0"
 bimap = "0.6.3"
 bitflags = "2.10"
 bitvec = "1.0"
-bumpalo = "3.16"
 encoding_rs = "0.8.32"
 image = { version = "0.25", features = ["dds", "png"], default-features = false }
 inventory = "0.3.11"

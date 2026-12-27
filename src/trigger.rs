@@ -897,14 +897,14 @@ fn match_trigger_bv(
                         token.split_once('.').map_or_else(|| token.clone(), |(first, _)| first);
                     let is_named = match first.split_once(':') {
                         Some((prefix, name)) if prefix.lowercase_is("scope") => {
-                            sc.exists_scope(name.as_str(), &first);
+                            sc.exists_scope(name.text(), &first);
                             if !multipart {
                                 sc.false_if_no_scope(&name);
                             }
                             true
                         }
                         Some((prefix, name)) if prefix.lowercase_is("local_var") => {
-                            sc.exists_local(name.as_str(), &first);
+                            sc.exists_local(name.text(), &first);
                             if !multipart {
                                 sc.false_if_no_local(&name);
                             }
@@ -954,12 +954,12 @@ fn match_trigger_bv(
                 }
             } else if name.is("has_local_variable") {
                 if let Some(token) = bv.expect_value() {
-                    sc.exists_local(token.as_str(), token);
+                    sc.exists_local(token.text(), token);
                     sc.false_if_no_local(token);
                 }
             } else if name.is("has_local_variable_list") {
                 if let Some(token) = bv.expect_value() {
-                    sc.exists_local_list(token.as_str(), token);
+                    sc.exists_local_list(token);
                 }
             } else if name.is("is_target_in_local_variable_list") {
                 if let Some(block) = bv.expect_block() {
@@ -989,14 +989,16 @@ fn match_trigger_bv(
                     if let Some(name) = &name {
                         data.verify_variable_exists(VarKind::GlobalList, name);
                     }
-                    let var =
-                        name.as_ref().map(|n| VarRef::global(VarKind::GlobalList, n.as_str()));
+                    let var = name
+                        .as_ref()
+                        .map(|n| VarRef::global(VarKind::GlobalList, n.text().clone()));
                     for value in vd.multi_field_value("target") {
-                        let target_scopes =
-                            var.map_or(Scopes::all_but_none(), |var| data.variables.scopes(var));
+                        let target_scopes = var
+                            .as_ref()
+                            .map_or(Scopes::all_but_none(), |var| data.variables.scopes(var));
                         let outscopes =
                             validate_target_ok_this_weak(value, data, sc, target_scopes);
-                        if let (Some(var), Some(name)) = (var, &name) {
+                        if let (Some(var), Some(name)) = (&var, &name) {
                             data.variables.expect(var, name, outscopes);
                         }
                     }
@@ -1011,14 +1013,14 @@ fn match_trigger_bv(
                     if let Some(name) = &name {
                         data.verify_variable_read(VarKind::List, name, sc.variable_owner(data));
                     }
-                    let var =
-                        name.as_ref().map(|n| sc.variable_ref(VarKind::List, n.as_str(), data));
+                    let var = name.as_ref().map(|n| sc.variable_ref(VarKind::List, n, data));
                     for value in vd.multi_field_value("target") {
-                        let target_scopes =
-                            var.map_or(Scopes::all_but_none(), |var| data.variables.scopes(var));
+                        let target_scopes = var
+                            .as_ref()
+                            .map_or(Scopes::all_but_none(), |var| data.variables.scopes(var));
                         let outscopes =
                             validate_target_ok_this_weak(value, data, sc, target_scopes);
-                        if let (Some(var), Some(name)) = (var, &name) {
+                        if let (Some(var), Some(name)) = (&var, &name) {
                             data.variables.expect(var, name, outscopes);
                         }
                     }
@@ -1073,7 +1075,7 @@ fn match_trigger_bv(
                     vd.req_field("target");
                     vd.field_target("target", sc, Scopes::Character);
                     if let Some(name) = vd.field_value("name") {
-                        sc.define_name_token(name.as_str(), Scopes::Value, name, Temporary::Yes);
+                        sc.define_name_token(name.text(), Scopes::Value, name, Temporary::Yes);
                         side_effects = true;
                     }
                 }
@@ -1092,7 +1094,7 @@ fn match_trigger_bv(
                     // TODO: figure out the scope type of `value` and use that
                     if let Some(name) = vd.field_value("name") {
                         sc.define_name_token(
-                            name.as_str(),
+                            name.text(),
                             Scopes::primitive(),
                             name,
                             Temporary::Yes,
@@ -1674,19 +1676,19 @@ pub fn validate_argument_scope(
 
     if func.lowercase_is("scope") {
         if part_flags.contains(PartFlags::Question) {
-            sc.exists_scope(arg.as_str(), part);
+            sc.exists_scope(arg.text(), part);
         }
-        sc.replace_named_scope(arg.as_str(), part);
+        sc.replace_named_scope(arg.text(), part);
     } else if func.lowercase_is("local_var") {
         if part_flags.contains(PartFlags::Question) {
-            sc.exists_local(arg.as_str(), part);
+            sc.exists_local(arg.text(), part);
         }
-        sc.replace_local_variable(arg.as_str(), part);
+        sc.replace_local_variable(arg.text(), part);
     } else if func.lowercase_is("global_var") {
         data.verify_variable_exists(VarKind::GlobalVariable, arg);
-        sc.replace_variable(VarRef::global(VarKind::GlobalVariable, arg.as_str()), part);
+        sc.replace_variable(VarRef::global(VarKind::GlobalVariable, arg.text().clone()), part);
     } else if func.lowercase_is("var") {
-        let var = sc.variable_ref(VarKind::Variable, arg.as_str(), data);
+        let var = sc.variable_ref(VarKind::Variable, arg, data);
         data.verify_variable_read(VarKind::Variable, arg, var.owner);
         sc.replace_variable(var, part);
     } else {

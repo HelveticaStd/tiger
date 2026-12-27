@@ -12,6 +12,7 @@ use crate::parse::ParserMemory;
 use crate::pdxfile::PdxFile;
 use crate::report::{ErrorKey, err};
 use crate::scopes::{Scopes, scope_iterator};
+use crate::text::Text;
 use crate::token::{Loc, Token};
 use crate::tooltipped::Tooltipped;
 use crate::trigger::validate_trigger;
@@ -20,7 +21,7 @@ use crate::variables::Variables;
 
 #[derive(Debug, Default)]
 pub struct ScriptedLists {
-    lists: TigerHashMap<&'static str, List>,
+    lists: TigerHashMap<Text, List>,
 }
 
 impl ScriptedLists {
@@ -30,7 +31,7 @@ impl ScriptedLists {
         {
             dup_error(&key, &other.key, "scripted list");
         }
-        self.lists.insert(key.as_str(), List::new(key, block));
+        self.lists.insert(key.text().clone(), List::new(key, block));
     }
 
     pub fn scan_variables(&self, registry: &mut Variables) {

@@ -134,7 +134,7 @@ pub(crate) fn add_gui_scopes(
                 Scopes::all()
             };
             match &code.arguments[0] {
-                CodeArg::Literal(name) => sc.define_name(name.as_str(), scopes, name),
+                CodeArg::Literal(name) => sc.define_name(name.text(), scopes, name),
                 CodeArg::Chain(_) => sc.set_strict_scopes(false),
             }
         } else if !code.name.is("End") {
@@ -430,7 +430,7 @@ pub fn validate_datatypes(
         // where the scope names are not known. That's handled heuristically below.
         if !found
             && is_first
-            && let Some(scopes) = sc.is_name_defined(code.name.as_str(), data)
+            && let Some(scopes) = sc.is_name_defined(code.name.text(), data)
         {
             found = true;
             args = Args::Args(&[]);
@@ -691,30 +691,14 @@ fn lookup_function(lookup_name: &str, ltype: Datatype) -> LookupResult {
         .map_or(LookupResult::NotFound, |x| lookup_promote_or_function(ltype, x))
 }
 
-pub struct CaseInsensitiveStr(pub(crate) &'static str);
-
-impl PartialEq for CaseInsensitiveStr {
-    fn eq(&self, other: &Self) -> bool {
-        self.0.eq_ignore_ascii_case(other.0)
-    }
-}
-
-impl Eq for CaseInsensitiveStr {}
-
-impl std::hash::Hash for CaseInsensitiveStr {
-    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        self.0.to_ascii_lowercase().hash(state);
-    }
-}
-
 /// Find an alternative datafunction to suggest when `lookup_name` has not been found.
 /// This is a fairly expensive lookup.
 /// Currently it only looks for different-case variants.
 // TODO: make it consider misspellings as well
-fn lookup_alternative(lookup_name: &'static str) -> Option<&'static str> {
-    let lowercase_datatype_set = &crate::vic3::tables::datafunctions::LOWERCASE_DATATYPE_SET;
+fn lookup_alternative(lookup_name: &str) -> Option<&'static str> {
+    let lowercase_datatypes = &crate::vic3::tables::datafunctions::LOWERCASE_DATATYPES_MAP;
 
-    lowercase_datatype_set.get(&CaseInsensitiveStr(lookup_name)).map(|x| x.0)
+    lowercase_datatypes.get(&lookup_name.to_ascii_lowercase()).copied()
 }
 
 fn datatype_and_scope_map() -> &'static LazyLock<BiTigerHashMap<Datatype, Scopes>> {

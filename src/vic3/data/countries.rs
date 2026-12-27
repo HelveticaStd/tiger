@@ -52,7 +52,7 @@ impl DbKind for Country {
             let mut seen = TigerHashMap::default();
             vd.unknown_value_fields(|name, value| {
                 data.verify_exists(Item::Localization, name);
-                if let Some(other) = seen.insert(name.as_str(), name.clone()) {
+                if let Some(other) = seen.insert(name.text().clone(), name.clone()) {
                     let msg = format!("`{name}` is listed more than once");
                     let info = "the first entry wins";
                     err(ErrorKey::DuplicateField)

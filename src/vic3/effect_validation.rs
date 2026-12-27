@@ -379,7 +379,7 @@ pub fn validate_create_ship(
     vd.field_item("name", Item::Localization);
     vd.field_item("graphics", Item::FleetEntity);
     if let Some(name) = vd.field_identifier("save_scope_as", "scope name") {
-        sc.define_name_token(name.as_str(), Scopes::Ship, name, Temporary::No);
+        sc.define_name_token(name.text(), Scopes::Ship, name, Temporary::No);
     }
 }
 
@@ -395,10 +395,10 @@ pub fn validate_create_character(
 
     vd.field_item("template", Item::CharacterTemplate);
     if let Some(name) = vd.field_identifier("save_scope_as", "scope name") {
-        sc.define_name_token(name.as_str(), Scopes::Character, name, Temporary::No);
+        sc.define_name_token(name.text(), Scopes::Character, name, Temporary::No);
     }
     if let Some(name) = vd.field_identifier("save_temporary_scope_as", "scope name") {
-        sc.define_name_token(name.as_str(), Scopes::Character, name, Temporary::Yes);
+        sc.define_name_token(name.text(), Scopes::Character, name, Temporary::Yes);
     }
 }
 
@@ -422,10 +422,10 @@ pub fn validate_create_container(
     // `this` is the scope that `create_container` is running in, so it's a valid parent.
     vd.field_target_ok_this("parent", sc, Scopes::non_primitive());
     if let Some(name) = vd.field_identifier("save_scope_as", "scope name") {
-        sc.define_name_token(name.as_str(), Scopes::Container, name, Temporary::No);
+        sc.define_name_token(name.text(), Scopes::Container, name, Temporary::No);
     }
     if let Some(name) = vd.field_identifier("save_temporary_scope_as", "scope name") {
-        sc.define_name_token(name.as_str(), Scopes::Container, name, Temporary::Yes);
+        sc.define_name_token(name.text(), Scopes::Container, name, Temporary::Yes);
     }
     vd.field_effect_rooted("on_created", Tooltipped::No, Scopes::Container);
 }
@@ -647,10 +647,10 @@ pub fn validate_create_military_formation(
     // undocumented
 
     if let Some(name) = vd.field_identifier("save_scope_as", "scope name") {
-        sc.define_name_token(name.as_str(), Scopes::MilitaryFormation, name, Temporary::No);
+        sc.define_name_token(name.text(), Scopes::MilitaryFormation, name, Temporary::No);
     }
     if let Some(name) = vd.field_identifier("save_temporary_scope_as", "scope name") {
-        sc.define_name_token(name.as_str(), Scopes::MilitaryFormation, name, Temporary::Yes);
+        sc.define_name_token(name.text(), Scopes::MilitaryFormation, name, Temporary::Yes);
     }
     vd.multi_field_validated_block("ship", |block, data| {
         let mut vd = Validator::new(block, data);

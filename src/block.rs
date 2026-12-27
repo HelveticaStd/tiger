@@ -3,6 +3,7 @@
 use crate::date::Date;
 use crate::macros::MACRO_MAP;
 use crate::parse::pdxfile::{MacroComponent, MacroComponentKind, PdxfileMemory, parse_pdx_macro};
+use crate::text::Text;
 use crate::token::{Loc, Token};
 
 mod blockitem;
@@ -420,13 +421,13 @@ impl Block {
 
     /// Return a sorted vector of macro parameters taken by this block.
     /// Macro parameters are between `$` like `$CHARACTER$`.
-    pub fn macro_parms(&self) -> Vec<&'static str> {
+    pub fn macro_parms(&self) -> Vec<Text> {
         if let Some(block_source) = &self.source {
             let (ref source, _) = **block_source;
             let mut vec = source
                 .iter()
                 .filter(|mc| mc.kind() == MacroComponentKind::Macro)
-                .map(|mc| mc.token().as_str())
+                .map(|mc| mc.token().text().clone())
                 .collect::<Vec<_>>();
             vec.sort_unstable();
             vec.dedup();
@@ -440,7 +441,7 @@ impl Block {
     /// then re-parsing the script, that links the expanded content back to `loc`.
     pub fn expand_macro(
         &self,
-        args: &[(&str, Token)],
+        args: &[(Text, Token)],
         loc: Loc,
         global: &PdxfileMemory,
     ) -> Option<Block> {

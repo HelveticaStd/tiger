@@ -16,6 +16,7 @@ use crate::parse::pdxfile::lexer::{LexError, Lexeme, Lexer};
 use crate::parse::pdxfile::memory::CombinedMemory;
 pub use crate::parse::pdxfile::memory::PdxfileMemory;
 use crate::report::{ErrorKey, err, store_source_file};
+use crate::text::Text;
 use crate::token::{Loc, Token};
 
 mod lexer;
@@ -46,12 +47,12 @@ pub fn parse_pdx_macro(inputs: &[Token], global: &PdxfileMemory, local: &Pdxfile
 }
 
 /// Parse a whole file into a `Block`.
-fn parse_pdx(entry: &FileEntry, content: &'static str, memory: &ParserMemory) -> Block {
+fn parse_pdx(entry: &FileEntry, content: Text, memory: &ParserMemory) -> Block {
     let file_loc = Loc::from(entry);
     let mut loc = file_loc;
     loc.line = 1;
     loc.column = 1;
-    let inputs = [Token::from_static_str(content, loc)];
+    let inputs = [Token::from_text(content, loc)];
     let mut combined = CombinedMemory::new(&memory.pdxfile);
     match FILE_PARSER.parse(&inputs, &mut combined, Lexer::new(&inputs)) {
         Ok(mut block) => {
@@ -72,16 +73,17 @@ pub fn parse_pdx_file(
     offset: usize,
     parser: &ParserMemory,
 ) -> Block {
-    let content = content.leak();
-    store_source_file(entry.fullpath().to_path_buf(), &content[offset..]);
-    parse_pdx(entry, &content[offset..], parser)
+    let end = content.len();
+    let content = Text::from(content).slice(offset..end);
+    store_source_file(entry.fullpath().to_path_buf(), content.clone());
+    parse_pdx(entry, content, parser)
 }
 
 /// Parse a string into a [`Block`]. This function is meant for use by the validator itself, to
 /// allow it to load game description data from internal strings that are in pdx script format.
 pub fn parse_pdx_internal(input: &'static str, desc: &str) -> Block {
     let entry = FileEntry::new(PathBuf::from(desc), FileKind::Internal, PathBuf::from(desc));
-    parse_pdx(&entry, input, &ParserMemory::default())
+    parse_pdx(&entry, Text::from_static(input), &ParserMemory::default())
 }
 
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]

@@ -1,8 +1,8 @@
 //! A language server that runs `vic3-tiger` on the mod being edited and publishes its reports as
 //! diagnostics.
 //!
-//! Tiger runs as a separate process, because it keeps global state and never frees the files it
-//! loads. The process is reused for a number of checks and then replaced.
+//! Tiger runs as a separate process, because it keeps global state. The process is reused until a
+//! different mod is checked.
 
 // `Uri` has a cell inside, but it is compared and hashed by its string.
 #![allow(clippy::mutable_key_type)]

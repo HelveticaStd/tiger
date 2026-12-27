@@ -51,6 +51,7 @@ mod rivers;
 mod scopes;
 mod script_value;
 mod special_tokens;
+mod text;
 mod token;
 mod tooltipped;
 mod trigger;

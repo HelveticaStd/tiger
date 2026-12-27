@@ -14,6 +14,7 @@ use crate::on_action::on_action_scopecontext;
 use crate::parse::ParserMemory;
 use crate::pdxfile::PdxFile;
 use crate::scopes::Scopes;
+use crate::text::Text;
 use crate::token::Token;
 use crate::tooltipped::Tooltipped;
 use crate::trigger::validate_trigger;
@@ -24,7 +25,7 @@ use crate::variables::Variables;
 
 #[derive(Clone, Debug, Default)]
 pub struct OnActions {
-    on_actions: TigerHashMap<&'static str, OnAction>,
+    on_actions: TigerHashMap<Text, OnAction>,
 }
 
 impl OnActions {
@@ -32,7 +33,7 @@ impl OnActions {
         if let Some(other) = self.on_actions.get_mut(key.as_str()) {
             other.add(key, block);
         } else {
-            self.on_actions.insert(key.as_str(), OnAction::new(key, block));
+            self.on_actions.insert(key.text().clone(), OnAction::new(key, block));
         }
     }
 

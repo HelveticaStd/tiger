@@ -9,6 +9,7 @@ use crate::item::{Item, ItemLoader};
 use crate::parse::pdxfile::parse_pdx_internal;
 use crate::report::{ErrorKey, err};
 use crate::scopes::Scopes;
+use crate::text::Text;
 use crate::token::Token;
 use crate::tooltipped::Tooltipped;
 use crate::trigger::validate_trigger;
@@ -51,12 +52,12 @@ impl DbKind for ScriptedRule {
 struct ScriptedRuleScopeContext {
     tooltipped: Tooltipped,
     root: Scopes,
-    names: Vec<(&'static str, Scopes)>,
-    lists: Vec<(&'static str, Scopes)>,
+    names: Vec<(Text, Scopes)>,
+    lists: Vec<(Text, Scopes)>,
 }
 
 /// Processed version of game-specific `SCRIPTED_RULES`.
-static SCRIPTED_RULE_SCOPES_MAP: LazyLock<TigerHashMap<&'static str, ScriptedRuleScopeContext>> =
+static SCRIPTED_RULE_SCOPES_MAP: LazyLock<TigerHashMap<Text, ScriptedRuleScopeContext>> =
     LazyLock::new(|| {
         let rules = crate::vic3::tables::rules::SCRIPTED_RULES;
         build_scripted_rule_hashmap(rules)
@@ -66,8 +67,8 @@ static SCRIPTED_RULE_SCOPES_MAP: LazyLock<TigerHashMap<&'static str, ScriptedRul
 // TODO: more generic facility for this?
 fn build_scripted_rule_hashmap(
     description: &'static str,
-) -> TigerHashMap<&'static str, ScriptedRuleScopeContext> {
-    let mut hash: TigerHashMap<&'static str, ScriptedRuleScopeContext> = TigerHashMap::default();
+) -> TigerHashMap<Text, ScriptedRuleScopeContext> {
+    let mut hash: TigerHashMap<Text, ScriptedRuleScopeContext> = TigerHashMap::default();
 
     let mut block = parse_pdx_internal(description, "scripted rule builtin scopes");
     for (key, block) in block.drain_definitions_warn() {
@@ -89,17 +90,17 @@ fn build_scripted_rule_hashmap(
                 continue;
             }
             let s = Scopes::from_snake_case(token.as_str()).expect("internal error");
-            value.names.push((key.as_str(), s));
+            value.names.push((key.text().clone(), s));
         }
         for (key, block) in block.iter_definitions() {
             if key.is("list") {
                 for (key, token) in block.iter_assignments() {
                     let s = Scopes::from_snake_case(token.as_str()).expect("internal error");
-                    value.lists.push((key.as_str(), s));
+                    value.lists.push((key.text().clone(), s));
                 }
             }
         }
-        hash.insert(key.as_str(), value);
+        hash.insert(key.text().clone(), value);
     }
 
     hash

@@ -9,6 +9,7 @@ use crate::helpers::{ActionOrEvent, TigerHashMap, TigerHashSet, stringify_choice
 use crate::macros::{MACRO_MAP, MacroMapIndex};
 use crate::report::{ErrorKey, ReportBuilderFull, err, untidy, warn};
 use crate::scopes::Scopes;
+use crate::text::Text;
 use crate::token::{Loc, Token};
 use crate::variables::{VarKind, VarRef};
 
@@ -16,10 +17,10 @@ use crate::variables::{VarKind, VarRef};
 const MAX_SCOPE_NAME_LIST: usize = 6;
 
 /// Maps the names of named scopes or local variables to indices into the `ScopeContext::named` vector.
-type NameMap = TigerHashMap<&'static str, (usize, Temporary)>;
+type NameMap = TigerHashMap<Text, (usize, Temporary)>;
 
 /// Names of named scopes and local variables, with the index of the `named` entry made for each.
-type Facts = TigerHashMap<(NameKind, &'static str), usize>;
+type Facts = TigerHashMap<(NameKind, Text), usize>;
 
 /// The names that were found to exist and the ones that were found not to exist.
 #[derive(Clone, Debug, Default)]
@@ -61,8 +62,8 @@ impl KnownNames {
     }
 
     /// Look up a name, unless it was cleared or is known to be absent.
-    fn find(&self, kind: NameKind, name: &'static str) -> Option<(usize, Temporary)> {
-        if self.absent.contains_key(&(kind, name)) {
+    fn find(&self, kind: NameKind, name: &Text) -> Option<(usize, Temporary)> {
+        if !self.absent.is_empty() && self.absent.contains_key(&(kind, name.clone())) {
             return None;
         }
         self.get(kind).get(name).copied().filter(|(_, temp)| *temp != Temporary::Cleared)
@@ -141,11 +142,11 @@ impl Check {
 fn both_findings(a: Option<Findings>, b: Option<&Findings>) -> Option<Findings> {
     let mut findings = a?;
     let b = b?;
-    for (&key, &idx) in &b.exists {
-        findings.exists.entry(key).or_insert(idx);
+    for (key, &idx) in &b.exists {
+        findings.exists.entry(key.clone()).or_insert(idx);
     }
-    for (&key, &idx) in &b.absent {
-        findings.absent.entry(key).or_insert(idx);
+    for (key, &idx) in &b.absent {
+        findings.absent.entry(key.clone()).or_insert(idx);
     }
     Some(findings)
 }
@@ -234,9 +235,9 @@ pub struct ScopeContext {
     /// Names of named scopes and local variables; the values are indices into the `named` vector.
     known: KnownNames,
     /// Names of named lists; the values are indices into the `named` vector.
-    scope_list_names: TigerHashMap<&'static str, (usize, Temporary)>,
+    scope_list_names: TigerHashMap<Text, (usize, Temporary)>,
     /// Names of local variable lists; the values are indices into the `named` vector.
-    local_list_names: TigerHashMap<&'static str, usize>,
+    local_list_names: TigerHashMap<Text, usize>,
 
     /// Named scope values are `ScopeEntry::Scope` or `ScopeEntry::Named` or `ScopeEntry::Rootref`.
     /// Invariant: there are no cycles in the array via `ScopeEntry::Named` entries.
@@ -280,11 +281,11 @@ pub struct ScopeContext {
 
     /// Inputs that are also saved by this scope context, but in a different branch than the one
     /// that needs them. If the script runs in a loop, an earlier iteration may have saved them.
-    sibling_inputs: TigerHashSet<(NameKind, &'static str)>,
+    sibling_inputs: TigerHashSet<(NameKind, Text)>,
 
     /// Named scopes that were reported as missing from a localization. They are not added to `known`,
     /// so that using them in script is still reported.
-    missing_in_text: TigerHashSet<&'static str>,
+    missing_in_text: TigerHashSet<Text>,
 
     /// Is this scope level a level in progress? `is_builder` is used when evaluating scope chains
     /// like `root.liege.primary_title`. It affects the handling of `prev`, because the builder
@@ -415,10 +416,10 @@ pub struct Signature {
     fired_at: Option<Loc>,
     root: Scopes,
     // these are all sorted
-    scope_names: Vec<(&'static str, Scopes)>,
-    scope_list_names: Vec<(&'static str, Scopes)>,
-    local_names: Vec<(&'static str, Scopes)>,
-    local_list_names: Vec<(&'static str, Scopes)>,
+    scope_names: Vec<(Text, Scopes)>,
+    scope_list_names: Vec<(Text, Scopes)>,
+    local_names: Vec<(Text, Scopes)>,
+    local_list_names: Vec<(Text, Scopes)>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -665,7 +666,7 @@ impl ScopeContext {
     #[allow(clippy::indexing_slicing)] // invariant guarantees no panic
     fn adopt_names(&mut self, other: &ScopeContext, data: &Everything) {
         for kind in [NameKind::Scope, NameKind::Local] {
-            for (&name, &(oidx, temp)) in other.known.get(kind) {
+            for (name, &(oidx, temp)) in other.known.get(kind) {
                 let checked = other.checked.contains(&oidx);
                 if other.is_input[oidx].is_some()
                     || (checked && self.known.find(kind, name).is_some())
@@ -675,24 +676,24 @@ impl ScopeContext {
                 let (scopes, reason) = other.resolve_named(oidx, data);
                 let entry = ScopeEntry::Scope(scopes, reason.clone());
                 let saved_at = other.saved_at.get(&oidx).cloned();
-                let idx = self.bind_name(kind, name, entry, temp, saved_at);
+                let idx = self.bind_name(kind, name.clone(), entry, temp, saved_at);
                 if checked {
                     self.checked.insert(idx);
                 }
             }
         }
-        for (&name, &(oidx, temp)) in &other.scope_list_names {
+        for (name, &(oidx, temp)) in &other.scope_list_names {
             if other.is_input[oidx].is_none() {
                 let (scopes, reason) = other.resolve_named(oidx, data);
-                self.scope_list_names.insert(name, (self.named.len(), temp));
+                self.scope_list_names.insert(name.clone(), (self.named.len(), temp));
                 self.named.push(ScopeEntry::Scope(scopes, reason.clone()));
                 self.is_input.push(None);
             }
         }
-        for (&name, &oidx) in &other.local_list_names {
+        for (name, &oidx) in &other.local_list_names {
             if other.is_input[oidx].is_none() {
                 let (scopes, reason) = other.resolve_named(oidx, data);
-                self.local_list_names.insert(name, self.named.len());
+                self.local_list_names.insert(name.clone(), self.named.len());
                 self.named.push(ScopeEntry::Scope(scopes, reason.clone()));
                 self.is_input.push(None);
             }
@@ -720,13 +721,13 @@ impl ScopeContext {
     fn bind_name(
         &mut self,
         kind: NameKind,
-        name: &'static str,
+        name: Text,
         entry: ScopeEntry,
         temp: Temporary,
         saved_at: Option<Token>,
     ) -> usize {
         let idx = self.named.len();
-        self.known.absent.remove(&(kind, name));
+        self.known.absent.remove(&(kind, name.clone()));
         self.known.get_mut(kind).insert(name, (idx, temp));
         self.named.push(entry);
         self.is_input.push(None);
@@ -738,14 +739,14 @@ impl ScopeContext {
 
     /// Make a name known that the script uses without having saved it. `token` is where it's used.
     #[doc(hidden)]
-    fn bind_input(&mut self, kind: NameKind, name: &'static str, token: &Token) -> usize {
+    fn bind_input(&mut self, kind: NameKind, name: &Text, token: &Token) -> usize {
         let entry = ScopeEntry::Scope(Scopes::all(), Reason::Token(token.clone()));
         let is_sibling = self.saved_in_other_branch(kind, name).is_some();
-        let idx = self.bind_name(kind, name, entry, Temporary::No, None);
+        let idx = self.bind_name(kind, name.clone(), entry, Temporary::No, None);
         self.is_input[idx] = Some(token.clone());
-        self.inputs.entry((kind, name)).or_insert(idx);
+        self.inputs.entry((kind, name.clone())).or_insert(idx);
         if is_sibling {
-            self.sibling_inputs.insert((kind, name));
+            self.sibling_inputs.insert((kind, name.clone()));
         }
         idx
     }
@@ -754,9 +755,14 @@ impl ScopeContext {
     /// supplied by the game engine.
     ///
     /// The associated `token` will be used in error reports related to this named scope.
-    pub fn define_name<T: Into<Token>>(&mut self, name: &'static str, scopes: Scopes, token: T) {
+    pub fn define_name<N: Into<Text>, T: Into<Token>>(
+        &mut self,
+        name: N,
+        scopes: Scopes,
+        token: T,
+    ) {
         let entry = ScopeEntry::Scope(scopes, Reason::Builtin(token.into()));
-        self.bind_name(NameKind::Scope, name, entry, Temporary::No, None);
+        self.bind_name(NameKind::Scope, name.into(), entry, Temporary::No, None);
     }
 
     /// Declare that this `ScopeContext` contains a named scope of the given name and type,
@@ -764,16 +770,16 @@ impl ScopeContext {
     ///
     /// The associated `token` will be used in error reports related to this named scope.
     /// The token should reflect why we think the named scope has the scope type it has.
-    pub fn define_name_token<T: Into<Token>>(
+    pub fn define_name_token<N: Into<Text>, T: Into<Token>>(
         &mut self,
-        name: &'static str,
+        name: N,
         scopes: Scopes,
         token: T,
         temp: Temporary,
     ) {
         let token = token.into();
         let entry = ScopeEntry::Scope(scopes, Reason::Token(token.clone()));
-        self.bind_name(NameKind::Scope, name, entry, temp, Some(token));
+        self.bind_name(NameKind::Scope, name.into(), entry, temp, Some(token));
     }
 
     /// Start validating a set of mutually exclusive branches, and enter the first one.
@@ -826,12 +832,12 @@ impl ScopeContext {
         let point = self.branch_points.last_mut().expect("matching start_branches");
         let mut names = point.base.clone();
         for kind in [NameKind::Scope, NameKind::Local] {
-            for (&name, &(idx, temp)) in self.known.get(kind) {
+            for (name, &(idx, temp)) in self.known.get(kind) {
                 if temp != Temporary::Cleared
                     && !self.checked.contains(&idx)
                     && (point.in_loop || !self.saved_at.contains_key(&idx))
                 {
-                    names.get_mut(kind).entry(name).or_insert((idx, temp));
+                    names.get_mut(kind).entry(name.clone()).or_insert((idx, temp));
                 }
             }
         }
@@ -854,10 +860,9 @@ impl ScopeContext {
         absent.retain(|key, _| outcomes.iter().all(|names| names.absent.contains_key(key)));
         self.known.absent = absent;
         for kind in [NameKind::Scope, NameKind::Local] {
-            let mut bindings: TigerHashMap<&'static str, Vec<(usize, Temporary)>> =
-                TigerHashMap::default();
-            for (&name, &binding) in outcomes.iter().flat_map(|names| names.get(kind)) {
-                bindings.entry(name).or_default().push(binding);
+            let mut bindings: TigerHashMap<Text, Vec<(usize, Temporary)>> = TigerHashMap::default();
+            for (name, &binding) in outcomes.iter().flat_map(|names| names.get(kind)) {
+                bindings.entry(name.clone()).or_default().push(binding);
             }
             for (name, bindings) in bindings {
                 if let Some(binding) = self.join_bindings(bindings, outcomes.len(), data) {
@@ -955,7 +960,7 @@ impl ScopeContext {
     /// If a name was saved in a branch that excludes the current one, return the place where it was
     /// saved.
     #[doc(hidden)]
-    fn saved_in_other_branch(&self, kind: NameKind, name: &'static str) -> Option<&Token> {
+    fn saved_in_other_branch(&self, kind: NameKind, name: &Text) -> Option<&Token> {
         self.branch_points
             .iter()
             .rev()
@@ -1029,18 +1034,18 @@ impl ScopeContext {
     ) -> Option<Findings> {
         let findings = findings?;
         let mut ours = Findings::default();
-        for (&(kind, name), &oidx) in &findings.exists {
-            if self.known.find(kind, name).is_none() {
+        for ((kind, name), &oidx) in &findings.exists {
+            if self.known.find(*kind, name).is_none() {
                 let (scopes, reason) = other.resolve_named(oidx, data);
                 let idx = self.add_entry(ScopeEntry::Scope(scopes, reason.clone()));
                 self.checked.insert(idx);
-                ours.exists.insert((kind, name), idx);
+                ours.exists.insert((*kind, name.clone()), idx);
             }
         }
-        for (&key, &oidx) in &findings.absent {
+        for (key, &oidx) in &findings.absent {
             let (scopes, reason) = other.resolve_named(oidx, data);
             let idx = self.add_entry(ScopeEntry::Scope(scopes, reason.clone()));
-            ours.absent.insert(key, idx);
+            ours.absent.insert(key.clone(), idx);
         }
         Some(ours)
     }
@@ -1067,15 +1072,15 @@ impl ScopeContext {
     fn false_if_absent(&mut self, kind: NameKind, name: &Token) {
         let idx = self.add_entry(ScopeEntry::Scope(Scopes::all(), Reason::Token(name.clone())));
         if let Some(findings) = &mut self.check.if_false {
-            findings.absent.insert((kind, name.as_str()), idx);
+            findings.absent.insert((kind, name.text().clone()), idx);
         }
     }
 
     /// If the script checked that a name does not exist here, return the place where it did.
     #[doc(hidden)]
     #[allow(clippy::indexing_slicing)] // invariant guarantees no panic
-    fn absent_at(&self, kind: NameKind, name: &'static str) -> Option<&Token> {
-        match &self.named[*self.known.absent.get(&(kind, name))?] {
+    fn absent_at(&self, kind: NameKind, name: &Text) -> Option<&Token> {
+        match &self.named[*self.known.absent.get(&(kind, name.clone()))?] {
             ScopeEntry::Scope(_, reason) => Some(reason.token()),
             _ => None,
         }
@@ -1094,7 +1099,8 @@ impl ScopeContext {
     #[doc(hidden)]
     fn clear_name(&mut self, kind: NameKind, name: &Token) {
         let entry = ScopeEntry::Scope(Scopes::all(), Reason::Token(name.clone()));
-        self.bind_name(kind, name.as_str(), entry, Temporary::Cleared, Some(name.clone()));
+        let saved_at = Some(name.clone());
+        self.bind_name(kind, name.text().clone(), entry, Temporary::Cleared, saved_at);
     }
 
     /// If the script cleared a name, return the place where it did.
@@ -1109,17 +1115,17 @@ impl ScopeContext {
     /// Look up a named scope and return its scope types if it's known.
     ///
     /// Callers should probably check [`Self::is_strict()`] as well.
-    pub fn is_name_defined(&mut self, name: &'static str, data: &Everything) -> Option<Scopes> {
-        if let Some((idx, temp)) = self.known.find(NameKind::Scope, name) {
+    pub fn is_name_defined<N: Into<Text>>(&mut self, name: N, data: &Everything) -> Option<Scopes> {
+        if let Some((idx, temp)) = self.known.find(NameKind::Scope, &name.into()) {
             if temp == Temporary::Wiped {
                 None
             } else {
                 #[allow(clippy::indexing_slicing)] // invariant guarantees no panic
-                Some(match self.named[idx] {
-                    ScopeEntry::Scope(s, _) => s,
+                Some(match &self.named[idx] {
+                    ScopeEntry::Scope(s, _) => *s,
                     ScopeEntry::Backref(_) => unreachable!(),
                     ScopeEntry::Rootref => self.resolve_root().0,
-                    ScopeEntry::Named(idx) => self.resolve_named(idx, data).0,
+                    ScopeEntry::Named(idx) => self.resolve_named(*idx, data).0,
                     ScopeEntry::Variable(var, _) => data.variables.scopes(var),
                 })
             }
@@ -1133,23 +1139,23 @@ impl ScopeContext {
     ///
     /// It records `name` as "known", but with no scope type information. Use
     /// [`Self::forget_checks()`] to end the part of the script that depends on the check.
-    pub fn exists_scope<T: Into<Token>>(&mut self, name: &'static str, token: T) {
-        self.exists_name(NameKind::Scope, name, token.into());
+    pub fn exists_scope<N: Into<Text>, T: Into<Token>>(&mut self, name: N, token: T) {
+        self.exists_name(NameKind::Scope, name.into(), token.into());
     }
 
     /// This is called when the script does `exists = local_var:name` or `has_local_variable = name`.
     /// It works like [`Self::exists_scope()`].
-    pub fn exists_local<T: Into<Token>>(&mut self, name: &'static str, token: T) {
-        self.exists_name(NameKind::Local, name, token.into());
+    pub fn exists_local<N: Into<Text>, T: Into<Token>>(&mut self, name: N, token: T) {
+        self.exists_name(NameKind::Local, name.into(), token.into());
     }
 
     #[doc(hidden)]
-    fn exists_name(&mut self, kind: NameKind, name: &'static str, token: Token) {
-        let idx = if let Some((idx, _)) = self.known.find(kind, name) {
+    fn exists_name(&mut self, kind: NameKind, name: Text, token: Token) {
+        let idx = if let Some((idx, _)) = self.known.find(kind, &name) {
             idx
         } else {
             let entry = ScopeEntry::Scope(Scopes::all(), Reason::Token(token));
-            let idx = self.bind_name(kind, name, entry, Temporary::No, None);
+            let idx = self.bind_name(kind, name.clone(), entry, Temporary::No, None);
             self.checked.insert(idx);
             idx
         };
@@ -1164,10 +1170,10 @@ impl ScopeContext {
     ///
     /// It records `name` as "known", but with no scope type information, and records that the
     /// caller is expected to provide this local variable list.
-    pub fn exists_local_list<T: Into<Token>>(&mut self, name: &'static str, token: T) {
-        if !self.local_list_names.contains_key(name) {
-            self.local_list_names.insert(name, self.named.len());
-            self.named.push(ScopeEntry::Scope(Scopes::all(), Reason::Token(token.into())));
+    pub fn exists_local_list(&mut self, name: &Token) {
+        if !self.local_list_names.contains_key(name.as_str()) {
+            self.local_list_names.insert(name.text().clone(), self.named.len());
+            self.named.push(ScopeEntry::Scope(Scopes::all(), Reason::Token(name.clone())));
             self.is_input.push(None);
         }
     }
@@ -1175,12 +1181,12 @@ impl ScopeContext {
     #[doc(hidden)]
     fn define_list_internal(
         &mut self,
-        name: &'static str,
+        name: Text,
         scopes: Scopes,
         reason: Reason,
         temp: Temporary,
     ) {
-        if let Some(&(idx, _)) = self.scope_list_names.get(name) {
+        if let Some(&(idx, _)) = self.scope_list_names.get(&name) {
             self.break_chains_to(idx);
             self.named[idx] = ScopeEntry::Scope(scopes, reason);
         } else {
@@ -1198,21 +1204,27 @@ impl ScopeContext {
     /// Lists and named scopes exist in different namespaces, but under the hood
     /// `ScopeContext` treats them the same. This means that lists are expected to
     /// contain items of a single scope type, which sometimes leads to false positives.
-    pub fn define_list<T: Into<Token>>(&mut self, name: &'static str, scopes: Scopes, token: T) {
-        self.define_list_internal(name, scopes, Reason::Builtin(token.into()), Temporary::No);
+    pub fn define_list<N: Into<Text>, T: Into<Token>>(
+        &mut self,
+        name: N,
+        scopes: Scopes,
+        token: T,
+    ) {
+        let reason = Reason::Builtin(token.into());
+        self.define_list_internal(name.into(), scopes, reason, Temporary::No);
     }
 
     /// This is like [`Self::define_name_token()`], but `scope:name` is declared equal to the current `this`.
     pub fn save_current_scope(&mut self, name: &Token, temp: Temporary) {
         let saved_at = name.clone();
-        let name = name.as_str();
+        let name = name.text();
         if let Some((idx, _)) = self.known.find(NameKind::Scope, name) {
             // Guard against `scope:foo = { save_scope_as = foo }`
             if let ScopeEntry::Named(i) = self.resolve_backrefs(THIS)
                 && *i == idx
             {
                 // Leave the scope as its original value
-                self.known.scopes.insert(name, (idx, temp));
+                self.known.scopes.insert(name.clone(), (idx, temp));
                 return;
             }
         }
@@ -1229,13 +1241,14 @@ impl ScopeContext {
             // must be known to expect an interest group as `this`.
             std::mem::replace(this, ScopeEntry::Named(new_idx))
         };
-        self.bind_name(NameKind::Scope, name, entry, temp, Some(saved_at));
+        self.bind_name(NameKind::Scope, name.clone(), entry, temp, Some(saved_at));
     }
 
     /// Sets a local variable to the provided scope type
     pub fn set_local_variable(&mut self, name: &Token, scope: Scopes) {
         let entry = ScopeEntry::Scope(scope, Reason::Token(name.clone()));
-        self.bind_name(NameKind::Local, name.as_str(), entry, Temporary::No, Some(name.clone()));
+        let saved_at = Some(name.clone());
+        self.bind_name(NameKind::Local, name.text().clone(), entry, Temporary::No, saved_at);
     }
 
     /// If list `name` exists, narrow its scope type down to `this` and narrow the `this` scope
@@ -1256,7 +1269,7 @@ impl ScopeContext {
             // list is being built here, and isn't an input list.
             self.is_input[idx] = None;
         } else {
-            self.scope_list_names.insert(name.as_str(), (self.named.len(), temp));
+            self.scope_list_names.insert(name.text().clone(), (self.named.len(), temp));
             self.named.push(self.resolve_backrefs(THIS).clone());
             self.is_input.push(None);
         }
@@ -1280,7 +1293,7 @@ impl ScopeContext {
             // list is being built here, and isn't an input list.
             self.is_input[idx] = None;
         } else {
-            self.scope_list_names.insert(name.as_str(), (self.named.len(), temp));
+            self.scope_list_names.insert(name.text().clone(), (self.named.len(), temp));
             self.named.push(ScopeEntry::Scope(scope, Reason::Token(name.clone())));
             self.is_input.push(None);
         }
@@ -1296,7 +1309,7 @@ impl ScopeContext {
             // list is being built here, and isn't an input list.
             self.is_input[idx] = None;
         } else {
-            self.local_list_names.insert(name.as_str(), self.named.len());
+            self.local_list_names.insert(name.text().clone(), self.named.len());
             self.named.push(ScopeEntry::Scope(scope, Reason::Token(name.clone())));
             self.is_input.push(None);
         }
@@ -1344,7 +1357,7 @@ impl ScopeContext {
 
     /// Expect local variable `name` to be known and (with strict scopes) warn if it isn't.
     pub fn expect_local(&mut self, name: &Token, scope: Scopes, data: &Everything) {
-        let idx = self.local_index(name.as_str(), name);
+        let idx = self.local_index(name.text(), name);
         self.expect_named(idx, scope, &Reason::Token(name.clone()), data);
     }
 
@@ -1421,24 +1434,26 @@ impl ScopeContext {
             sc: &ScopeContext,
             names: &NameMap,
             data: &Everything,
-        ) -> Vec<(&'static str, Scopes)> {
+        ) -> Vec<(Text, Scopes)> {
             let mut names: Vec<_> = names
                 .iter()
                 .filter(|(_, (_, temp))| !matches!(temp, Temporary::Wiped | Temporary::Cleared))
-                .map(|(&name, (i, _))| (name, sc.resolve_named(*i, data).0))
+                .map(|(name, (i, _))| (name.clone(), sc.resolve_named(*i, data).0))
                 .collect();
-            names.sort_by_key(|(name, _)| *name);
+            names.sort_by(|(a, _), (b, _)| a.cmp(b));
             names
         }
 
         fn process_local_names(
             sc: &ScopeContext,
-            names: &TigerHashMap<&'static str, usize>,
+            names: &TigerHashMap<Text, usize>,
             data: &Everything,
-        ) -> Vec<(&'static str, Scopes)> {
-            let mut names: Vec<_> =
-                names.iter().map(|(&name, &i)| (name, sc.resolve_named(i, data).0)).collect();
-            names.sort_by_key(|(name, _)| *name);
+        ) -> Vec<(Text, Scopes)> {
+            let mut names: Vec<_> = names
+                .iter()
+                .map(|(name, &i)| (name.clone(), sc.resolve_named(i, data).0))
+                .collect();
+            names.sort_by(|(a, _), (b, _)| a.cmp(b));
             names
         }
 
@@ -1507,7 +1522,7 @@ impl ScopeContext {
     ///
     /// This is used when a scope chain starts with `scope:name`. The `token` is expected to be the
     /// `scope:name` token.
-    pub fn replace_named_scope(&mut self, name: &'static str, token: &Token) {
+    pub fn replace_named_scope(&mut self, name: &Text, token: &Token) {
         *self.scope_stack.last_mut().unwrap() = ScopeEntry::Named(self.named_index(name, token));
     }
 
@@ -1515,7 +1530,7 @@ impl ScopeContext {
     ///
     /// This is used when a scope chain starts with `local_var:name`. The `token` is expected to be the
     /// `local_var:name` token.
-    pub fn replace_local_variable(&mut self, name: &'static str, token: &Token) {
+    pub fn replace_local_variable(&mut self, name: &Text, token: &Token) {
         *self.scope_stack.last_mut().unwrap() = ScopeEntry::Named(self.local_index(name, token));
     }
 
@@ -1531,22 +1546,20 @@ impl ScopeContext {
     /// Replace the `this` in a temporary scope level with a reference to the scope type of the
     /// list `name`.
     pub fn replace_list_entry(&mut self, name: &Token) {
-        *self.scope_stack.last_mut().unwrap() =
-            ScopeEntry::Named(self.named_list_index(name.as_str(), name));
+        *self.scope_stack.last_mut().unwrap() = ScopeEntry::Named(self.named_list_index(name));
     }
 
     /// Replace the `this` in a temporary scope level with a reference to the scope type of the
     /// local variable list `name`.
     pub fn replace_local_list_entry(&mut self, name: &Token) {
-        *self.scope_stack.last_mut().unwrap() =
-            ScopeEntry::Named(self.local_list_index(name.as_str(), name));
+        *self.scope_stack.last_mut().unwrap() = ScopeEntry::Named(self.local_list_index(name));
     }
 
     /// Get the internal index of named scope `name`, either its existing index or a newly created one.
     ///
     /// If a new index has to be created, and `strict_scopes` is on, then a warning will be emitted.
     #[doc(hidden)]
-    fn named_index(&mut self, name: &'static str, token: &Token) -> usize {
+    fn named_index(&mut self, name: &Text, token: &Token) -> usize {
         if let Some((idx, t)) = self.known.find(NameKind::Scope, name) {
             if t == Temporary::Wiped && !self.no_warn {
                 let msg = format!("`scope:{name}` was temporary and is no longer available here");
@@ -1562,7 +1575,7 @@ impl ScopeContext {
     /// warn if it isn't.
     #[allow(clippy::indexing_slicing)] // invariant guarantees no panic
     pub fn expect_scope_in_text(&mut self, token: &Token) {
-        let name = token.as_str();
+        let name = token.text();
         if self.missing_in_text.contains(name)
             || self.known.find(NameKind::Scope, name).is_some_and(|(_, t)| t != Temporary::Wiped)
         {
@@ -1571,7 +1584,7 @@ impl ScopeContext {
         let known = self.known.clone();
         let idx = self.named_index(name, token);
         if self.is_input[idx].is_none() {
-            self.missing_in_text.insert(name);
+            self.missing_in_text.insert(name.clone());
             self.known = known;
         }
     }
@@ -1580,7 +1593,7 @@ impl ScopeContext {
     ///
     /// If a new index has to be created, and `strict_scopes` is on, then a warning will be emitted.
     #[doc(hidden)]
-    fn local_index(&mut self, name: &'static str, token: &Token) -> usize {
+    fn local_index(&mut self, name: &Text, token: &Token) -> usize {
         if let Some((idx, _)) = self.known.find(NameKind::Local, name) {
             idx
         } else {
@@ -1591,7 +1604,7 @@ impl ScopeContext {
     /// Create an index for a name that is used but not known, and warn about it if it can't come
     /// from the caller.
     #[doc(hidden)]
-    fn unknown_name(&mut self, kind: NameKind, name: &'static str, token: &Token) -> usize {
+    fn unknown_name(&mut self, kind: NameKind, name: &Text, token: &Token) -> usize {
         let cleared_at = self.cleared_at(kind, name);
         let absent_at = self.absent_at(kind, name);
         if !self.strict_scopes && cleared_at.is_none() && absent_at.is_none() {
@@ -1624,7 +1637,7 @@ impl ScopeContext {
                     .get(kind)
                     .iter()
                     .filter(|(name, _)| self.known.find(kind, name).is_some())
-                    .map(|(&name, _)| name)
+                    .map(|(name, _)| name.as_str())
                     .collect();
                 if names.len() <= MAX_SCOPE_NAME_LIST && !names.is_empty() {
                     names.sort_unstable();
@@ -1637,24 +1650,24 @@ impl ScopeContext {
         }
         // Don't treat it as an input, because we already warned about it
         let entry = ScopeEntry::Scope(Scopes::all(), Reason::Token(token.clone()));
-        self.bind_name(kind, name, entry, Temporary::No, None)
+        self.bind_name(kind, name.clone(), entry, Temporary::No, None)
     }
 
     /// Same as [`Self::named_index()`], but for lists. No warning is emitted if a new list is created.
     /// Do warn if a temporary list was used after it was wiped.
     #[doc(hidden)]
-    fn named_list_index(&mut self, name: &'static str, token: &Token) -> usize {
-        if let Some(&(idx, t)) = self.scope_list_names.get(name) {
+    fn named_list_index(&mut self, name: &Token) -> usize {
+        if let Some(&(idx, t)) = self.scope_list_names.get(name.as_str()) {
             if t == Temporary::Wiped {
                 let msg = format!("list `{name}` was temporary and is no longer available here");
-                self.log_traceback(err(ErrorKey::TemporaryScope).weak().msg(msg).loc(token)).push();
+                self.log_traceback(err(ErrorKey::TemporaryScope).weak().msg(msg).loc(name)).push();
             }
             idx
         } else {
             let idx = self.named.len();
-            self.scope_list_names.insert(name, (idx, Temporary::No));
-            self.named.push(ScopeEntry::Scope(Scopes::all(), Reason::Token(token.clone())));
-            self.is_input.push(Some(token.clone()));
+            self.scope_list_names.insert(name.text().clone(), (idx, Temporary::No));
+            self.named.push(ScopeEntry::Scope(Scopes::all(), Reason::Token(name.clone())));
+            self.is_input.push(Some(name.clone()));
             idx
         }
     }
@@ -1662,14 +1675,14 @@ impl ScopeContext {
     /// Same as [`Self::named_index()`], but for local variable lists.
     /// No warning is emitted if a new list is created.
     #[doc(hidden)]
-    fn local_list_index(&mut self, name: &'static str, token: &Token) -> usize {
-        if let Some(&idx) = self.local_list_names.get(name) {
+    fn local_list_index(&mut self, name: &Token) -> usize {
+        if let Some(&idx) = self.local_list_names.get(name.as_str()) {
             idx
         } else {
             let idx = self.named.len();
-            self.local_list_names.insert(name, idx);
-            self.named.push(ScopeEntry::Scope(Scopes::all(), Reason::Token(token.clone())));
-            self.is_input.push(Some(token.clone()));
+            self.local_list_names.insert(name.text().clone(), idx);
+            self.named.push(ScopeEntry::Scope(Scopes::all(), Reason::Token(name.clone())));
+            self.is_input.push(Some(name.clone()));
             idx
         }
     }
@@ -1688,7 +1701,7 @@ impl ScopeContext {
     /// Return the possible scope types of this local variable.
     #[cfg(test)]
     pub fn local_variable_scopes(&self, name: &'static str, data: &Everything) -> Scopes {
-        if let Some((idx, _)) = self.known.find(NameKind::Local, name) {
+        if let Some((idx, _)) = self.known.find(NameKind::Local, &name.into()) {
             self.resolve_named(idx, data).0
         } else {
             Scopes::all_but_none()
@@ -1744,7 +1757,7 @@ impl ScopeContext {
             ScopeEntry::Rootref => self.resolve_root(),
             ScopeEntry::Named(idx) => self.resolve_named(idx, data),
             ScopeEntry::Backref(_) => unreachable!(),
-            ScopeEntry::Variable(var, ref reason) => (data.variables.scopes(var), reason),
+            ScopeEntry::Variable(ref var, ref reason) => (data.variables.scopes(var), reason),
         }
     }
 
@@ -1804,7 +1817,7 @@ impl ScopeContext {
             ScopeEntry::Backref(_) => unreachable!(),
             ScopeEntry::Rootref => self.resolve_root(),
             ScopeEntry::Named(idx) => self.resolve_named(*idx, data),
-            ScopeEntry::Variable(var, reason) => (data.variables.scopes(*var), reason),
+            ScopeEntry::Variable(var, reason) => (data.variables.scopes(var), reason),
         }
     }
 
@@ -1833,7 +1846,7 @@ impl ScopeContext {
                     warn(ErrorKey::Scopes).msg(msg).loc(token).loc_msg(r.token(), msg2).push();
                 }
             }
-            ScopeEntry::Variable(var, _) => data.variables.expect(*var, reason.token(), scopes),
+            ScopeEntry::Variable(var, _) => data.variables.expect(var, reason.token(), scopes),
             _ => unreachable!(),
         }
     }
@@ -1869,7 +1882,7 @@ impl ScopeContext {
                         .push();
                 }
             }
-            ScopeEntry::Variable(var, _) => data.variables.expect(*var, reason.token(), scopes),
+            ScopeEntry::Variable(var, _) => data.variables.expect(var, reason.token(), scopes),
             _ => unreachable!(),
         }
     }
@@ -1959,15 +1972,15 @@ impl ScopeContext {
             match entry {
                 #[allow(clippy::indexing_slicing)] // invariant guarantees no panic
                 ScopeEntry::Named(idx) => entry = &self.named[*idx],
-                ScopeEntry::Variable(var, _) => return Some(*var),
+                ScopeEntry::Variable(var, _) => return Some(var.clone()),
                 _ => return None,
             }
         }
     }
 
     /// Return a reference to the variable `name` on the current `this`.
-    pub fn variable_ref(&self, kind: VarKind, name: &'static str, data: &Everything) -> VarRef {
-        VarRef::new(kind, name, self.variable_owner(data))
+    pub fn variable_ref(&self, kind: VarKind, name: &Token, data: &Everything) -> VarRef {
+        VarRef::new(kind, name.text().clone(), self.variable_owner(data))
     }
 
     /// Return the possible scope types of `this`, for the purpose of tracking which scope types a
@@ -1988,7 +2001,7 @@ impl ScopeContext {
     #[doc(hidden)]
     fn variable_owner_backref(&self, back: usize, data: &Everything) -> Scopes {
         let scopes = if let Some(var) = self.variable_backref(back) {
-            data.variables.scopes_from_sets(var)
+            data.variables.scopes_from_sets(&var)
         } else {
             let (scopes, reason) = self.scopes_reason_backref(back, data);
             // This is from a variable in a different scope context, and it may have been deduced
@@ -2089,12 +2102,12 @@ impl ScopeContext {
         self.expect_inputs(other, key, data);
         self.adopt_fired(other, data);
         for kind in [NameKind::Scope, NameKind::Local] {
-            for (&name, &(oidx, otemp)) in other.known.get(kind) {
+            for (name, &(oidx, otemp)) in other.known.get(kind) {
                 let (s, reason) = other.resolve_named(oidx, data);
                 if other.saved_at.contains_key(&oidx) {
                     // Their names now become our names.
                     let entry = ScopeEntry::Scope(s, reason.clone());
-                    self.bind_name(kind, name, entry, otemp, Some(key.clone()));
+                    self.bind_name(kind, name.clone(), entry, otemp, Some(key.clone()));
                 } else if other.is_input[oidx].is_none()
                     && let Some((idx, t)) = self.known.find(kind, name)
                     && t != Temporary::Wiped
@@ -2135,7 +2148,7 @@ impl ScopeContext {
             } else {
                 // Their lists now become our lists.
                 let (s, reason) = other.resolve_named(oidx, data);
-                self.scope_list_names.insert(name, (self.named.len(), otemp));
+                self.scope_list_names.insert(name.clone(), (self.named.len(), otemp));
                 self.named.push(ScopeEntry::Scope(s, reason.clone()));
                 self.is_input.push(other.is_input[oidx].clone());
             }
@@ -2170,7 +2183,7 @@ impl ScopeContext {
                 if saved {
                     self.saved_at.insert(self.named.len(), key.clone());
                 }
-                self.local_list_names.insert(name, self.named.len());
+                self.local_list_names.insert(name.clone(), self.named.len());
                 self.named.push(ScopeEntry::Scope(s, reason.clone()));
                 self.is_input.push(other.is_input[oidx].clone());
             }
@@ -2180,7 +2193,8 @@ impl ScopeContext {
     /// Compare the names that `other` must get from its caller to the names that are known here.
     #[allow(clippy::indexing_slicing)] // invariant guarantees no panic
     fn expect_inputs(&mut self, other: &ScopeContext, key: &Token, data: &Everything) {
-        for (&(kind, name), &oidx) in &other.inputs {
+        for ((kind, name), &oidx) in &other.inputs {
+            let kind = *kind;
             let report = report_name(kind, name);
             let (s, reason) = other.resolve_named(oidx, data);
             if let Some((idx, t)) = self.known.find(kind, name) {
@@ -2194,7 +2208,7 @@ impl ScopeContext {
                 continue;
             }
             // An earlier iteration of our loop may have saved the name for them.
-            let is_sibling = other.sibling_inputs.contains(&(kind, name));
+            let is_sibling = other.sibling_inputs.contains(&(kind, name.clone()));
             if self.loop_depth > 0 && is_sibling {
                 continue;
             }
@@ -2217,7 +2231,7 @@ impl ScopeContext {
                 let idx = self.bind_input(kind, name, token);
                 self.named[idx] = ScopeEntry::Scope(s, reason.clone());
                 if is_sibling {
-                    self.sibling_inputs.insert((kind, name));
+                    self.sibling_inputs.insert((kind, name.clone()));
                 }
             }
         }
@@ -2245,10 +2259,11 @@ fn report_name(kind: NameKind, name: &str) -> String {
 
 /// Make the names in `facts` known, unless they already are.
 fn add_existing(known: &mut KnownNames, facts: &Facts) {
-    for (&(kind, name), &idx) in facts {
-        known.absent.remove(&(kind, name));
-        if known.find(kind, name).is_none() {
-            known.get_mut(kind).insert(name, (idx, Temporary::No));
+    for (key, &idx) in facts {
+        known.absent.remove(key);
+        let (kind, name) = key;
+        if known.find(*kind, name).is_none() {
+            known.get_mut(*kind).insert(name.clone(), (idx, Temporary::No));
         }
     }
 }
@@ -2257,8 +2272,8 @@ fn add_existing(known: &mut KnownNames, facts: &Facts) {
 fn add_findings(known: &mut KnownNames, findings: Option<&Findings>) {
     if let Some(findings) = findings {
         add_existing(known, &findings.exists);
-        for (&key, &idx) in &findings.absent {
-            known.absent.entry(key).or_insert(idx);
+        for (key, &idx) in &findings.absent {
+            known.absent.entry(key.clone()).or_insert(idx);
         }
     }
 }
@@ -2360,7 +2375,7 @@ mod tests {
         let mut sc = ScopeContext::new(Scopes::Country, token("root"));
         enter_second_branch(&mut sc);
         assert!(!sc.known.scopes.contains_key("x"));
-        assert!(sc.saved_in_other_branch(NameKind::Scope, "x").is_some());
+        assert!(sc.saved_in_other_branch(NameKind::Scope, &"x".into()).is_some());
     }
 
     #[test]
@@ -2435,9 +2450,9 @@ mod tests {
         sc.exists_scope("x", token("scope:x"));
         sc.false_if_no_scope(&token("x"));
         sc.branch_condition_done(true);
-        assert!(sc.known.find(NameKind::Scope, "x").is_some());
+        assert!(sc.known.find(NameKind::Scope, &"x".into()).is_some());
         sc.next_branch();
-        assert!(sc.known.find(NameKind::Scope, "x").is_none());
+        assert!(sc.known.find(NameKind::Scope, &"x".into()).is_none());
         sc.finish_branches(true, &data);
         assert_eq!(sc.is_name_defined("x", &data), Some(Scopes::State));
     }
@@ -2450,7 +2465,7 @@ mod tests {
         sc.start_branches();
         sc.define_name("x", Scopes::State, token("x"));
         sc.finish_branches(false, &data);
-        let idx = sc.named_index("x", &token("scope:x"));
+        let idx = sc.named_index(&"x".into(), &token("scope:x"));
         assert_eq!(sc.alternatives[&idx].len(), 2);
         sc.expect_named(idx, Scopes::Country, &Reason::Token(token("t")), &data);
         assert_eq!(sc.alternatives[&idx].len(), 1);
@@ -2478,11 +2493,11 @@ mod tests {
         let mut sc = ScopeContext::new(Scopes::Country, token("root"));
         sc.define_name("x", Scopes::Country, token("x"));
         let mut callee = callee();
-        let idx = callee.named_index("x", &token("scope:x"));
+        let idx = callee.named_index(&"x".into(), &token("scope:x"));
         callee.expect_named(idx, Scopes::Country, &Reason::Token(token("t")), &data);
         callee.define_name_token("x", Scopes::State, token("x"), Temporary::No);
         assert_eq!(
-            callee.resolve_named(callee.inputs[&(NameKind::Scope, "x")], &data).0,
+            callee.resolve_named(callee.inputs[&(NameKind::Scope, "x".into())], &data).0,
             Scopes::Country
         );
         sc.expect_compatibility(&callee, &token("callee"), &data);
@@ -2562,7 +2577,7 @@ mod tests {
         sc.add_to_local_list(&token("m"), Scopes::State, &data);
         let mut callee = callee();
         callee.exists_local("x", token("x"));
-        callee.exists_local_list("l", token("l"));
+        callee.exists_local_list(&token("l"));
         callee.define_or_expect_local_list(&token("m"), Scopes::all_but_none(), &data);
         sc.expect_compatibility(&callee, &token("callee"), &data);
         assert_eq!(sc.local_variable_scopes("x", &data), Scopes::State);

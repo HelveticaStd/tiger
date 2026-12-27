@@ -2,33 +2,33 @@ use std::sync::LazyLock;
 
 use tiger_tables::datatype::*;
 
-use crate::datatype::CaseInsensitiveStr;
-use crate::helpers::{BiTigerHashMap, TigerHashMap, TigerHashSet};
+use crate::helpers::{BiTigerHashMap, TigerHashMap};
 use crate::scopes::Scopes;
 
 use Datatype::Vic3;
 use Vic3Datatype::*;
 
-pub static LOWERCASE_DATATYPE_SET: LazyLock<TigerHashSet<CaseInsensitiveStr>> =
+/// The datafunction names, by their lowercase version.
+pub static LOWERCASE_DATATYPES_MAP: LazyLock<TigerHashMap<String, &'static str>> =
     LazyLock::new(|| {
-        let mut set = TigerHashSet::default();
+        let mut map = TigerHashMap::default();
 
         for (name, _, _) in GLOBAL_PROMOTES_VIC3.iter().copied() {
-            set.insert(CaseInsensitiveStr(name));
+            map.entry(name.to_ascii_lowercase()).or_insert(name);
         }
 
         for (name, _, _) in GLOBAL_FUNCTIONS_VIC3.iter().copied() {
-            set.insert(CaseInsensitiveStr(name));
+            map.entry(name.to_ascii_lowercase()).or_insert(name);
         }
 
         for (name, _, _, _) in PROMOTES_VIC3.iter().copied() {
-            set.insert(CaseInsensitiveStr(name));
+            map.entry(name.to_ascii_lowercase()).or_insert(name);
         }
 
         for (name, _, _, _) in FUNCTIONS_VIC3.iter().copied() {
-            set.insert(CaseInsensitiveStr(name));
+            map.entry(name.to_ascii_lowercase()).or_insert(name);
         }
-        set
+        map
     });
 
 pub static DATATYPE_AND_SCOPE_MAP: LazyLock<BiTigerHashMap<Datatype, Scopes>> =

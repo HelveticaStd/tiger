@@ -95,7 +95,7 @@ fn validate_inner(
             }
         } else if token.is("save_temporary_value_as") {
             if let Some(name) = bv.expect_value() {
-                sc.define_name_token(name.as_str(), Scopes::Value, name, Temporary::Yes);
+                sc.define_name_token(name.text(), Scopes::Value, name, Temporary::Yes);
                 made_changes = true;
                 saved_value = true;
             }

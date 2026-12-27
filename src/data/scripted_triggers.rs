@@ -16,6 +16,7 @@ use crate::parse::ParserMemory;
 use crate::pdxfile::PdxFile;
 use crate::report::{ErrorKey, err, warn};
 use crate::scopes::Scopes;
+use crate::text::Text;
 use crate::token::Token;
 use crate::tooltipped::Tooltipped;
 use crate::trigger::validate_trigger_internal;
@@ -25,8 +26,8 @@ use crate::variables::Variables;
 
 #[derive(Debug, Default)]
 pub struct Triggers {
-    scope_overrides: TigerHashMap<&'static str, Scopes>,
-    triggers: TigerHashMap<&'static str, Trigger>,
+    scope_overrides: TigerHashMap<Text, Scopes>,
+    triggers: TigerHashMap<Text, Trigger>,
     /// Items with a prefix such as `REPLACE:`, to be loaded after all the others.
     prefixed: Vec<(Token, Block)>,
 }
@@ -53,7 +54,7 @@ impl Triggers {
                 let identical = other.block.equivalent(&block);
                 identical_override_untidy(&name, &other.key, identical, "scripted trigger");
             }
-            self.triggers.insert(name.as_str(), Trigger::new(name, block, scope_override));
+            self.triggers.insert(name.text().clone(), Trigger::new(name, block, scope_override));
         }
     }
 
@@ -112,7 +113,7 @@ impl FileHandler<Block> for Triggers {
                         }
                     }
                 }
-                self.scope_overrides.insert(key.as_str(), scopes);
+                self.scope_overrides.insert(key.text().clone(), scopes);
             }
         }
     }
@@ -213,14 +214,14 @@ impl Trigger {
         }
     }
 
-    pub fn macro_parms(&self) -> Vec<&'static str> {
+    pub fn macro_parms(&self) -> Vec<Text> {
         self.block.macro_parms()
     }
 
     pub fn cached_compat(
         &self,
         key: &Token,
-        args: &[(&'static str, Token)],
+        args: &[(Text, Token)],
         tooltipped: Tooltipped,
         negated: bool,
         sc: &mut ScopeContext,
@@ -235,7 +236,7 @@ impl Trigger {
     pub fn validate_macro_expansion(
         &self,
         key: &Token,
-        args: &[(&'static str, Token)],
+        args: &[(Text, Token)],
         data: &Everything,
         sc: &mut ScopeContext,
         tooltipped: Tooltipped,

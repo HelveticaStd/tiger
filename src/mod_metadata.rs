@@ -48,7 +48,7 @@ impl ModMetadata {
     }
 
     /// The mod's name in human-friendly form, if available.
-    pub fn display_name(&self) -> Option<&'static str> {
+    pub fn display_name(&self) -> Option<&str> {
         self.block.get_field_value("name").map(Token::as_str)
     }
 }

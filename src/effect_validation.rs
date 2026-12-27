@@ -66,15 +66,15 @@ pub fn validate_add_to_variable_list(
     {
         validate_identifier(name, "list name", Severity::Error);
         if let Some(kind) = VarKind::from_key(key.as_str()) {
-            let var = sc.variable_ref(kind, name.as_str(), data);
-            let target_scopes = data.variables.scopes(var);
+            let var = sc.variable_ref(kind, name, data);
+            let target_scopes = data.variables.scopes(&var);
             let (outscopes, source) = validate_target_source(&target, data, sc, target_scopes);
             if key.starts_with("remove_") {
                 data.verify_variable_read(kind, name, var.owner);
-                data.variables.expect(var, name, outscopes);
+                data.variables.expect(&var, name, outscopes);
             } else {
                 let value = source.map_or(VarValue::Known(outscopes), VarValue::Copy);
-                data.variables.record_set(var, name, value);
+                data.variables.record_set(&var, name, value);
             }
         } else {
             let target_scopes = sc.local_list_scopes(name.as_str(), data);
@@ -107,8 +107,8 @@ pub fn validate_variable_map(
             verify_variable_read(key, name, data, sc);
         } else if let Some(kind) = VarKind::from_key(key.as_str()) {
             // The types of the keys and values of maps are not tracked.
-            let var = sc.variable_ref(kind, name.as_str(), data);
-            data.variables.record_set(var, name, VarValue::Known(Scopes::all()));
+            let var = sc.variable_ref(kind, name, data);
+            data.variables.record_set(&var, name, VarValue::Known(Scopes::all()));
         }
     }
     vd.field_target_ok_this("key", sc, Scopes::all_but_none());
@@ -295,7 +295,7 @@ pub fn validate_save_scope_value(
     vd.field_script_value_or_flag("value", sc);
     if let Some(name) = vd.field_identifier_or_flag("name", sc) {
         // TODO: examine `value` field to check its real scope type
-        sc.define_name_token(name.as_str(), Scopes::primitive(), name, temp);
+        sc.define_name_token(name.text(), Scopes::primitive(), name, temp);
     }
 }
 
@@ -311,8 +311,8 @@ pub fn validate_set_variable(
         BV::Value(token) => {
             validate_identifier(token, "variable name", Severity::Error);
             if let Some(kind) = VarKind::from_key(key.as_str()) {
-                let var = sc.variable_ref(kind, token.as_str(), data);
-                data.variables.record_set(var, token, VarValue::Known(Scopes::Bool));
+                let var = sc.variable_ref(kind, token, data);
+                data.variables.record_set(&var, token, VarValue::Known(Scopes::Bool));
             } else {
                 sc.set_local_variable(token, Scopes::Bool);
             }
@@ -324,12 +324,12 @@ pub fn validate_set_variable(
             let name = vd.field_identifier("name", "variable name").cloned();
             let var = name.as_ref().and_then(|name| {
                 let kind = VarKind::from_key(key.as_str())?;
-                Some(sc.variable_ref(kind, name.as_str(), data))
+                Some(sc.variable_ref(kind, name, data))
             });
             let mut value = VarValue::Known(Scopes::all());
             vd.field_validated("value", |bv, data| match bv {
                 BV::Value(token) => {
-                    if let Some(var) = var {
+                    if let Some(var) = &var {
                         let target_scopes = data.variables.scopes(var);
                         let (outscopes, source) =
                             validate_target_source(token, data, sc, target_scopes);
@@ -352,7 +352,7 @@ pub fn validate_set_variable(
                 }
             });
             if let (Some(var), Some(name)) = (var, &name) {
-                data.variables.record_set(var, name, value);
+                data.variables.record_set(&var, name, value);
             }
             validate_optional_duration(&mut vd, sc);
         }
@@ -446,9 +446,9 @@ pub fn verify_variable_read(key: &Token, name: &Token, data: &Everything, sc: &S
 /// The namespace is deduced from the effect name.
 fn expect_numeric_variable(key: &Token, name: &Token, data: &Everything, sc: &mut ScopeContext) {
     if let Some(kind) = VarKind::from_key(key.as_str()) {
-        let var = sc.variable_ref(kind, name.as_str(), data);
+        let var = sc.variable_ref(kind, name, data);
         data.verify_variable_read(kind, name, var.owner);
-        data.variables.expect(var, name, Scopes::Value);
+        data.variables.expect(&var, name, Scopes::Value);
     } else {
         sc.expect_local(name, Scopes::Value, data);
     }

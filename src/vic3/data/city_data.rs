@@ -84,6 +84,7 @@ impl DbKind for CityCenterpiece {
         vd.field_list_integers_exactly("grid_size", 2); // undocumented
 
         let locator_names = validate_locators(&mut vd);
+        let locator_names: Vec<_> = locator_names.iter().map(Token::as_str).collect();
 
         let mut composition_names = Vec::new();
         vd.multi_field_validated_block("composition_group", |block, data| {
@@ -142,7 +143,7 @@ impl DbKind for CityCenterpiece {
             });
         });
 
-        let composition_names: Vec<_> = composition_names.into_iter().map(|n| n.as_str()).collect();
+        let composition_names: Vec<_> = composition_names.iter().map(Token::as_str).collect();
         vd.multi_field_validated_block("attach", |block, data| {
             let mut vd = Validator::new(block, data);
             vd.set_max_severity(Severity::Warning);

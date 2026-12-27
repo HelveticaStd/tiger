@@ -25,7 +25,7 @@ pub fn log_report_json<O: Write + Send>(
                 "linenr": if pointer.loc.line == 0 { None } else { Some(pointer.loc.line) },
                 "column": if pointer.loc.column == 0 { None } else { Some(pointer.loc.column) },
                 "length": if pointer.length == 0 { None } else { Some(pointer.length) },
-                "line": errors.cache.get_line(pointer.loc),
+                "line": errors.cache.get_line(pointer.loc).as_deref(),
                 "tag": pointer.msg,
             })
         })

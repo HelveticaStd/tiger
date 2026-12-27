@@ -19,6 +19,7 @@ use crate::pdxfile::PdxFile;
 use crate::report::{ErrorKey, err, warn};
 use crate::scopes::Scopes;
 use crate::special_tokens::SpecialTokens;
+use crate::text::Text;
 use crate::token::Token;
 use crate::tooltipped::Tooltipped;
 use crate::validate::ListType;
@@ -27,8 +28,8 @@ use crate::variables::Variables;
 
 #[derive(Debug, Default)]
 pub struct Effects {
-    scope_overrides: TigerHashMap<&'static str, Scopes>,
-    effects: TigerHashMap<&'static str, Effect>,
+    scope_overrides: TigerHashMap<Text, Scopes>,
+    effects: TigerHashMap<Text, Effect>,
     /// Items with a prefix such as `REPLACE:`, to be loaded after all the others.
     prefixed: Vec<(Token, Block)>,
 }
@@ -51,7 +52,7 @@ impl Effects {
                 let identical = other.block.equivalent(&block);
                 identical_override_untidy(&name, &other.key, identical, "scripted effect");
             }
-            self.effects.insert(name.as_str(), Effect::new(name, block, scope_override));
+            self.effects.insert(name.text().clone(), Effect::new(name, block, scope_override));
         }
     }
 
@@ -71,7 +72,7 @@ impl Effects {
     /// expand their calls.
     pub fn add_macro_effects(&self, registry: &mut Variables) {
         for (name, item) in &self.effects {
-            registry.add_macro_effect(name, &item.block);
+            registry.add_macro_effect(name.clone(), &item.block);
         }
     }
 
@@ -118,7 +119,7 @@ impl FileHandler<Block> for Effects {
                         }
                     }
                 }
-                self.scope_overrides.insert(key.as_str(), scopes);
+                self.scope_overrides.insert(key.text().clone(), scopes);
             }
         }
     }
@@ -232,7 +233,7 @@ impl Effect {
         has_tooltip && tooltipped.is_tooltipped()
     }
 
-    pub fn macro_parms(&self) -> Vec<&'static str> {
+    pub fn macro_parms(&self) -> Vec<Text> {
         self.block.macro_parms()
     }
 
@@ -240,7 +241,7 @@ impl Effect {
     pub fn cached_compat(
         &self,
         key: &Token,
-        args: &[(&'static str, Token)],
+        args: &[(Text, Token)],
         tooltipped: Tooltipped,
         sc: &mut ScopeContext,
         data: &Everything,
@@ -257,7 +258,7 @@ impl Effect {
     pub fn validate_macro_expansion(
         &self,
         key: &Token,
-        args: &[(&'static str, Token)],
+        args: &[(Text, Token)],
         data: &Everything,
         sc: &mut ScopeContext,
         tooltipped: Tooltipped,

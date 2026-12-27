@@ -1,5 +1,6 @@
 use std::mem::take;
 
+use crate::text::Text;
 use crate::token::{Loc, Token};
 
 /// Copy on boundary type used for when a token may cross multiple parts of the input.
@@ -7,7 +8,7 @@ use crate::token::{Loc, Token};
 pub(crate) enum Cob {
     #[default]
     Uninit,
-    Borrowed(&'static str, usize, usize, Loc),
+    Borrowed(Text, usize, usize, Loc),
     Owned(String, Loc),
 }
 
@@ -17,33 +18,32 @@ impl Cob {
     }
 
     #[inline]
-    pub(crate) fn set(&mut self, str: &'static str, index: usize, loc: Loc) {
-        *self = Self::Borrowed(str, index, index, loc);
+    pub(crate) fn set(&mut self, text: Text, index: usize, loc: Loc) {
+        *self = Self::Borrowed(text, index, index, loc);
     }
 
     /// **ASSERT**: the char must match the char starting at the end index of the borrowed string (if applicable).
     pub(crate) fn add_char(&mut self, c: char) {
-        match *self {
+        match self {
             Self::Uninit => unreachable!(),
-            Self::Borrowed(str, start, end, loc) if end == str.len() => {
-                let mut string = str[start..].to_owned();
+            Self::Borrowed(text, start, end, loc) if *end == text.len() => {
+                let mut string = text[*start..].to_owned();
                 string.push(c);
-                *self = Self::Owned(string, loc);
+                *self = Self::Owned(string, *loc);
             }
-            Self::Borrowed(_str, _, ref mut end, _) => {
-                // ASSERT: _str[*end..].starts_with(c)
+            Self::Borrowed(_, _, end, _) => {
+                // ASSERT: text[*end..].starts_with(c)
                 *end += c.len_utf8();
             }
-            Self::Owned(ref mut string, _) => string.push(c),
+            Self::Owned(string, _) => string.push(c),
         }
     }
 
     pub(crate) fn make_owned(&mut self) {
-        match *self {
+        match self {
             Self::Uninit => unreachable!(),
-            Self::Borrowed(str, start, end, loc) => {
-                let string = str[start..end].to_owned();
-                *self = Self::Owned(string, loc);
+            Self::Borrowed(text, start, end, loc) => {
+                *self = Self::Owned(text[*start..*end].to_owned(), *loc);
             }
             Self::Owned(_, _) => (),
         }
@@ -52,8 +52,8 @@ impl Cob {
     pub(crate) fn take_to_token(&mut self) -> Token {
         match take(self) {
             Cob::Uninit => unreachable!(),
-            Cob::Borrowed(str, start, end, loc) => Token::from_static_str(&str[start..end], loc),
-            Cob::Owned(string, loc) => Token::new(&string, loc),
+            Cob::Borrowed(text, start, end, loc) => Token::from_text(text.slice(start..end), loc),
+            Cob::Owned(string, loc) => Token::from_text(string.into(), loc),
         }
     }
 }

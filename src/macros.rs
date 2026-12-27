@@ -6,6 +6,7 @@ use std::sync::{LazyLock, RwLock};
 use std::thread::{self, ThreadId};
 
 use crate::helpers::{BiTigerHashMap, TigerHashMap};
+use crate::text::Text;
 use crate::token::{Loc, Token};
 use crate::tooltipped::Tooltipped;
 
@@ -14,7 +15,7 @@ struct MacroKey {
     /// the loc of the call site
     loc: Loc,
     /// lexically sorted macro arguments
-    args: Vec<(&'static str, &'static str)>,
+    args: Vec<(Text, Text)>,
     tooltipped: Tooltipped,
     /// only for triggers
     negated: bool,
@@ -23,12 +24,13 @@ struct MacroKey {
 impl MacroKey {
     pub fn new(
         mut loc: Loc,
-        args: &[(&'static str, Token)],
+        args: &[(Text, Token)],
         tooltipped: Tooltipped,
         negated: bool,
     ) -> Self {
         loc.link_idx = None;
-        let mut args: Vec<_> = args.iter().map(|(parm, arg)| (*parm, arg.as_str())).collect();
+        let mut args: Vec<_> =
+            args.iter().map(|(parm, arg)| (parm.clone(), arg.text().clone())).collect();
         args.sort_unstable();
         Self { loc, args, tooltipped, negated }
     }
@@ -101,7 +103,7 @@ impl<T> MacroCache<T> {
     pub fn perform<F: FnMut(&T)>(
         &self,
         key: &Token,
-        args: &[(&'static str, Token)],
+        args: &[(Text, Token)],
         tooltipped: Tooltipped,
         negated: bool,
         f: F,
@@ -113,7 +115,7 @@ impl<T> MacroCache<T> {
     pub fn insert_placeholder(
         &self,
         key: &Token,
-        args: &[(&'static str, Token)],
+        args: &[(Text, Token)],
         tooltipped: Tooltipped,
         negated: bool,
         value: T,
@@ -125,7 +127,7 @@ impl<T> MacroCache<T> {
     pub fn insert(
         &self,
         key: &Token,
-        args: &[(&'static str, Token)],
+        args: &[(Text, Token)],
         tooltipped: Tooltipped,
         negated: bool,
         value: T,
