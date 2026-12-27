@@ -15,6 +15,7 @@ pub use crate::report::{
 };
 pub use crate::token::{Loc, Token};
 pub use crate::unsaved::set_unsaved_files;
+pub use crate::variables::VariableTypes;
 
 mod vic3;
 

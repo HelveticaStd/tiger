@@ -11,6 +11,7 @@ use std::env::{current_exe, temp_dir};
 use std::ffi::OsStr;
 use std::fs;
 use std::io::{Write, stdout};
+use std::mem::take;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio, id};
 use std::time::Instant;
@@ -19,7 +20,7 @@ use anyhow::{Context, Result, bail, ensure};
 use clap::Parser;
 use serde_json::Value;
 use tiger_lib::{
-    Everything, ModMetadata, emit_reports, reset_for_reload, set_show_loaded_mods,
+    Everything, ModMetadata, VariableTypes, emit_reports, reset_for_reload, set_show_loaded_mods,
     set_show_vanilla, set_unsaved_files,
 };
 
@@ -54,7 +55,7 @@ type Reports = BTreeMap<String, usize>;
 fn main() -> Result<()> {
     let cli = Cli::parse();
     if cli.fresh {
-        stdout().write_all(&validate(&cli, &cli.modpath)?)?;
+        stdout().write_all(&validate(&cli, &cli.modpath, &mut VariableTypes::default())?)?;
         return Ok(());
     }
 
@@ -73,6 +74,7 @@ fn replay(cli: &Cli, root: &Path) -> Result<usize> {
     let mut editor = Editor::new(root, cli.seed)?;
     let mut failures = 0;
     let mut reloaded = Reports::new();
+    let mut variable_types = VariableTypes::default();
     for i in 0..=cli.edits {
         let description = if i == 0 { "no edits".to_owned() } else { editor.edit(&reloaded)? };
         let edited = editor.undo_on_disk()?;
@@ -81,7 +83,7 @@ fn replay(cli: &Cli, root: &Path) -> Result<usize> {
             (path.clone(), contents.trim_start_matches('\u{feff}').to_owned())
         }));
         let start = Instant::now();
-        reloaded = parse_reports(&validate(cli, root)?)?;
+        reloaded = parse_reports(&validate(cli, root, &mut variable_types)?)?;
         let elapsed = start.elapsed().as_millis();
         for (path, contents) in edited {
             fs::write(path, contents)?;
@@ -96,7 +98,8 @@ fn replay(cli: &Cli, root: &Path) -> Result<usize> {
 }
 
 /// Load and validate the mod in this process, and return the reports as JSON.
-fn validate(cli: &Cli, root: &Path) -> Result<Vec<u8>> {
+/// Start with `variable_types`, and replace them with the ones that were inferred.
+fn validate(cli: &Cli, root: &Path, variable_types: &mut VariableTypes) -> Result<Vec<u8>> {
     reset_for_reload();
     let replace_paths = ModMetadata::read(root)?.replace_paths();
     let workshop = cli.workshop.as_deref();
@@ -107,7 +110,9 @@ fn validate(cli: &Cli, root: &Path) -> Result<Vec<u8>> {
     set_show_vanilla(true);
     set_show_loaded_mods(true);
     everything.load_all();
+    everything.set_variable_types(take(variable_types));
     everything.validate_all();
+    *variable_types = everything.take_variable_types();
     everything.check_rivers();
     let mut output = Vec::new();
     emit_reports(&mut output, true, false, false);

@@ -54,7 +54,7 @@ use crate::report::{
 use crate::rivers::Rivers;
 use crate::scopes::Scopes;
 use crate::token::{Loc, Token};
-use crate::variables::{VarKind, Variables};
+use crate::variables::{VarKind, VariableTypes, Variables};
 use crate::vic3::data::{
     buy_packages::BuyPackage, history::History, provinces::Vic3Provinces,
     strategic_regions::StrategicRegion, terrain::TerrainMask,
@@ -472,6 +472,17 @@ impl Everything {
             take_reports();
         }
         restore_reports(earlier_reports);
+    }
+
+    /// Return the types of the script variables, for use with [`Self::set_variable_types`].
+    pub fn take_variable_types(&self) -> VariableTypes {
+        self.variables.take_types()
+    }
+
+    /// Start validation with variable types that were inferred from an earlier version of the mod.
+    /// This saves time if most of them are still right.
+    pub fn set_variable_types(&self, types: VariableTypes) {
+        self.variables.set_types(types);
     }
 
     /// Validate everything that was loaded. This can be done more than once.

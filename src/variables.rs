@@ -16,6 +16,7 @@
 //! they are tracked by the [`ScopeContext`](crate::context::ScopeContext) instead.
 
 use std::fmt::{Display, Formatter};
+use std::mem::take;
 use std::sync::{Mutex, RwLock};
 
 use crate::block::{BV, Block, Comparator, Eq::Single, Field};
@@ -160,50 +161,64 @@ pub enum VarValue {
 
 type VarKey = (VarKind, Text);
 
-/// A place where a variable is set.
+/// A place where a variable on one of the types in `owner` is set to, or used as, one of the types
+/// in `scopes`.
 #[derive(Debug, Clone, PartialEq)]
-struct SetInfo {
-    token: Token,
+struct Place<T> {
     owner: Scopes,
-    value: VarValue,
-    /// The resolved scope types of `value`.
     scopes: Scopes,
+    origin: T,
 }
 
-/// A place where the value of a variable is used as one of the types in `scopes`.
+/// The script that sets a variable.
 #[derive(Debug, Clone, PartialEq)]
-struct UseInfo {
+struct SetOrigin {
     token: Token,
-    owner: Scopes,
-    scopes: Scopes,
+    value: VarValue,
 }
 
 /// Everything known about the variables with a certain name, on all scope types.
-#[derive(Debug, Default)]
-struct VarInfo {
-    sets: Vec<SetInfo>,
-    uses: Vec<UseInfo>,
+#[derive(Debug, Clone, PartialEq)]
+struct VarInfo<S = SetOrigin, U = Token> {
+    sets: Vec<Place<S>>,
+    uses: Vec<Place<U>>,
     /// Is there a place that sets the variable, but that was not seen during validation?
     has_unseen_sets: bool,
 }
 
-impl VarInfo {
-    /// Do both have the same types in the same places?
-    ///
-    /// This ignores which macro calls the places were expanded from. Threads can validate the same
-    /// call at the same time, so which calls get recorded varies from run to run.
-    fn same_types(&self, other: &Self) -> bool {
-        fn sets(info: &VarInfo) -> TigerHashSet<(Loc, Scopes, Scopes)> {
-            info.sets.iter().map(|s| (unlinked(s.token.loc), s.owner, s.scopes)).collect()
-        }
-        fn uses(info: &VarInfo) -> TigerHashSet<(Loc, Scopes, Scopes)> {
-            info.uses.iter().map(|u| (unlinked(u.token.loc), u.owner, u.scopes)).collect()
-        }
-        self.has_unseen_sets == other.has_unseen_sets
-            && sets(self) == sets(other)
-            && uses(self) == uses(other)
+/// The part of [`VarInfo`] that determines the types of the variables.
+type VarTypes = VarInfo<(), ()>;
+
+impl<S, U> Default for VarInfo<S, U> {
+    fn default() -> Self {
+        Self { sets: Vec::new(), uses: Vec::new(), has_unseen_sets: false }
     }
 }
+
+impl VarInfo {
+    fn types(&self) -> VarTypes {
+        VarInfo {
+            sets: place_types(&self.sets),
+            uses: place_types(&self.uses),
+            has_unseen_sets: self.has_unseen_sets,
+        }
+    }
+}
+
+fn place_types<T>(places: &[Place<T>]) -> Vec<Place<()>> {
+    let mut types: Vec<_> = places
+        .iter()
+        .map(|place| Place { owner: place.owner, scopes: place.scopes, origin: () })
+        .collect();
+    types.sort_unstable_by_key(|place| (place.owner.bits(), place.scopes.bits()));
+    types.dedup();
+    types
+}
+
+/// The types of variables that were learned by validating a mod. They don't refer to the loaded
+/// files, so they can be used after reloading the mod.
+#[derive(Debug, Default)]
+pub struct VariableTypes(TigerHashMap<VarKey, VarTypes>);
 
 /// Two places in the script that treat a variable as different scope types.
 #[derive(Debug)]
@@ -224,12 +239,12 @@ pub struct Variables {
     /// Value types that were set in the config file. They apply regardless of the owner's scope type.
     overrides: TigerHashMap<VarKey, Scopes>,
     /// What was learned about the variables in the previous validation pass.
-    known: RwLock<TigerHashMap<VarKey, VarInfo>>,
+    known: RwLock<TigerHashMap<VarKey, VarTypes>>,
 
     /// The places that set a variable, as found during the current validation pass.
-    sets: Mutex<TigerHashMap<VarKey, Vec<SetInfo>>>,
+    sets: Mutex<TigerHashMap<VarKey, Vec<Place<SetOrigin>>>>,
     /// The places that use the value of a variable, as found during the current validation pass.
-    uses: Mutex<TigerHashMap<VarKey, Vec<UseInfo>>>,
+    uses: Mutex<TigerHashMap<VarKey, Vec<Place<Token>>>>,
     /// The scope types that variables were read from, as found during the current validation pass.
     read_from: Mutex<Vec<(VarKind, Token, Scopes)>>,
 
@@ -355,8 +370,9 @@ impl Variables {
     pub fn record_set(&self, var: &VarRef, name: &Token, value: VarValue) {
         // The scopes of a copied value are determined in `solve`.
         let scopes = if let VarValue::Known(scopes) = value { scopes } else { Scopes::empty() };
-        let info = SetInfo { token: name.clone(), owner: var.owner, value, scopes };
-        self.sets.lock().unwrap().entry(var.key()).or_default().push(info);
+        let origin = SetOrigin { token: name.clone(), value };
+        let place = Place { owner: var.owner, scopes, origin };
+        self.sets.lock().unwrap().entry(var.key()).or_default().push(place);
     }
 
     /// Record that the script reads variable `name` from a scope object of one of the types in `owner`.
@@ -376,46 +392,51 @@ impl Variables {
         self.set_scopes(&self.known.read().unwrap(), var)
     }
 
-    /// Record that the variable's value is used as one of the types in `scopes`, and warn if it
-    /// can't be one of those.
+    /// Record that the variable's value is used as one of the types in `scopes`.
     pub fn expect(&self, var: &VarRef, token: &Token, scopes: Scopes) {
         if is_unknown(scopes) {
             return;
         }
-        let info = UseInfo { token: token.clone(), owner: var.owner, scopes };
-        self.uses.lock().unwrap().entry(var.key()).or_default().push(info);
+        let place = Place { owner: var.owner, scopes, origin: token.clone() };
+        self.uses.lock().unwrap().entry(var.key()).or_default().push(place);
+    }
 
-        let (actual, example) = {
-            let known = self.known.read().unwrap();
-            let example = known.get(&var.key()).and_then(|info| {
-                info.sets
-                    .iter()
-                    .find(|set| set.owner.intersects(var.owner))
-                    .map(|s| s.token.clone())
-            });
-            (self.value_scopes(&known, var), example)
-        };
-        if !actual.intersects(scopes) {
-            let overridden = self.overrides.contains_key(&var.key());
-            let verb = if overridden { "configured" } else { "deduced" };
-            let msg = format!(
-                "{}{} was {verb} to be {actual} but scope seems to be {scopes}",
-                var.kind.prefix(),
-                var.name
-            );
-            let example = example.filter(|_| !overridden);
-            warn(ErrorKey::Scopes)
-                .weak()
-                .msg(msg)
-                .loc(token)
-                .opt_loc_msg(example, "set here")
-                .push();
+    /// Warn about variables that are used as something that they can't be.
+    fn report_wrong_uses(&self, solved: &TigerHashMap<VarKey, VarInfo>) {
+        let known = self.known.read().unwrap();
+        for (key, info) in solved {
+            for Place { owner, scopes, origin: token } in &info.uses {
+                let var = VarRef { kind: key.0, name: key.1.clone(), owner: *owner };
+                let actual = self.value_scopes(&known, &var);
+                if actual.intersects(*scopes) {
+                    continue;
+                }
+                let overridden = self.overrides.contains_key(key);
+                let verb = if overridden { "configured" } else { "deduced" };
+                let msg = format!(
+                    "{}{} was {verb} to be {actual} but scope seems to be {scopes}",
+                    var.kind.prefix(),
+                    var.name
+                );
+                let example = info.sets.iter().find(|set| set.owner.intersects(*owner));
+                let example = example.filter(|_| !overridden).map(|set| set.origin.token.clone());
+                warn(ErrorKey::Scopes)
+                    .weak()
+                    .msg(msg)
+                    .loc(token)
+                    .opt_loc_msg(example, "set here")
+                    .push();
+            }
         }
     }
 
     /// Return the types of the values that the variable is set to.
     /// Return `Scopes::all()` if that's not known.
-    fn set_scopes(&self, known: &TigerHashMap<VarKey, VarInfo>, var: &VarRef) -> Scopes {
+    fn set_scopes<S, U>(
+        &self,
+        known: &TigerHashMap<VarKey, VarInfo<S, U>>,
+        var: &VarRef,
+    ) -> Scopes {
         let key = var.key();
         if let Some(scopes) = self.overrides.get(&key) {
             return *scopes;
@@ -433,7 +454,11 @@ impl Variables {
 
     /// Like [`Self::set_scopes`], but if the types are not known then deduce them from how the
     /// variable is used.
-    fn value_scopes(&self, known: &TigerHashMap<VarKey, VarInfo>, var: &VarRef) -> Scopes {
+    fn value_scopes<S, U>(
+        &self,
+        known: &TigerHashMap<VarKey, VarInfo<S, U>>,
+        var: &VarRef,
+    ) -> Scopes {
         let scopes = self.set_scopes(known, var);
         if !is_unknown(scopes) || !var.is_owner_known() {
             return scopes;
@@ -458,9 +483,10 @@ impl Variables {
         for ((kind, name), sets) in self.sets.lock().unwrap().iter() {
             let mut sets = sets.clone();
             // The same script may have been validated more than once
-            sets.sort_by_key(|set| (set.token.loc, set.owner.bits(), set.scopes.bits()));
-            sets.dedup_by(|a, b| a.token.loc == b.token.loc && a == b);
-            let seen: TigerHashSet<Loc> = sets.iter().map(|set| unlinked(set.token.loc)).collect();
+            sets.sort_by_key(|set| (set.origin.token.loc, set.owner.bits(), set.scopes.bits()));
+            sets.dedup_by(|a, b| a.origin.token.loc == b.origin.token.loc && a == b);
+            let seen: TigerHashSet<Loc> =
+                sets.iter().map(|set| unlinked(set.origin.token.loc)).collect();
             let places = self.namespaces[kind.index()].get(name);
             let has_unseen_sets = places.is_some_and(|places| !places.is_subset(&seen));
             let info = VarInfo { sets, uses: Vec::new(), has_unseen_sets };
@@ -468,8 +494,8 @@ impl Variables {
         }
         for (key, uses) in self.uses.lock().unwrap().iter() {
             let mut uses = uses.clone();
-            uses.sort_by_key(|u| (u.token.loc, u.owner.bits(), u.scopes.bits()));
-            uses.dedup_by(|a, b| a.token.loc == b.token.loc && a == b);
+            uses.sort_by_key(|u| (u.origin.loc, u.owner.bits(), u.scopes.bits()));
+            uses.dedup_by(|a, b| a.origin.loc == b.origin.loc && a == b);
             known.entry(key.clone()).or_default().uses = uses;
         }
 
@@ -501,7 +527,7 @@ impl Variables {
         let mut updates = Vec::new();
         for (key, info) in &*known {
             for (i, set) in info.sets.iter().enumerate() {
-                if let VarValue::Copy(source) = &set.value {
+                if let VarValue::Copy(source) = &set.origin.value {
                     let scopes = f(known, set.scopes, source);
                     if scopes != set.scopes {
                         updates.push((key.clone(), i, scopes));
@@ -527,12 +553,26 @@ impl Variables {
     /// Finish a validation pass, and make what was learned available to the next one.
     /// Return true iff something new was learned.
     pub fn finish_pass(&self) -> bool {
-        let solved = self.solve();
+        // Copy the names, so that they don't keep the text of the files in memory.
+        let types = self
+            .solve()
+            .iter()
+            .map(|((kind, name), info)| ((*kind, name.to_string().into()), info.types()))
+            .collect();
         let mut known = self.known.write().unwrap();
-        let changed = known.len() != solved.len()
-            || solved.iter().any(|(key, info)| !known.get(key).is_some_and(|k| k.same_types(info)));
-        *known = solved;
+        let changed = *known != types;
+        *known = types;
         changed
+    }
+
+    /// Return what was learned in the latest validation pass.
+    pub fn take_types(&self) -> VariableTypes {
+        VariableTypes(take(&mut *self.known.write().unwrap()))
+    }
+
+    /// Use what was learned from an earlier version of the mod in the first validation pass.
+    pub fn set_types(&self, types: VariableTypes) {
+        *self.known.write().unwrap() = types.0;
     }
 
     /// Return the recorded reads from scope types that the variable is never set on, each with the
@@ -550,7 +590,7 @@ impl Variables {
             {
                 let owners = info.sets.iter().fold(Scopes::empty(), |acc, set| acc | set.owner);
                 if !owners.intersects(*from) {
-                    found.push((*kind, name.clone(), *from, owners, example.token.clone()));
+                    found.push((*kind, name.clone(), *from, owners, example.origin.token.clone()));
                 }
             }
         }
@@ -570,16 +610,16 @@ impl Variables {
                 continue;
             }
             let sets: Vec<_> =
-                info.sets.iter().map(|set| (&set.token, set.owner, set.scopes)).collect();
+                info.sets.iter().map(|set| (&set.origin.token, set.owner, set.scopes)).collect();
             let uses: Vec<_> = info
                 .uses
                 .iter()
-                // If the type is known then `expect` already checked the use.
+                // If the type is known then `report_wrong_uses` checks the use.
                 .filter(|u| {
                     let var = VarRef::new(kind, name.clone(), u.owner);
                     is_unknown(self.set_scopes(known, &var))
                 })
-                .map(|u| (&u.token, u.owner, u.scopes))
+                .map(|u| (&u.origin, u.owner, u.scopes))
                 .collect();
             for (is_set, places) in [(true, sets), (false, uses)] {
                 let places: Vec<_> = places
@@ -615,6 +655,7 @@ impl Variables {
     /// This must be done after everything else has been validated.
     pub fn report_problems(&self) {
         let known = self.solve();
+        self.report_wrong_uses(&known);
         for (kind, name, from, owners, example) in self.misplaced_reads(&known) {
             let msg = format!("{kind} `{name}` is never set on {from}");
             let info = format!("it is only set on {owners}");
