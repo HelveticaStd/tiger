@@ -347,7 +347,10 @@ impl Everything {
         self.load_all_normal_pdx_files();
 
         std::thread::scope(|s| {
+            // These take the longest, and the scan for variables below doesn't need them.
             s.spawn(|| self.fileset.handle(&mut self.localization, &self.parser));
+            s.spawn(|| self.fileset.handle(&mut self.gui, &self.parser));
+            s.spawn(|| self.fileset.handle(&mut self.provinces, &self.parser));
 
             scope(|s| {
                 s.spawn(|_| self.fileset.handle(&mut self.dds, &self.parser));
@@ -355,11 +358,9 @@ impl Everything {
                 s.spawn(|_| self.fileset.handle(&mut self.triggers, &self.parser));
                 s.spawn(|_| self.fileset.handle(&mut self.effects, &self.parser));
                 s.spawn(|_| self.fileset.handle(&mut self.assets, &self.parser));
-                s.spawn(|_| self.fileset.handle(&mut self.gui, &self.parser));
                 s.spawn(|_| self.fileset.handle(&mut self.on_actions, &self.parser));
                 s.spawn(|_| self.fileset.handle(&mut self.events, &self.parser));
                 s.spawn(|_| self.fileset.handle(&mut self.history, &self.parser));
-                s.spawn(|_| self.fileset.handle(&mut self.provinces, &self.parser));
                 s.spawn(|_| self.fileset.handle(&mut self.data_bindings, &self.parser));
                 s.spawn(|_| self.fileset.handle(&mut self.coas, &self.parser));
                 s.spawn(|_| self.fileset.handle(&mut self.scripted_lists, &self.parser));
