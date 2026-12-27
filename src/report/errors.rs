@@ -436,6 +436,16 @@ pub fn take_reports() -> TigerHashMap<LogReportMetadata, TigerHashSet<LogReportP
     take(&mut Errors::get_mut().storage)
 }
 
+/// Put back reports that were extracted with [`take_reports`], next to any newer ones.
+pub(crate) fn restore_reports(
+    reports: TigerHashMap<LogReportMetadata, TigerHashSet<LogReportPointers>>,
+) {
+    let storage = &mut Errors::get_mut().storage;
+    for (report, occurrences) in reports {
+        storage.entry(report).or_default().extend(occurrences);
+    }
+}
+
 pub fn store_source_file(fullpath: PathBuf, source: &'static str) {
     Errors::get_mut().store_source_file(fullpath, source);
 }

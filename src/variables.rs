@@ -8,8 +8,8 @@
 //! recorded here, together with the scope types of their values.
 //!
 //! The value of a variable may come from another variable, which may be validated later. That's why
-//! the script is first validated without emitting reports, until [`Variables::finish_pass`] finds
-//! nothing new about the types of the values. During each pass the known types don't change, so
+//! the script is validated repeatedly, until [`Variables::finish_pass`] finds nothing new about the
+//! types of the values. During each pass the known types don't change, so
 //! that the results don't depend on the order of validation.
 //!
 //! Local variables are not handled here. Their lifetime is limited to one script execution, so
@@ -486,13 +486,17 @@ impl Variables {
         !updates.is_empty()
     }
 
+    /// Forget what was recorded in the previous validation pass, but keep what was learned from it.
+    pub fn start_pass(&self) {
+        self.sets.lock().unwrap().clear();
+        self.uses.lock().unwrap().clear();
+        self.read_from.lock().unwrap().clear();
+    }
+
     /// Finish a validation pass, and make what was learned available to the next one.
     /// Return true iff something new was learned.
     pub fn finish_pass(&self) -> bool {
         let solved = self.solve();
-        self.sets.lock().unwrap().clear();
-        self.uses.lock().unwrap().clear();
-        self.read_from.lock().unwrap().clear();
         let mut known = self.known.write().unwrap();
         let changed = *known != solved;
         *known = solved;

@@ -47,7 +47,10 @@ use crate::parse::no_ideology::report_unused_no_ideology_annotations;
 use crate::pdxfile::PdxFile;
 use crate::report::err;
 use crate::report::warn;
-use crate::report::{ErrorKey, OutputStyle, Severity, report, set_muted, set_output_style};
+use crate::report::{
+    ErrorKey, OutputStyle, Severity, report, restore_reports, set_muted, set_output_style,
+    take_reports,
+};
 use crate::rivers::Rivers;
 use crate::scopes::Scopes;
 use crate::token::{Loc, Token};
@@ -450,27 +453,31 @@ impl Everything {
         self.warned_defines.write().unwrap().clear();
     }
 
-    /// Determine the scope types of the values of variables, by validating the script without
-    /// emitting reports. A type can depend on the types of other variables, so repeat this until
-    /// nothing new is learned.
-    fn infer_variable_scopes(&self) {
-        set_muted(true);
-        for _ in 0..MAX_INFERENCE_PASSES {
-            scope(|s| self.validate_script(s));
+    /// Validate everything that can contain script that sets variables, and determine the scope
+    /// types of the values of those variables.
+    ///
+    /// A type can depend on the types of other variables, so repeat this until nothing new is
+    /// learned. Only the reports from the last pass are kept, because the earlier ones were based on
+    /// incomplete information. The first pass starts with the types from the previous call, if any.
+    /// If those are still right then one pass is enough.
+    fn validate_script_and_infer(&self) {
+        let earlier_reports = take_reports();
+        for pass in 1..=MAX_INFERENCE_PASSES {
             self.clear_caches();
-            if !self.variables.finish_pass() {
+            self.variables.start_pass();
+            scope(|s| self.validate_script(s));
+            if !self.variables.finish_pass() || pass == MAX_INFERENCE_PASSES {
                 break;
             }
+            take_reports();
         }
-        set_muted(false);
+        restore_reports(earlier_reports);
     }
 
+    /// Validate everything that was loaded. This can be done more than once.
     pub fn validate_all(&self) {
-        self.infer_variable_scopes();
-        scope(|s| {
-            self.validate_script(s);
-            self.validate_non_script(s);
-        });
+        self.validate_script_and_infer();
+        scope(|s| self.validate_non_script(s));
         self.localization.validate_pass2(self);
         self.variables.report_problems();
     }
