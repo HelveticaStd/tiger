@@ -173,12 +173,30 @@ struct UseInfo {
 }
 
 /// Everything known about the variables with a certain name, on all scope types.
-#[derive(Debug, Default, PartialEq)]
+#[derive(Debug, Default)]
 struct VarInfo {
     sets: Vec<SetInfo>,
     uses: Vec<UseInfo>,
     /// Is there a place that sets the variable, but that was not seen during validation?
     has_unseen_sets: bool,
+}
+
+impl VarInfo {
+    /// Do both have the same types in the same places?
+    ///
+    /// This ignores which macro calls the places were expanded from. Threads can validate the same
+    /// call at the same time, so which calls get recorded varies from run to run.
+    fn same_types(&self, other: &Self) -> bool {
+        fn sets(info: &VarInfo) -> TigerHashSet<(Loc, Scopes, Scopes)> {
+            info.sets.iter().map(|s| (unlinked(s.token.loc), s.owner, s.scopes)).collect()
+        }
+        fn uses(info: &VarInfo) -> TigerHashSet<(Loc, Scopes, Scopes)> {
+            info.uses.iter().map(|u| (unlinked(u.token.loc), u.owner, u.scopes)).collect()
+        }
+        self.has_unseen_sets == other.has_unseen_sets
+            && sets(self) == sets(other)
+            && uses(self) == uses(other)
+    }
 }
 
 /// Two places in the script that treat a variable as different scope types.
@@ -498,7 +516,8 @@ impl Variables {
     pub fn finish_pass(&self) -> bool {
         let solved = self.solve();
         let mut known = self.known.write().unwrap();
-        let changed = *known != solved;
+        let changed = known.len() != solved.len()
+            || solved.iter().any(|(key, info)| !known.get(key).is_some_and(|k| k.same_types(info)));
         *known = solved;
         changed
     }
@@ -761,6 +780,27 @@ mod tests {
         set(&mut v, a, VarValue::Known(Scopes::State));
         assert!(v.finish_pass());
         assert_eq!(v.scopes(c), Scopes::State);
+    }
+
+    #[test]
+    fn repeated_pass_learns_nothing_new() {
+        let mut v = Variables::new();
+        let foo = var("foo", Scopes::Country);
+        let name = token("foo");
+        v.register(foo.kind, &name);
+        v.record_set(foo, &name, VarValue::Known(Scopes::State));
+        assert!(v.finish_pass());
+
+        // The same place, but also seen through a macro call
+        let link = crate::macros::MACRO_MAP.get_or_insert_loc(token("call").loc);
+        v.start_pass();
+        v.record_set(foo, &name, VarValue::Known(Scopes::State));
+        v.record_set(foo, &name.clone().linked(Some(link)), VarValue::Known(Scopes::State));
+        assert!(!v.finish_pass());
+
+        v.start_pass();
+        v.record_set(foo, &name, VarValue::Known(Scopes::Character));
+        assert!(v.finish_pass());
     }
 
     #[test]
