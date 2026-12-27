@@ -101,8 +101,6 @@ fn workspace_folders(params: &InitializeParams) -> Vec<PathBuf> {
 struct ModState {
     /// When to start the next check, if there were changes since the start of the latest one.
     due: Option<Instant>,
-    /// Use a new tiger process for the next check.
-    fresh: bool,
     /// The files that the editor currently has diagnostics for.
     published: BTreeSet<Uri>,
     /// The error from the latest check, to avoid showing the same one after every change.
@@ -199,8 +197,7 @@ impl Server<'_> {
                 if let Some(path) = uri_to_path(&params.text_document.uri)
                     && let Some(root) = self.mod_of(&path)
                 {
-                    self.schedule(root.clone(), Duration::ZERO);
-                    self.mods.entry(root).or_default().fresh = true;
+                    self.schedule(root, Duration::ZERO);
                 }
             }
             DidCloseTextDocument::METHOD => {
@@ -257,19 +254,17 @@ impl Server<'_> {
                 break;
             };
             state.due = None;
-            let fresh = std::mem::take(&mut state.fresh);
             let root = root.clone();
-            if let Err(error) = self.start_check(root.clone(), fresh) {
+            if let Err(error) = self.start_check(root.clone()) {
                 self.report_error(&root, format!("{error:#}"))?;
             }
         }
         Ok(())
     }
 
-    fn start_check(&mut self, root: PathBuf, fresh: bool) -> Result<()> {
-        let reusable = |worker: &Worker| !fresh && worker.root == root;
+    fn start_check(&mut self, root: PathBuf) -> Result<()> {
         let mut worker = match self.worker.take() {
-            Some(worker) if reusable(&worker) => worker,
+            Some(worker) if worker.root == root => worker,
             old => {
                 // Stop the old process first, to free its memory.
                 drop(old);
