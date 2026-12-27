@@ -70,6 +70,28 @@ cargo run --release -p vic3-tiger -- [OPTIONS] <MODPATH>
 cargo run --release -p vic3-tiger -- --no-color path/to/your/mod
 ```
 
+### Editor integration
+
+`tiger-lsp` is a language server that shows tiger's reports in your editor. It checks the mod when you open it and each time you save a file. Build it together with `vic3-tiger`:
+
+```
+cargo build --release -p vic3-tiger -p tiger-lsp
+```
+
+Then configure your editor to run `tiger-lsp` for the mod's files. For example, in Neovim 0.11 or later:
+
+```lua
+vim.filetype.add({ pattern = { [".*/common/.*%.txt"] = "pdxscript", [".*/events/.*%.txt"] = "pdxscript" } })
+vim.lsp.config("tiger", {
+  cmd = { "path/to/tiger-lsp" },
+  filetypes = { "pdxscript", "yaml" },
+  root_markers = { ".metadata" },
+  workspace_required = true,
+})
+vim.lsp.enable("tiger")
+```
+
+It uses the `vic3-tiger` in its own directory, or else the one in `PATH`. Use `--tiger <PATH>` to choose another. Put options for `vic3-tiger` after `--`, for example `tiger-lsp -- --game <GAME>`.
 ### GitHub Action
 
 User Bahmut has made a [GitHub Action](https://github.com/kaiser-chris/tiger-action-public) for Tiger.

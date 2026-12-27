@@ -1,6 +1,7 @@
 [workspace]
 members = [
     "vic3-tiger",
+    "tiger-lsp",
     "tiger-tables",
     "utils",
     ".",

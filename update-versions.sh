@@ -8,7 +8,7 @@ if [ -z "$VERSION" ]; then
     exit 2
 fi
 
-for toml in Cargo.toml {*-tiger,tiger-tables,utils}/Cargo.toml; do
+for toml in Cargo.toml {*-tiger,tiger-lsp,tiger-tables,utils}/Cargo.toml; do
     sed -i -e "s/^version = .*/version = \"$VERSION\"/" \
            -e 's/^\(tiger-.*, version = \)"[.0-9]*"/\1'"\"$VERSION\"/" \
            "$toml"

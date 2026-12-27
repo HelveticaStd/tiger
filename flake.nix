@@ -31,6 +31,7 @@
               ./build.rs
               ./src
               ./benches
+              ./tiger-lsp
               ./tiger-tables
               ./utils
               ./vic3-tiger
@@ -49,10 +50,14 @@
           cargoBuildFlags = [
             "-p"
             "vic3-tiger"
+            "-p"
+            "tiger-lsp"
           ];
           cargoTestFlags = [
             "-p"
             "vic3-tiger"
+            "-p"
+            "tiger-lsp"
           ];
 
           meta = {
