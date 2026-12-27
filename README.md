@@ -72,7 +72,7 @@ cargo run --release -p vic3-tiger -- --no-color path/to/your/mod
 
 ### Editor integration
 
-`tiger-lsp` is a language server that shows tiger's reports in your editor. It checks the mod when you open it and each time you save a file. Build it together with `vic3-tiger`:
+`tiger-lsp` is a language server that shows tiger's reports in your editor. It checks the mod when you open it, when you pause while typing, and each time you save a file. Build it together with `vic3-tiger`:
 
 ```
 cargo build --release -p vic3-tiger -p tiger-lsp
@@ -92,6 +92,9 @@ vim.lsp.enable("tiger")
 ```
 
 It uses the `vic3-tiger` in its own directory, or else the one in `PATH`. Use `--tiger <PATH>` to choose another. Put options for `vic3-tiger` after `--`, for example `tiger-lsp -- --game <GAME>`.
+
+Each check uses all CPU cores for about a second. Use `--save-only` to check only when you save a file.
+
 ### GitHub Action
 
 User Bahmut has made a [GitHub Action](https://github.com/kaiser-chris/tiger-action-public) for Tiger.

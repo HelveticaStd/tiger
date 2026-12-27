@@ -1,16 +1,24 @@
-//! Runs `vic3-tiger --json` in the background and reads its reports.
+//! Runs `vic3-tiger --serve` in the background and reads its reports.
 
+use std::collections::BTreeMap;
 use std::ffi::OsString;
-use std::io::{self, Read};
+use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, ChildStdin, Command, Stdio};
 use std::thread;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use crossbeam_channel::Sender;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
-/// One report in the output of `vic3-tiger --json`.
+/// A request to `vic3-tiger --serve`.
+#[derive(Debug, Serialize)]
+pub struct Request<'a> {
+    /// The contents of files with unsaved changes, by full path.
+    pub unsaved: BTreeMap<&'a str, &'a str>,
+}
+
+/// One report in the response from `vic3-tiger --serve`.
 #[derive(Debug, Deserialize)]
 pub struct Report {
     pub severity: Severity,
@@ -48,67 +56,107 @@ pub struct Location {
     pub tag: Option<String>,
 }
 
-/// Everything a tiger process has written.
+/// Something that a tiger process did.
 #[derive(Debug)]
-pub struct Output {
-    pub stdout: Vec<u8>,
-    pub stderr: String,
+pub struct Event {
+    /// The id of the [`Worker`].
+    pub worker: u64,
+    pub kind: EventKind,
 }
 
-/// A running tiger process. It is killed when dropped.
 #[derive(Debug)]
-pub struct Check {
+pub enum EventKind {
+    /// A line that was written to stderr.
+    Log(String),
+    /// The response to a request.
+    Response(Vec<u8>),
+    /// The process has stopped. Contains everything that it wrote to stderr.
+    Exited(String),
+}
+
+/// A running tiger process, which can check one mod repeatedly. It is killed when dropped.
+#[derive(Debug)]
+pub struct Worker {
+    pub id: u64,
     pub root: PathBuf,
+    /// The number of requests sent so far.
+    pub requests: usize,
     child: Child,
+    stdin: Option<ChildStdin>,
 }
 
-impl Check {
-    /// Start checking the mod in `root`. The output is sent to `done` when tiger has finished.
+impl Worker {
+    /// Start a process for the mod in `root`. What it does is sent to `events`.
     pub fn start(
+        id: u64,
         tiger: &Path,
         args: &[OsString],
         root: PathBuf,
-        done: Sender<Output>,
+        events: Sender<Event>,
     ) -> Result<Self> {
         let mut child = Command::new(tiger)
-            .arg("--json")
+            .arg("--serve")
             .args(args)
             .arg("--")
             .arg(&root)
-            // Stdin is the connection to the editor, so don't let tiger inherit it.
-            .stdin(Stdio::null())
+            .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
             .with_context(|| format!("could not run {}", tiger.display()))?;
 
+        let stdin = child.stdin.take();
         let stdout = child.stdout.take();
         let stderr = child.stderr.take();
+        // Sending only fails if the server is shutting down.
+        let send = move |kind| _ = events.send(Event { worker: id, kind });
         thread::spawn(move || {
             // Read both at the same time, so that tiger can't block on a full pipe.
-            let stderr = thread::spawn(move || read_all(stderr));
-            let stdout = read_all(stdout).unwrap_or_default();
-            let stderr = stderr.join().ok().and_then(Result::ok).unwrap_or_default();
-            let stderr = String::from_utf8_lossy(&stderr).into_owned();
-            // This only fails if the server is shutting down.
-            let _ = done.send(Output { stdout, stderr });
+            let send_log = send.clone();
+            let log = thread::spawn(move || {
+                let mut log = String::new();
+                for line in stderr.into_iter().flat_map(lines) {
+                    let line = String::from_utf8_lossy(&line);
+                    log.push_str(&line);
+                    if !line.trim().is_empty() {
+                        send_log(EventKind::Log(line.trim_end().to_owned()));
+                    }
+                }
+                log
+            });
+            for line in stdout.into_iter().flat_map(lines) {
+                // The last line is incomplete if the process was killed.
+                if line.ends_with(b"\n") {
+                    send(EventKind::Response(line));
+                }
+            }
+            send(EventKind::Exited(log.join().unwrap_or_default()));
         });
-        Ok(Self { root, child })
+        Ok(Self { id, root, requests: 0, child, stdin })
     }
 
-    /// Get the reports from the output of this check.
-    pub fn finish(mut self, output: &Output) -> Result<Vec<Report>> {
-        let status = self.child.wait()?;
-        if !status.success() {
-            let stderr = output.stderr.trim();
-            let message = stderr.find("Error: ").map_or(stderr, |i| &stderr[i + 7..]);
-            bail!("vic3-tiger failed ({status}): {message}");
+    /// Ask for a check. There must not be another one in progress.
+    pub fn request(&mut self, request: &Request) -> Result<()> {
+        self.requests += 1;
+        let mut line = serde_json::to_vec(request)?;
+        line.push(b'\n');
+        if let Some(stdin) = &mut self.stdin {
+            // This fails if the process has stopped. The reason comes with `EventKind::Exited`.
+            let _ = stdin.write_all(&line);
         }
-        serde_json::from_slice(&output.stdout).context("could not read the vic3-tiger reports")
+        Ok(())
+    }
+
+    /// Describe why the process stopped, given what it wrote to stderr.
+    pub fn failure(mut self, stderr: &str) -> String {
+        let status = self.child.wait().map_or_else(|e| e.to_string(), |status| status.to_string());
+        let stderr = stderr.trim();
+        let message = stderr.rfind("Error: ").map_or(stderr, |i| &stderr[i + 7..]);
+        format!("vic3-tiger failed ({status}): {message}")
     }
 }
 
-impl Drop for Check {
+impl Drop for Worker {
     fn drop(&mut self) {
         // Both are harmless if the process has already finished.
         let _ = self.child.kill();
@@ -116,10 +164,11 @@ impl Drop for Check {
     }
 }
 
-fn read_all<R: Read>(pipe: Option<R>) -> io::Result<Vec<u8>> {
-    let mut bytes = Vec::new();
-    if let Some(mut pipe) = pipe {
-        pipe.read_to_end(&mut bytes)?;
-    }
-    Ok(bytes)
+/// Iterate over the lines, including their newlines.
+fn lines<R: std::io::Read>(pipe: R) -> impl Iterator<Item = Vec<u8>> {
+    let mut reader = BufReader::new(pipe);
+    std::iter::from_fn(move || {
+        let mut line = Vec::new();
+        reader.read_until(b'\n', &mut line).ok().filter(|&n| n > 0).map(|_| line)
+    })
 }
