@@ -16,6 +16,8 @@ use serde::{Deserialize, Serialize};
 pub struct Request<'a> {
     /// The contents of files with unsaved changes, by full path.
     pub unsaved: BTreeMap<&'a str, &'a str>,
+    /// The full path of a file to check before the others, for a [`Response::Preview`].
+    pub first: Option<&'a Path>,
 }
 
 /// A request to `vic3-tiger --serve-syntax`. The response is a list of reports.
@@ -26,12 +28,17 @@ pub struct SyntaxRequest<'a> {
     pub contents: &'a str,
 }
 
-/// The response from `vic3-tiger --serve`, unless the check was canceled.
+/// A response from `vic3-tiger --serve`, unless the check was canceled.
 #[derive(Debug, Deserialize)]
-pub struct Response {
-    pub reports: Vec<Report>,
-    /// The scope types of the script blocks, by full path.
-    pub scopes: BTreeMap<PathBuf, Vec<ScopeHint>>,
+#[serde(untagged)]
+pub enum Response {
+    /// The reports from checking only the first file. The complete response comes after it.
+    Preview { preview: Vec<Report> },
+    Complete {
+        reports: Vec<Report>,
+        /// The scope types of the script blocks, by full path.
+        scopes: BTreeMap<PathBuf, Vec<ScopeHint>>,
+    },
 }
 
 /// The scope types of `this` in one block.

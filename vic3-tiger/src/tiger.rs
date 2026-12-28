@@ -192,6 +192,7 @@ pub fn run(current_version: &'static str, bin_name: &'static str) -> Result<()> 
     if args.no_color {
         disable_ansi_colors();
     }
+    load_files(&args, &mut everything);
     validate(&args, &mut everything);
 
     let any_printed = emit_reports(&mut output, args.json, args.consolidate, true);
@@ -226,8 +227,8 @@ fn load(args: &Cli) -> Result<Everything> {
     )
 }
 
-/// Load and validate the files.
-fn validate(args: &Cli, everything: &mut Everything) {
+/// Load the files.
+fn load_files(args: &Cli, everything: &mut Everything) {
     // The command line options override the config, so apply them after the config was loaded.
     if args.show_vanilla {
         set_show_vanilla(true);
@@ -237,6 +238,10 @@ fn validate(args: &Cli, everything: &mut Everything) {
     }
 
     everything.load_all();
+}
+
+/// Validate the files after they were loaded.
+fn validate(args: &Cli, everything: &mut Everything) {
     everything.validate_all();
     everything.check_rivers();
 
@@ -250,6 +255,8 @@ fn validate(args: &Cli, everything: &mut Everything) {
 struct Request {
     /// The contents of files with unsaved changes, by full path.
     unsaved: BTreeMap<PathBuf, String>,
+    /// The full path of a file to check before the others.
+    first: Option<PathBuf>,
 }
 
 /// A request to check the syntax of one file.
@@ -293,24 +300,39 @@ fn write_line(mut response: Vec<u8>) -> Result<()> {
 /// Its `reports` field has the array of reports, and `scopes` has the scope types of the script blocks
 /// for each file. A request cancels the check that is in progress, which then has `null` as its
 /// response. If a check fails then the process exits with an error.
+///
+/// If the request has a `first` file, then there can be another response before that one. Its `preview`
+/// field has the reports from checking only that file.
 fn serve(args: &Cli) -> Result<()> {
     set_keep_parsed_files(true);
-    let mut variable_types = VariableTypes::default();
+    let mut variable_types: Option<VariableTypes> = None;
     for request in read_requests() {
         start_check();
         reset_for_reload();
-        set_unsaved_files(request?.unsaved);
+        let request = request?;
+        set_unsaved_files(request.unsaved);
         let mut everything = load(args)?;
         everything.load_config_filtering_rules();
-        everything.set_variable_types(variable_types.clone());
+        // Without the types from an earlier check, a preview would have wrong reports.
+        let first = request.first.filter(|_| variable_types.is_some());
+        everything.set_variable_types(variable_types.clone().unwrap_or_default());
         everything.enable_scope_hints();
+        load_files(args, &mut everything);
+        if let Some(reports) = first.and_then(|path| everything.preview_file(&path))
+            && !is_canceled()
+        {
+            let mut response = br#"{"preview":"#.to_vec();
+            response.extend(reports);
+            response.push(b'}');
+            write_line(response)?;
+        }
         validate(args, &mut everything);
 
         let mut response = Vec::new();
         if is_canceled() {
             response.extend_from_slice(b"null");
         } else {
-            variable_types = everything.take_variable_types();
+            variable_types = Some(everything.take_variable_types());
             response.extend_from_slice(br#"{"reports":"#);
             emit_reports(&mut response, true, false, false);
             response.extend_from_slice(br#","scopes":"#);

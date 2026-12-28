@@ -15,6 +15,7 @@ use crate::parse::ParserMemory;
 use crate::pdxfile::PdxFile;
 use crate::report::{ErrorKey, err};
 use crate::scopes::Scopes;
+use crate::selection::Selection;
 use crate::text::Text;
 use crate::token::Token;
 use crate::tooltipped::Tooltipped;
@@ -82,8 +83,8 @@ impl ScriptedModifiers {
         self.scripted_modifiers.get(key)
     }
 
-    pub fn validate(&self, data: &Everything) {
-        for item in self.scripted_modifiers.values() {
+    pub fn validate(&self, data: &Everything, selection: Selection) {
+        for item in self.scripted_modifiers.values().filter(|item| selection.has(&item.key)) {
             item.validate(data);
         }
     }

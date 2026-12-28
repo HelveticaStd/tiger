@@ -72,7 +72,7 @@ cargo run --release -p vic3-tiger -- --no-color path/to/your/mod
 
 ### Editor integration
 
-`tiger-lsp` is a language server that shows tiger's reports in your editor. It checks the mod when you open it, when you pause while typing, and each time you save a file. Syntax errors in the open file are shown right away, without waiting for the rest of the mod. Build it together with `vic3-tiger`:
+`tiger-lsp` is a language server that shows tiger's reports in your editor. It checks the mod when you open it, when you pause while typing, and each time you save a file. Syntax errors in the open file are shown right away, without waiting for the rest of the mod. Its other problems come next, before those in other files. Build it together with `vic3-tiger`:
 
 ```
 cargo build --release -p vic3-tiger -p tiger-lsp

@@ -8,6 +8,7 @@ use crate::helpers::{TigerHashMap, dup_error};
 use crate::parse::ParserMemory;
 use crate::pdxfile::PdxFile;
 use crate::report::{ErrorKey, err};
+use crate::selection::Selection;
 use crate::token::Token;
 
 #[derive(Clone, Debug, Default)]
@@ -42,8 +43,8 @@ impl Defines {
         self.defines.values().map(|item| &item.name)
     }
 
-    pub fn validate(&self, data: &Everything) {
-        for item in self.defines.values() {
+    pub fn validate(&self, data: &Everything, selection: Selection) {
+        for item in self.defines.values().filter(|item| selection.has(&item.name)) {
             item.validate(data);
         }
     }

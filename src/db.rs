@@ -22,6 +22,7 @@ use crate::item::ItemExt;
 use crate::lowercase::Lowercase;
 use crate::parse::inject::{InjectAnnotation, take_inject_annotation};
 use crate::report::{ErrorKey, err, untidy, warn};
+use crate::selection::Selection;
 use crate::text::Text;
 use crate::token::Token;
 use crate::variables::Variables;
@@ -209,20 +210,23 @@ impl Db {
         }
     }
 
-    pub fn validate(&self, data: &Everything) {
+    pub fn validate(&self, data: &Everything, selection: Selection) {
         self.database.par_iter().for_each(|map| {
             map.par_iter().filter(|_| !is_canceled()).for_each(|(_, entry)| {
-                entry.kind.validate(&entry.key, &entry.block, data);
+                // `INJECT:` can add to an item from another file
+                if selection.has_part(&entry.key, &entry.block) {
+                    entry.kind.validate(&entry.key, &entry.block, data);
+                }
             });
         });
         self.flags.par_iter().for_each(|(map, fv)| {
             if let Some(fv) = fv {
-                map.par_iter().for_each(|flag| {
+                map.par_iter().filter(|flag| selection.has(*flag)).for_each(|flag| {
                     fv(flag, data);
                 });
             }
         });
-        self.anonymous.par_iter().for_each(|entry| {
+        self.anonymous.par_iter().filter(|entry| selection.has(&entry.key)).for_each(|entry| {
             entry.kind.validate(&entry.key, &entry.block, data);
         });
     }

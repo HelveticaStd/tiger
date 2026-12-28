@@ -12,6 +12,7 @@ use crate::parse::ParserMemory;
 use crate::pdxfile::{PdxEncoding, PdxFile};
 use crate::report::{ErrorKey, Severity, untidy, warn};
 use crate::scopes::Scopes;
+use crate::selection::Selection;
 use crate::text::Text;
 use crate::token::Token;
 use crate::tooltipped::Tooltipped;
@@ -96,11 +97,11 @@ impl Coas {
         self.templates.values().map(|item| &item.key)
     }
 
-    pub fn validate(&self, data: &Everything) {
-        for item in self.coas.values() {
+    pub fn validate(&self, data: &Everything, selection: Selection) {
+        for item in self.coas.values().filter(|item| selection.has(&item.key)) {
             item.validate(data);
         }
-        for item in self.templates.values() {
+        for item in self.templates.values().filter(|item| selection.has(&item.key)) {
             item.validate(data);
         }
     }

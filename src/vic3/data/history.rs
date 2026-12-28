@@ -11,6 +11,7 @@ use crate::parse::ParserMemory;
 use crate::pdxfile::PdxFile;
 use crate::report::{ErrorKey, err, warn};
 use crate::scopes::Scopes;
+use crate::selection::Selection;
 use crate::text::Text;
 use crate::token::Token;
 use crate::tooltipped::Tooltipped;
@@ -46,9 +47,12 @@ impl History {
         }
     }
 
-    pub fn validate(&self, data: &Everything) {
+    pub fn validate(&self, data: &Everything, selection: Selection) {
+        let is_selected = |item: &HistoryEffect| selection.has_part(&item.key, &item.block);
         for name in HISTORY_SEQUENCE {
-            if let Some(item) = self.history.get(*name) {
+            if let Some(item) = self.history.get(*name)
+                && is_selected(item)
+            {
                 item.validate(data);
             }
         }
@@ -56,7 +60,7 @@ impl History {
         // Validate the remaining ones even if we don't know about them.
         // They may be for a newer game version.
         for (name, item) in &self.history {
-            if HISTORY_SEQUENCE.contains(&name.as_str()) {
+            if HISTORY_SEQUENCE.contains(&name.as_str()) || !is_selected(item) {
                 continue;
             }
             if name.as_str() == "CONSCRIPTION" {

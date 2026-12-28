@@ -49,12 +49,13 @@ use crate::pdxfile::{self, PdxFile};
 use crate::report::err;
 use crate::report::warn;
 use crate::report::{
-    ErrorKey, OutputStyle, Severity, report, restore_reports, set_muted, set_output_style,
-    take_reports,
+    ErrorKey, OutputStyle, Severity, emit_reports, report, restore_reports, set_muted,
+    set_output_style, take_reports,
 };
 use crate::rivers::Rivers;
 use crate::scope_hints::{ScopeHint, ScopeHints};
 use crate::scopes::Scopes;
+use crate::selection::Selection;
 use crate::token::{Loc, Token};
 use crate::variables::{VarKind, VariableTypes, Variables};
 use crate::vic3::data::{
@@ -411,25 +412,25 @@ impl Everything {
     }
 
     /// Validate everything that can contain script that sets variables.
-    fn validate_script<'a>(&'a self, s: &Scope<'a>) {
-        s.spawn(|_| self.triggers.validate(self));
-        s.spawn(|_| self.effects.validate(self));
-        s.spawn(|_| self.on_actions.validate(self));
-        s.spawn(|_| self.events.validate(self));
-        s.spawn(|_| self.history.validate(self));
-        s.spawn(|_| self.coas.validate(self));
-        s.spawn(|_| self.scripted_lists.validate(self));
-        s.spawn(|_| self.scripted_modifiers.validate(self));
-        s.spawn(|_| self.script_values.validate(self));
-        s.spawn(|_| self.music.validate(self));
-        s.spawn(|_| self.database.validate(self));
+    fn validate_script<'a>(&'a self, s: &Scope<'a>, selection: Selection) {
+        s.spawn(move |_| self.triggers.validate(self, selection));
+        s.spawn(move |_| self.effects.validate(self, selection));
+        s.spawn(move |_| self.on_actions.validate(self, selection));
+        s.spawn(move |_| self.events.validate(self, selection));
+        s.spawn(move |_| self.history.validate(self, selection));
+        s.spawn(move |_| self.coas.validate(self, selection));
+        s.spawn(move |_| self.scripted_lists.validate(self, selection));
+        s.spawn(move |_| self.scripted_modifiers.validate(self, selection));
+        s.spawn(move |_| self.script_values.validate(self, selection));
+        s.spawn(move |_| self.music.validate(self, selection));
+        s.spawn(move |_| self.database.validate(self, selection));
     }
 
     fn validate_non_script<'a>(&'a self, s: &Scope<'a>) {
         s.spawn(|_| self.fileset.validate(self));
-        s.spawn(|_| self.defines.validate(self));
-        s.spawn(|_| self.assets.validate(self));
-        s.spawn(|_| self.gui.validate(self));
+        s.spawn(|_| self.defines.validate(self, Selection::All));
+        s.spawn(|_| self.assets.validate(self, Selection::All));
+        s.spawn(|_| self.gui.validate(self, Selection::All));
         s.spawn(|_| self.dds.validate());
         if std::env::var("TIGER_CHECK_MODIFS").is_ok() {
             for line in std::io::stdin().lines().map_while(Result::ok) {
@@ -450,7 +451,7 @@ impl Everything {
             }
         }
         s.spawn(|_| self.provinces.validate(self));
-        s.spawn(|_| self.data_bindings.validate(self));
+        s.spawn(|_| self.data_bindings.validate(self, Selection::All));
         s.spawn(|_| StrategicRegion::crosscheck(self));
         s.spawn(|_| BuyPackage::crosscheck(self));
     }
@@ -481,7 +482,7 @@ impl Everything {
         for pass in 1..=MAX_INFERENCE_PASSES {
             self.clear_caches();
             self.variables.start_pass();
-            scope(|s| self.validate_script(s));
+            scope(|s| self.validate_script(s, Selection::All));
             if is_canceled() {
                 break;
             }
@@ -514,6 +515,32 @@ impl Everything {
         self.variables.set_types(types);
     }
 
+    /// Validate only the items in the file at `fullpath`, and return the reports as JSON. They include
+    /// the ones from loading the mod. Returns `None` if there is no such file.
+    ///
+    /// This is much faster than [`Self::validate_all`], but it misses problems that depend on how
+    /// other files use the items. It has no effect on the results of `validate_all`.
+    pub fn preview_file(&self, fullpath: &Path) -> Option<Vec<u8>> {
+        if is_canceled() {
+            return None;
+        }
+        let selection = Selection::File(self.fileset.find_index(fullpath)?);
+        let earlier_reports = take_reports();
+        restore_reports(earlier_reports.clone());
+        scope(|s| {
+            self.validate_script(s, selection);
+            s.spawn(move |_| self.defines.validate(self, selection));
+            s.spawn(move |_| self.assets.validate(self, selection));
+            s.spawn(move |_| self.gui.validate(self, selection));
+            s.spawn(move |_| self.data_bindings.validate(self, selection));
+        });
+        self.localization.validate_pass2(self, selection);
+        let mut reports = Vec::new();
+        emit_reports(&mut reports, true, false, false);
+        restore_reports(earlier_reports);
+        Some(reports)
+    }
+
     /// Validate everything that was loaded. This can be done more than once.
     pub fn validate_all(&self) {
         // If loading was canceled then the databases are not usable
@@ -525,7 +552,7 @@ impl Everything {
             return;
         }
         scope(|s| self.validate_non_script(s));
-        self.localization.validate_pass2(self);
+        self.localization.validate_pass2(self, Selection::All);
         self.variables.report_problems();
     }
 

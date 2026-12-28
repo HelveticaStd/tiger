@@ -12,6 +12,7 @@ use crate::parse::ParserMemory;
 use crate::pdxfile::PdxFile;
 use crate::report::{ErrorKey, err};
 use crate::scopes::{Scopes, scope_iterator};
+use crate::selection::Selection;
 use crate::text::Text;
 use crate::token::{Loc, Token};
 use crate::tooltipped::Tooltipped;
@@ -71,8 +72,8 @@ impl ScriptedLists {
         self.lists.get(item.as_str()).and_then(|item| item.block.get_field_value("base"))
     }
 
-    pub fn validate(&self, data: &Everything) {
-        for item in self.lists.values() {
+    pub fn validate(&self, data: &Everything, selection: Selection) {
+        for item in self.lists.values().filter(|item| selection.has(&item.key)) {
             item.validate(data);
         }
     }

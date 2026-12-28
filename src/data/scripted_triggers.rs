@@ -16,6 +16,7 @@ use crate::parse::ParserMemory;
 use crate::pdxfile::PdxFile;
 use crate::report::{ErrorKey, err, warn};
 use crate::scopes::Scopes;
+use crate::selection::Selection;
 use crate::text::Text;
 use crate::token::Token;
 use crate::tooltipped::Tooltipped;
@@ -89,8 +90,8 @@ impl Triggers {
         self.triggers.get(key)
     }
 
-    pub fn validate(&self, data: &Everything) {
-        for item in self.triggers.values() {
+    pub fn validate(&self, data: &Everything, selection: Selection) {
+        for item in self.triggers.values().filter(|item| selection.has(&item.key)) {
             item.validate(data);
         }
     }

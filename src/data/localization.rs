@@ -35,6 +35,7 @@ use crate::parse::ParserMemory;
 use crate::parse::localization::{ValueParser, parse_loca};
 use crate::report::{ErrorKey, Severity, err, report, tips, warn};
 use crate::scopes::Scopes;
+use crate::selection::Selection;
 use crate::text::Text;
 use crate::token::Token;
 use crate::unsaved::read_to_string;
@@ -538,16 +539,19 @@ impl Localization {
     }
 
     // This is in pass2 to make sure all `validated` entries have been marked.
-    pub fn validate_pass2(&self, data: &Everything) {
+    pub fn validate_pass2(&self, data: &Everything, selection: Selection) {
         scope(|s| {
             for lang in self.iter_lang() {
                 let loca = &self.locas[lang];
-                // Check localization key collisions
-                s.spawn(move |_| self.check_collisions(lang));
+                if selection == Selection::All {
+                    s.spawn(move |_| self.check_collisions(lang));
+                }
 
                 // Collect and sort the entries before looping, to create more stable output
-                let mut unvalidated_entries: Vec<&LocaEntry> =
-                    loca.values().filter(|e| !e.validated.load(Relaxed)).collect();
+                let mut unvalidated_entries: Vec<&LocaEntry> = loca
+                    .values()
+                    .filter(|e| selection.has(&e.key) && !e.validated.load(Relaxed))
+                    .collect();
                 unvalidated_entries.sort_unstable();
                 unvalidated_entries.par_iter().filter(|_| !is_canceled()).for_each(|entry| {
                     // Technically we can now store true in entry.validated,

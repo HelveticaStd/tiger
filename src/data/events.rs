@@ -18,6 +18,7 @@ use crate::pathtable::PathTableIndex;
 use crate::pdxfile::PdxFile;
 use crate::report::{ErrorKey, err, warn};
 use crate::scopes::Scopes;
+use crate::selection::Selection;
 use crate::text::Text;
 use crate::token::Token;
 use crate::variables::Variables;
@@ -138,17 +139,19 @@ impl Events {
         self.iter_events().map(|item| &item.key)
     }
 
-    pub fn validate(&self, data: &Everything) {
-        for item in self.effects.values() {
+    pub fn validate(&self, data: &Everything, selection: Selection) {
+        for item in self.effects.values().filter(|item| selection.has(&item.key)) {
             item.validate(data);
         }
 
-        for item in self.triggers.values() {
+        for item in self.triggers.values().filter(|item| selection.has(&item.key)) {
             item.validate(data);
         }
 
         self.events.par_iter().flat_map(|(_, events)| events.par_iter()).for_each(|(_, item)| {
-            item.validate(data);
+            if selection.has(&item.key) {
+                item.validate(data);
+            }
         });
     }
 

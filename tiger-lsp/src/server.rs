@@ -122,6 +122,8 @@ fn workspace_folders(params: &InitializeParams) -> Vec<PathBuf> {
 struct ModState {
     /// When to start the next check, if there were changes since the start of the latest one.
     due: Option<Instant>,
+    /// The file that was opened, changed or saved last. It is checked before the others.
+    latest: Option<PathBuf>,
     /// The files that the editor currently has diagnostics for.
     published: BTreeSet<Uri>,
     /// The scope types from the latest check, by full path.
@@ -134,6 +136,8 @@ struct ModState {
 #[derive(Debug)]
 struct Running {
     root: PathBuf,
+    /// The open file that is checked before the others.
+    first: Option<PathBuf>,
     /// The versions of the open files when the check started.
     versions: BTreeMap<PathBuf, i32>,
 }
@@ -274,7 +278,9 @@ impl Server<'_> {
                 self.set_document(&path, document.version, document.text);
                 if let Some(root) = self.mod_of(&path) {
                     self.check_syntax(&root, &path);
-                    if !self.mods.contains_key(&root) {
+                    let is_new = !self.mods.contains_key(&root);
+                    self.mods.entry(root.clone()).or_default().latest = Some(path.clone());
+                    if is_new {
                         self.schedule(root, Duration::ZERO);
                     } else if self.documents.is_unsaved(&path) {
                         self.schedule(root, CHANGE_DELAY);
@@ -291,6 +297,7 @@ impl Server<'_> {
                     self.set_document(&path, params.text_document.version, change.text);
                     if let Some(root) = self.mod_of(&path) {
                         self.check_syntax(&root, &path);
+                        self.mods.entry(root.clone()).or_default().latest = Some(path);
                         self.schedule(root, CHANGE_DELAY);
                     }
                 }
@@ -300,6 +307,7 @@ impl Server<'_> {
                 if let Some(path) = uri_to_path(&params.text_document.uri)
                     && let Some(root) = self.mod_of(&path)
                 {
+                    self.mods.entry(root.clone()).or_default().latest = Some(path);
                     self.schedule(root, Duration::ZERO);
                 }
             }
@@ -396,12 +404,15 @@ impl Server<'_> {
                 )?
             }
         };
-        worker.request(&check::Request { unsaved: self.documents.unsaved() })?;
+        let latest = self.mods.get(&root).and_then(|state| state.latest.clone());
+        let first = latest.filter(|path| self.documents.version(path).is_some());
+        let unsaved = self.documents.unsaved();
+        worker.request(&check::Request { unsaved, first: first.as_deref() })?;
         self.worker = Some(worker);
         if !self.running.is_empty() {
             self.canceled += 1;
         }
-        self.running.push_back(Running { root, versions: self.documents.versions() });
+        self.running.push_back(Running { root, first, versions: self.documents.versions() });
         Ok(())
     }
 
@@ -473,15 +484,19 @@ impl Server<'_> {
             // Ignore what remains from processes that were replaced.
             _ if !is_current => (),
             EventKind::Response(response) => {
+                let response = serde_json::from_slice::<Option<check::Response>>(&response);
+                if let Ok(Some(check::Response::Preview { preview })) = response {
+                    return self.publish_preview(&preview);
+                }
                 if let Some(running) = self.running.pop_front() {
-                    match serde_json::from_slice::<Option<check::Response>>(&response) {
+                    match response {
                         // The check was canceled
-                        Ok(None) => (),
-                        Ok(Some(response)) => {
+                        Ok(None | Some(check::Response::Preview { .. })) => (),
+                        Ok(Some(check::Response::Complete { reports, scopes })) => {
                             self.canceled = 0;
-                            let files = from_reports(&response.reports, self.with_related);
+                            let files = from_reports(&reports, self.with_related);
                             self.publish(&running, files)?;
-                            self.update_scopes(&running.root, response.scopes)?;
+                            self.update_scopes(&running.root, scopes)?;
                         }
                         Err(error) => {
                             let message =
@@ -499,6 +514,23 @@ impl Server<'_> {
                 {
                     self.report_error(&running.root, worker.failure(&stderr))?;
                 }
+            }
+        }
+        Ok(())
+    }
+
+    /// Add the diagnostics for the first file of the oldest check, unless the file changed since then.
+    fn publish_preview(&mut self, reports: &[Report]) -> Result<()> {
+        if let Some(Running { root, first: Some(path), versions }) = self.running.front()
+            && let Some(version) = self.documents.version(path)
+            && versions.get(path) == Some(&version)
+            && let Some(uri) = path_to_uri(path)
+        {
+            let found = from_reports(reports, self.with_related).remove(&uri).unwrap_or_default();
+            if let Some(diagnostics) = self.documents.add_preview(path, found) {
+                self.mods.entry(root.clone()).or_default().published.insert(uri.clone());
+                let params = PublishDiagnosticsParams::new(uri, diagnostics, Some(version));
+                self.notify::<PublishDiagnostics>(params)?;
             }
         }
         Ok(())

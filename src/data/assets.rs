@@ -9,6 +9,7 @@ use crate::parse::ParserMemory;
 use crate::pdxfile::PdxFile;
 use crate::report::{Confidence, Severity};
 use crate::report::{ErrorKey, warn};
+use crate::selection::Selection;
 use crate::text::Text;
 use crate::token::Token;
 use crate::util::SmartJoin;
@@ -90,8 +91,8 @@ impl Assets {
         self.textures.get(key).map(|(entry, _)| entry)
     }
 
-    pub fn validate(&self, data: &Everything) {
-        for item in self.assets.values() {
+    pub fn validate(&self, data: &Everything, selection: Selection) {
+        for item in self.assets.values().filter(|item| selection.has(&item.key)) {
             item.validate(data);
         }
     }

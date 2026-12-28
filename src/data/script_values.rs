@@ -17,6 +17,7 @@ use crate::pdxfile::PdxFile;
 use crate::report::{ErrorKey, err, warn};
 use crate::scopes::Scopes;
 use crate::script_value::{validate_non_dynamic_script_value, validate_script_value};
+use crate::selection::Selection;
 use crate::text::Text;
 use crate::token::{Loc, Token};
 use crate::variables::Variables;
@@ -115,8 +116,8 @@ impl ScriptValues {
         self.script_values.values().map(|item| &item.key)
     }
 
-    pub fn validate(&self, data: &Everything) {
-        for item in self.script_values.values() {
+    pub fn validate(&self, data: &Everything, selection: Selection) {
+        for item in self.script_values.values().filter(|item| selection.has(&item.key)) {
             item.validate(data);
         }
     }

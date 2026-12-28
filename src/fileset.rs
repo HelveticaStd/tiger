@@ -460,6 +460,11 @@ impl Fileset {
         self.used.write().unwrap().insert(file.to_string());
     }
 
+    /// Return the path table index of the file, if it was loaded.
+    pub fn find_index(&self, fullpath: &Path) -> Option<PathTableIndex> {
+        self.ordered_files.iter().find(|entry| entry.fullpath == fullpath)?.idx
+    }
+
     pub fn exists(&self, key: &str) -> bool {
         let key = key.strip_prefix('/').unwrap_or(key);
         let filepath = PathBuf::from(key);

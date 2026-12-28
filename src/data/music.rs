@@ -12,6 +12,7 @@ use crate::parse::ParserMemory;
 use crate::pdxfile::PdxFile;
 use crate::report::{ErrorKey, Severity, report, warn};
 use crate::scopes::Scopes;
+use crate::selection::Selection;
 use crate::text::Text;
 use crate::token::Token;
 use crate::tooltipped::Tooltipped;
@@ -71,8 +72,8 @@ impl Musics {
         }
     }
 
-    pub fn validate(&self, data: &Everything) {
-        for item in self.musics.values() {
+    pub fn validate(&self, data: &Everything, selection: Selection) {
+        for item in self.musics.values().filter(|item| selection.has(&item.key)) {
             item.validate(data);
         }
     }

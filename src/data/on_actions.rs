@@ -14,6 +14,7 @@ use crate::on_action::on_action_scopecontext;
 use crate::parse::ParserMemory;
 use crate::pdxfile::PdxFile;
 use crate::scopes::Scopes;
+use crate::selection::Selection;
 use crate::text::Text;
 use crate::token::Token;
 use crate::tooltipped::Tooltipped;
@@ -67,9 +68,11 @@ impl OnActions {
         self.on_actions.values().map(|item| &item.actions[0].0)
     }
 
-    pub fn validate(&self, data: &Everything) {
+    pub fn validate(&self, data: &Everything, selection: Selection) {
         self.on_actions.par_iter().for_each(|(_, v)| {
-            v.validate(data);
+            if v.actions.iter().any(|(key, _)| selection.has(key)) {
+                v.validate(data);
+            }
         });
     }
 

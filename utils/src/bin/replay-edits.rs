@@ -59,7 +59,8 @@ type Reports = BTreeMap<String, usize>;
 fn main() -> Result<()> {
     let cli = Cli::parse();
     if cli.fresh {
-        stdout().write_all(&validate(&cli, &cli.modpath, &mut VariableTypes::default())?)?;
+        let (reports, _) = validate(&cli, &cli.modpath, &mut VariableTypes::default(), None)?;
+        stdout().write_all(&reports)?;
         return Ok(());
     }
 
@@ -88,13 +89,23 @@ fn replay(cli: &Cli, root: &Path) -> Result<usize> {
             (path.clone(), contents.trim_start_matches('\u{feff}').to_owned())
         }));
         let start = Instant::now();
-        reloaded = parse_reports(&validate(cli, root, &mut variable_types)?)?;
+        let latest = editor.latest.as_deref();
+        let (reports, preview) = validate(cli, root, &mut variable_types, latest)?;
         let elapsed = start.elapsed().as_millis();
+        reloaded = parse_reports(&reports)?;
         for (path, contents) in edited {
             fs::write(path, contents)?;
         }
         let count: usize = reloaded.values().sum();
         println!("{i}: {description}: {count} reports in {elapsed} ms");
+        if let Some(preview) = preview {
+            let preview = parse_reports(&preview)?;
+            let extra: Vec<_> = preview.keys().filter(|key| !reloaded.contains_key(*key)).collect();
+            println!("   preview: {} reports that are not in the full check", extra.len());
+            for report in extra.iter().take(MAX_SHOWN) {
+                println!("   {report}");
+            }
+        }
         if !compare(cli, root, &reloaded)? {
             failures += 1;
         }
@@ -104,7 +115,13 @@ fn replay(cli: &Cli, root: &Path) -> Result<usize> {
 
 /// Load and validate the mod in this process, and return the reports as JSON.
 /// Start with `variable_types`, and replace them with the ones that were inferred.
-fn validate(cli: &Cli, root: &Path, variable_types: &mut VariableTypes) -> Result<Vec<u8>> {
+/// Also return the reports from a preview of the file `latest`. It must not affect the others.
+fn validate(
+    cli: &Cli,
+    root: &Path,
+    variable_types: &mut VariableTypes,
+    latest: Option<&Path>,
+) -> Result<(Vec<u8>, Option<Vec<u8>>)> {
     reset_for_reload();
     let replace_paths = ModMetadata::read(root)?.replace_paths();
     let workshop = cli.workshop.as_deref();
@@ -116,12 +133,13 @@ fn validate(cli: &Cli, root: &Path, variable_types: &mut VariableTypes) -> Resul
     set_show_loaded_mods(true);
     everything.load_all();
     everything.set_variable_types(take(variable_types));
+    let preview = latest.and_then(|path| everything.preview_file(path));
     everything.validate_all();
     *variable_types = everything.take_variable_types();
     everything.check_rivers();
     let mut output = Vec::new();
     emit_reports(&mut output, true, false, false);
-    Ok(output)
+    Ok((output, preview))
 }
 
 /// Validate the mod in a new process.
@@ -226,6 +244,8 @@ struct Editor {
     files: Vec<Vec<PathBuf>>,
     /// The original contents of the files that were edited.
     originals: Vec<(PathBuf, String)>,
+    /// The file that was edited last.
+    latest: Option<PathBuf>,
     random: Random,
     /// Whether deleting a whole file is one of the possible edits.
     delete_files: bool,
@@ -249,6 +269,7 @@ impl Editor {
             root: root.to_owned(),
             files,
             originals: Vec::new(),
+            latest: None,
             random: Random(seed),
             delete_files,
         })
@@ -271,6 +292,7 @@ impl Editor {
             let index = self.random.below(self.originals.len());
             let (path, contents) = self.originals.swap_remove(index);
             fs::write(&path, contents)?;
+            self.latest = Some(path.clone());
             return Ok(format!("restore {}", self.display(&path)));
         }
         let reported = reported_lines(reports)?;
@@ -314,6 +336,7 @@ impl Editor {
             // End the file with a newline
             lines.push(String::new());
             fs::write(&path, lines.join("\n"))?;
+            self.latest = Some(path.clone());
             return Ok(format!("{action} {}:{}", self.display(&path), at + 1));
         }
     }

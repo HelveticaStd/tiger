@@ -19,6 +19,7 @@ use crate::lowercase::Lowercase;
 use crate::parse::ParserMemory;
 use crate::pdxfile::PdxFile;
 use crate::report::{ErrorKey, Severity, err, fatal, untidy, warn};
+use crate::selection::Selection;
 use crate::text::Text;
 use crate::token::Token;
 use crate::validator::Validator;
@@ -261,30 +262,36 @@ impl Gui {
         self.widget_names.iter()
     }
 
-    pub fn validate(&self, data: &Everything) {
+    pub fn validate(&self, data: &Everything, selection: Selection) {
         // Validation only reads `self` and `data`, and reports are sorted before output,
         // so the items can be validated in parallel.
         self.files
             .par_iter()
             .flat_map_iter(|(_, items)| items)
-            .filter(|_| !is_canceled())
+            .filter(|item| selection.has(&item.key) && !is_canceled())
             .for_each(|item| {
                 item.validate(data);
             });
-        self.templates.par_iter().for_each(|(_, item)| item.validate(data));
-        self.types.par_iter().for_each(|(_, item)| item.validate(data));
-        for item in self.layers.values() {
+        self.templates
+            .par_iter()
+            .filter(|(_, item)| selection.has(&item.key))
+            .for_each(|(_, item)| item.validate(data));
+        self.types
+            .par_iter()
+            .filter(|(_, item)| selection.has(&item.key))
+            .for_each(|(_, item)| item.validate(data));
+        for item in self.layers.values().filter(|item| selection.has(&item.key)) {
             item.validate(data);
         }
         for vec in self.texticons.values() {
-            for item in vec {
+            for item in vec.iter().filter(|item| selection.has(&item.key)) {
                 item.validate(data);
             }
         }
-        for item in self.textformats.values() {
+        for item in self.textformats.values().filter(|item| selection.has(&item.key)) {
             item.validate(data);
         }
-        for item in self.textformats_colorblind.values() {
+        for item in self.textformats_colorblind.values().filter(|item| selection.has(&item.key)) {
             item.validate(data);
         }
     }
