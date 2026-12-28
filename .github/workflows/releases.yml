@@ -45,13 +45,13 @@ jobs:
           test "${{ github.ref_name }}" = "${{ steps.version.outputs.version }}"
 
       - name: Build Vic3
-        run: cargo build --release -p vic3-tiger
+        run: cargo build --release -p vic3-tiger -p tiger-lsp
 
       - name: Create output dirs
         shell: bash
         run: |
           mkdir ${{ steps.version.outputs.vic3_pkgdir }}
-          cp -p README.md filter.md CONTRIBUTORS.md LICENSE vic3-tiger.conf target/release/vic3-tiger${{ matrix.extension }} target/release/vic3-tiger-auto${{ matrix.extension }} ${{ steps.version.outputs.vic3_pkgdir }}
+          cp -p README.md filter.md CONTRIBUTORS.md LICENSE vic3-tiger.conf target/release/vic3-tiger${{ matrix.extension }} target/release/vic3-tiger-auto${{ matrix.extension }} target/release/tiger-lsp${{ matrix.extension }} ${{ steps.version.outputs.vic3_pkgdir }}
 
       - name: Archive .zip vic3
         uses: vimtor/action-zip@v1

@@ -86,3 +86,6 @@ jobs:
 
       - name: Vic3 msrv
         run: cargo check -p vic3-tiger
+
+      - name: tiger-lsp msrv
+        run: cargo check -p tiger-lsp
