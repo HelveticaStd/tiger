@@ -164,21 +164,7 @@ impl Everything {
     ) -> Result<Self> {
         let mut fileset = Fileset::new(vanilla_dir, mod_root.map(Path::to_path_buf), replace_paths);
 
-        let config_file_name = "vic3-tiger.conf";
-
-        let config_file = config_filepath
-            .map(Path::to_path_buf)
-            .or_else(|| mod_root.map(|root| root.join(config_file_name)));
-
-        let config = match config_file {
-            Some(path) if path.is_file() => Self::read_config(config_file_name, &path)
-                .ok_or(FilesError::ConfigUnreadable { path })?,
-            path => {
-                let path = path.unwrap_or_else(|| PathBuf::from(config_file_name));
-                Block::new(Loc::for_file(path.clone(), FileKind::Mod, path))
-            }
-        };
-
+        let config = Self::load_config(config_filepath, mod_root)?;
         fileset.config(config.clone(), workshop_dir)?;
 
         fileset.scan_all()?;
@@ -239,6 +225,26 @@ impl Everything {
             history: History::default(),
             variables,
             scope_hints: ScopeHints::default(),
+        })
+    }
+
+    /// Read the given config file, or else the one in the mod. Return an empty config if there is none.
+    pub(crate) fn load_config(
+        config_filepath: Option<&Path>,
+        mod_root: Option<&Path>,
+    ) -> Result<Block> {
+        let config_file_name = "vic3-tiger.conf";
+        let config_file = config_filepath
+            .map(Path::to_path_buf)
+            .or_else(|| mod_root.map(|root| root.join(config_file_name)));
+
+        Ok(match config_file {
+            Some(path) if path.is_file() => Self::read_config(config_file_name, &path)
+                .ok_or(FilesError::ConfigUnreadable { path })?,
+            path => {
+                let path = path.unwrap_or_else(|| PathBuf::from(config_file_name));
+                Block::new(Loc::for_file(path.clone(), FileKind::Mod, path))
+            }
         })
     }
 
@@ -303,14 +309,9 @@ impl Everything {
         loader: &ItemLoader,
     ) -> Vec<(Token, Block)> {
         let path = PathBuf::from(loader.itype().path());
-        let recursive = loader.recursive();
-        let expect_count = path.components().count() + 1;
         let mut items = Vec::new();
         for mut block in fileset.filter_map_under(&path, |entry| {
-            // It's <= expect_count because some loader paths are files not directories
-            if (recursive || entry.path().components().count() <= expect_count)
-                && entry.filename().to_string_lossy().ends_with(loader.extension())
-            {
+            if loader.reads(entry) {
                 PdxFile::read_encoded(entry, loader.encoding(), parser)
             } else {
                 None

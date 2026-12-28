@@ -1,11 +1,14 @@
 //! Giant enum for all the [`Item`] types in the game.
 
+use std::path::Path;
+
 pub use tiger_tables::item::Item;
 
 use crate::block::Block;
 use crate::db::Db;
 #[cfg(doc)]
 use crate::everything::Everything;
+use crate::fileset::FileEntry;
 use crate::pdxfile::PdxEncoding;
 use crate::report::{Confidence, Severity};
 use crate::token::Token;
@@ -125,6 +128,16 @@ pub(crate) enum ItemLoader {
 inventory::collect!(ItemLoader);
 
 impl ItemLoader {
+    /// Is `entry` one of the files for this loader?
+    pub fn reads(&self, entry: &FileEntry) -> bool {
+        let path = Path::new(self.itype().path());
+        // It's <= because some loader paths are files not directories
+        let is_direct = entry.path().components().count() <= path.components().count() + 1;
+        entry.path().starts_with(path)
+            && (self.recursive() || is_direct)
+            && entry.filename().to_string_lossy().ends_with(self.extension())
+    }
+
     pub fn itype(&self) -> Item {
         match self {
             ItemLoader::Normal(itype, _) | ItemLoader::Full(itype, _, _, _, _, _) => *itype,

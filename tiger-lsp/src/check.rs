@@ -1,4 +1,4 @@
-//! Runs `vic3-tiger --serve` in the background and reads its reports.
+//! Runs `vic3-tiger` in the background and reads its reports.
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;
@@ -16,6 +16,14 @@ use serde::{Deserialize, Serialize};
 pub struct Request<'a> {
     /// The contents of files with unsaved changes, by full path.
     pub unsaved: BTreeMap<&'a str, &'a str>,
+}
+
+/// A request to `vic3-tiger --serve-syntax`. The response is a list of reports.
+#[derive(Debug, Serialize)]
+pub struct SyntaxRequest<'a> {
+    /// The full path of a file in the mod.
+    pub path: &'a Path,
+    pub contents: &'a str,
 }
 
 /// The response from `vic3-tiger --serve`, unless the check was canceled.
@@ -91,7 +99,7 @@ pub enum EventKind {
     Exited(String),
 }
 
-/// A running tiger process, which can check one mod repeatedly. It is killed when dropped.
+/// A running tiger process, which can check one mod or its files repeatedly. It is killed when dropped.
 #[derive(Debug)]
 pub struct Worker {
     pub id: u64,
@@ -102,15 +110,17 @@ pub struct Worker {
 
 impl Worker {
     /// Start a process for the mod in `root`. What it does is sent to `events`.
+    /// `mode` is the option for the kind of requests that it should accept.
     pub fn start(
         id: u64,
+        mode: &str,
         tiger: &Path,
         args: &[OsString],
         root: PathBuf,
         events: Sender<Event>,
     ) -> Result<Self> {
         let mut child = Command::new(tiger)
-            .arg("--serve")
+            .arg(mode)
             .args(args)
             .arg("--")
             .arg(&root)
@@ -150,8 +160,8 @@ impl Worker {
         Ok(Self { id, root, child, stdin })
     }
 
-    /// Ask for a check. This cancels the one in progress, which still gets a response.
-    pub fn request(&mut self, request: &Request) -> Result<()> {
+    /// Ask for a check. With `--serve`, this cancels the one in progress, which still gets a response.
+    pub fn request<R: Serialize>(&mut self, request: &R) -> Result<()> {
         let mut line = serde_json::to_vec(request)?;
         line.push(b'\n');
         if let Some(stdin) = &mut self.stdin {

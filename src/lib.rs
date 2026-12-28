@@ -16,6 +16,7 @@ pub use crate::report::{
     set_output_style, set_show_loaded_mods, set_show_vanilla, suppress_from_json, take_reports,
 };
 pub use crate::scope_hints::ScopeHint;
+pub use crate::syntax::check_syntax;
 pub use crate::token::{Loc, Token};
 pub use crate::unsaved::set_unsaved_files;
 pub use crate::variables::VariableTypes;
@@ -59,6 +60,7 @@ mod scope_hints;
 mod scopes;
 mod script_value;
 mod special_tokens;
+mod syntax;
 mod text;
 mod token;
 mod tooltipped;

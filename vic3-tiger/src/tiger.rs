@@ -9,7 +9,7 @@ use clap::{Parser, error::ErrorKind};
 use serde::Deserialize;
 use tiger_lib::ModMetadata;
 use tiger_lib::{
-    Everything, VariableTypes, announce_check, disable_ansi_colors, emit_reports,
+    Everything, VariableTypes, announce_check, check_syntax, disable_ansi_colors, emit_reports,
     get_version_from_launcher, is_canceled, reset_for_reload, set_keep_parsed_files,
     set_show_loaded_mods, set_show_vanilla, set_unsaved_files, start_check, suppress_from_json,
     validate_config_file,
@@ -62,6 +62,9 @@ struct Cli {
     /// Keep running, and check the mod each time a request is read from stdin. Used by tiger-lsp.
     #[clap(long, conflicts_with_all = ["vanilla", "consolidate"])]
     serve: bool,
+    /// Keep running, and check the syntax of one file each time a request is read from stdin. Used by tiger-lsp.
+    #[clap(long, conflicts_with_all = ["vanilla", "consolidate", "serve"])]
+    serve_syntax: bool,
 }
 
 /// Run the main tiger application.
@@ -162,6 +165,9 @@ pub fn run(current_version: &'static str, bin_name: &'static str) -> Result<()> 
     if args.serve {
         return serve(&args);
     }
+    if args.serve_syntax {
+        return serve_syntax(&args);
+    }
 
     let mut everything = load(&args)?;
 
@@ -246,6 +252,41 @@ struct Request {
     unsaved: BTreeMap<PathBuf, String>,
 }
 
+/// A request to check the syntax of one file.
+#[derive(Deserialize)]
+struct SyntaxRequest {
+    /// The full path of a file in the mod.
+    path: PathBuf,
+    contents: String,
+}
+
+/// Check the syntax of one file for every request, until stdin is closed.
+///
+/// Each request is a JSON object on one line. The response to it is the JSON array of reports, also
+/// on one line.
+fn serve_syntax(args: &Cli) -> Result<()> {
+    let modpath = args.modpath.as_deref().context("no mod to check")?;
+    for line in stdin().lines() {
+        let request: SyntaxRequest = serde_json::from_str(&line?).context("invalid request")?;
+        check_syntax(args.config.as_deref(), modpath, &request.path, request.contents)?;
+        let mut response = Vec::new();
+        emit_reports(&mut response, true, false, false);
+        write_line(response)?;
+    }
+    Ok(())
+}
+
+/// Write a JSON response as a single line.
+fn write_line(mut response: Vec<u8>) -> Result<()> {
+    // Newlines inside strings are escaped, so these are only there for formatting.
+    response.retain(|&c| c != b'\n');
+    response.push(b'\n');
+    let mut output = stdout().lock();
+    output.write_all(&response)?;
+    output.flush()?;
+    Ok(())
+}
+
 /// Check the mod once for every request, until stdin is closed.
 ///
 /// Each request is a JSON object on one line. The response to it is a JSON object, also on one line.
@@ -275,13 +316,8 @@ fn serve(args: &Cli) -> Result<()> {
             response.extend_from_slice(br#","scopes":"#);
             serde_json::to_writer(&mut response, &everything.scope_hints())?;
             response.push(b'}');
-            // Newlines inside strings are escaped, so these are only there for formatting.
-            response.retain(|&c| c != b'\n');
         }
-        response.push(b'\n');
-        let mut output = stdout().lock();
-        output.write_all(&response)?;
-        output.flush()?;
+        write_line(response)?;
         // This takes long enough to delay the next check.
         spawn(move || drop(everything));
     }

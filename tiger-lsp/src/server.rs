@@ -22,12 +22,12 @@ use lsp_types::{
     TextDocumentSyncKind, TextDocumentSyncOptions, TextDocumentSyncSaveOptions, Uri,
 };
 
-use crate::check::{self, Event, EventKind, ScopeHint, Worker};
+use crate::check::{self, Event, EventKind, Report, ScopeHint, Worker};
 use crate::diagnostics::from_reports;
 use crate::documents::Documents;
 use crate::hints::inlay_hints;
 use crate::mods::{containing_mod, find_mods};
-use crate::uri::uri_to_path;
+use crate::uri::{path_to_uri, uri_to_path};
 
 /// How long to wait for more changes before starting a check.
 const CHANGE_DELAY: Duration = Duration::from_millis(150);
@@ -98,6 +98,8 @@ pub fn run(connection: &Connection, config: Config) -> Result<()> {
         workers_started: 0,
         running: VecDeque::new(),
         canceled: 0,
+        syntax_worker: None,
+        syntax_running: VecDeque::new(),
         events: event_sender,
         hint_requests: Vec::new(),
         refreshes: 0,
@@ -136,6 +138,14 @@ struct Running {
     versions: BTreeMap<PathBuf, i32>,
 }
 
+/// A check of the syntax of one version of a file.
+#[derive(Debug)]
+struct SyntaxCheck {
+    root: PathBuf,
+    path: PathBuf,
+    version: i32,
+}
+
 struct Server<'a> {
     connection: &'a Connection,
     config: Config,
@@ -155,6 +165,10 @@ struct Server<'a> {
     running: VecDeque<Running>,
     /// The number of checks that were canceled since the latest results.
     canceled: usize,
+    /// The process that checks the syntax of open files, which doesn't have to wait for `worker`.
+    syntax_worker: Option<Worker>,
+    /// The files that `syntax_worker` hasn't responded to, oldest first.
+    syntax_running: VecDeque<SyntaxCheck>,
     events: Sender<Event>,
     /// The requests for inlay hints that are waiting for a check.
     hint_requests: Vec<HintRequest>,
@@ -259,6 +273,7 @@ impl Server<'_> {
                 let Some(path) = uri_to_path(&document.uri) else { return Ok(()) };
                 self.set_document(&path, document.version, document.text);
                 if let Some(root) = self.mod_of(&path) {
+                    self.check_syntax(&root, &path);
                     if !self.mods.contains_key(&root) {
                         self.schedule(root, Duration::ZERO);
                     } else if self.documents.is_unsaved(&path) {
@@ -275,6 +290,7 @@ impl Server<'_> {
                 {
                     self.set_document(&path, params.text_document.version, change.text);
                     if let Some(root) = self.mod_of(&path) {
+                        self.check_syntax(&root, &path);
                         self.schedule(root, CHANGE_DELAY);
                     }
                 }
@@ -372,6 +388,7 @@ impl Server<'_> {
                 self.workers_started += 1;
                 Worker::start(
                     self.workers_started,
+                    "--serve",
                     &self.config.tiger,
                     &self.config.tiger_args,
                     root.clone(),
@@ -388,7 +405,66 @@ impl Server<'_> {
         Ok(())
     }
 
+    /// Check the syntax of an open file right away. If this fails then the check of the mod will too,
+    /// so there's no need to report it.
+    fn check_syntax(&mut self, root: &Path, path: &Path) {
+        let Some(version) = self.documents.version(path) else { return };
+        let Some(contents) = self.documents.text(path) else { return };
+        if self.syntax_worker.as_ref().is_none_or(|worker| worker.root != root) {
+            self.workers_started += 1;
+            self.syntax_running.clear();
+            self.syntax_worker = Worker::start(
+                self.workers_started,
+                "--serve-syntax",
+                &self.config.tiger,
+                &self.config.tiger_args,
+                root.to_path_buf(),
+                self.events.clone(),
+            )
+            .ok();
+        }
+        if let Some(worker) = &mut self.syntax_worker
+            && worker.request(&check::SyntaxRequest { path, contents }).is_ok()
+        {
+            let (root, path) = (root.to_path_buf(), path.to_path_buf());
+            self.syntax_running.push_back(SyntaxCheck { root, path, version });
+        }
+    }
+
+    fn handle_syntax_event(&mut self, event: EventKind) -> Result<()> {
+        match event {
+            EventKind::Log(_) => (),
+            EventKind::Response(response) => {
+                let Some(SyntaxCheck { root, path, version }) = self.syntax_running.pop_front()
+                else {
+                    return Ok(());
+                };
+                // Another response will follow if the file has changed
+                if self.documents.version(&path) == Some(version)
+                    && let Ok(reports) = serde_json::from_slice::<Vec<Report>>(&response)
+                    && let Some(uri) = path_to_uri(&path)
+                {
+                    let mut files = from_reports(&reports, self.with_related);
+                    let syntax = files.remove(&uri).unwrap_or_default();
+                    if let Some(diagnostics) = self.documents.set_syntax(&path, syntax) {
+                        self.mods.entry(root).or_default().published.insert(uri.clone());
+                        let params = PublishDiagnosticsParams::new(uri, diagnostics, Some(version));
+                        self.notify::<PublishDiagnostics>(params)?;
+                    }
+                }
+            }
+            EventKind::Exited(_) => {
+                self.syntax_worker = None;
+                self.syntax_running.clear();
+            }
+        }
+        Ok(())
+    }
+
     fn handle_event(&mut self, event: Event) -> Result<()> {
+        if self.syntax_worker.as_ref().is_some_and(|worker| worker.id == event.worker) {
+            return self.handle_syntax_event(event.kind);
+        }
         let is_current = self.worker.as_ref().is_some_and(|worker| worker.id == event.worker);
         match event.kind {
             EventKind::Log(message) => {
@@ -454,6 +530,9 @@ impl Server<'_> {
                     published.remove(&uri);
                 }
                 continue;
+            }
+            if let Some(path) = &path {
+                self.documents.set_checked(path, &diagnostics);
             }
             self.notify::<PublishDiagnostics>(PublishDiagnosticsParams::new(
                 uri,

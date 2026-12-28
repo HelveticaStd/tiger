@@ -12,6 +12,7 @@ mod documents;
 mod hints;
 mod mods;
 mod server;
+mod shift;
 mod uri;
 
 use std::env::{consts::EXE_SUFFIX, current_exe};

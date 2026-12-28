@@ -4,11 +4,19 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use lsp_types::Diagnostic;
+
+use crate::shift::Change;
+
 #[derive(Debug)]
 struct Document {
     /// Increases with every change.
     version: i32,
     text: String,
+    /// The diagnostics that parsing the file gives.
+    syntax: Vec<Diagnostic>,
+    /// The diagnostics from the latest check of the mod that are not in `syntax`.
+    other: Vec<Diagnostic>,
 }
 
 /// The open files, by full path.
@@ -17,7 +25,37 @@ pub struct Documents(BTreeMap<PathBuf, Document>);
 
 impl Documents {
     pub fn set(&mut self, path: PathBuf, version: i32, text: String) {
-        self.0.insert(path, Document { version, text });
+        if let Some(document) = self.0.get_mut(&path) {
+            let change = Change::between(&document.text, &text);
+            change.apply(&mut document.syntax);
+            change.apply(&mut document.other);
+            document.version = version;
+            document.text = text;
+        } else {
+            let (syntax, other) = (Vec::new(), Vec::new());
+            self.0.insert(path, Document { version, text, syntax, other });
+        }
+    }
+
+    /// Store the diagnostics from a check of the mod, for the current version of the file.
+    pub fn set_checked(&mut self, path: &Path, diagnostics: &[Diagnostic]) {
+        if let Some(document) = self.0.get_mut(path) {
+            let is_other = |diagnostic: &&Diagnostic| !document.syntax.contains(diagnostic);
+            document.other = diagnostics.iter().filter(is_other).cloned().collect();
+        }
+    }
+
+    /// Store the diagnostics from parsing the current version of the file. If they are not the ones
+    /// that the editor already has, then return all diagnostics for the file.
+    pub fn set_syntax(&mut self, path: &Path, syntax: Vec<Diagnostic>) -> Option<Vec<Diagnostic>> {
+        let document = self.0.get_mut(path)?;
+        // The check of the mod can be done first
+        document.other.retain(|diagnostic| !syntax.contains(diagnostic));
+        if document.syntax == syntax {
+            return None;
+        }
+        document.syntax = syntax;
+        Some(document.syntax.iter().chain(&document.other).cloned().collect())
     }
 
     pub fn close(&mut self, path: &Path) {
