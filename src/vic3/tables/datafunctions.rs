@@ -52,6 +52,10 @@ pub static RETURNS_CONST_SET: LazyLock<TigerHashSet<(&'static str, Datatype)>> =
 pub static KEEPS_CONST_SET: LazyLock<TigerHashSet<(&'static str, Datatype)>> =
     LazyLock::new(|| KEEPS_CONST_VIC3.iter().copied().collect());
 
+/// See [`DEFINE_TYPES_VIC3`]
+pub static DEFINE_TYPES_MAP: LazyLock<TigerHashMap<&'static str, Datatype>> =
+    LazyLock::new(|| DEFINE_TYPES_VIC3.iter().copied().collect());
+
 /// See [`ITEM_TYPES_VIC3`]
 #[allow(clippy::type_complexity)]
 pub static ITEM_TYPES_MAP: LazyLock<TigerHashMap<(Datatype, &'static str), &'static [Datatype]>> =

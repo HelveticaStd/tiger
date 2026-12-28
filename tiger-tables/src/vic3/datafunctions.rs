@@ -23,6 +23,11 @@ pub const RETURNS_CONST_VIC3: &[(&str, Datatype)] = include!("include/data_retur
 /// The promotes that return a const object if they are used on one.
 pub const KEEPS_CONST_VIC3: &[(&str, Datatype)] = include!("include/data_keeps_const.rs");
 
+// These are tested in the game by `update-scripts/define_types_sync.py`. Defines without a clear type
+// are not included.
+/// The types that `GetDefine` returns, by the define's group and name.
+pub const DEFINE_TYPES_VIC3: &[(&str, Datatype)] = include!("include/data_define_types.rs");
+
 // These are inferred from the vanilla gui files by `munch-gui-contexts`.
 /// The types of the items in a datamodel, by the function that returns it and the type it's a
 /// function of. If there is more than one type, it's not known which is right.

@@ -22,7 +22,8 @@ previous files in `out/previous/`.
    game folder's own git repo. `--full` shows diffs of the schema-relevant files
    (`*.md`, defines, code on_actions, new directories).
 2. `./update-scripts/data_types.sh` — regenerate GUI datatype tables. Then run
-   `./update-scripts/constness_sync.py` to test in a headless game which of the functions work on
+   `./update-scripts/arg_types_sync.py` to fill in argument types from the symbols in the game binary,
+   and `./update-scripts/constness_sync.py` to test in a headless game which of the functions work on
    read-only objects.
 3. `./update-scripts/docs_compare.py` — compare triggers/effects/iterators/targets/on_actions/
    static modifiers in `docs/` with tiger's tables. Already-`Removed` entries, control keywords and
@@ -30,6 +31,8 @@ previous files in `out/previous/`.
    deliberate differences; look for NEW/GONE.
 4. `./update-scripts/defines_sync.py` — compare game + jomini defines with `defines.rs`;
    `--apply` adds/removes entries (guessed types are printed for review); run rustfmt afterwards.
+   Then run `./update-scripts/define_types_sync.py` to test in a headless game which datatype
+   `GetDefine` returns for each define.
 5. `./update-scripts/sounds_sync.py` — decode `Master Bank.strings.bank`, compare with `sounds.rs`;
    `--apply` adds/removes entries.
 6. Handle data-file changes found in step 1 (new fields, new folders → `Item` in

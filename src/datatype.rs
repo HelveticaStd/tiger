@@ -535,6 +535,10 @@ pub fn validate_datatypes(
             if data.defines.get_bv(&key).is_none() {
                 let msg = format!("{key} not defined in common/defines/");
                 err(ErrorKey::MissingItem).msg(msg).loc(token2).push();
+            } else if let Some(dtype) =
+                crate::vic3::tables::datafunctions::DEFINE_TYPES_MAP.get(key.as_str())
+            {
+                rtype = *dtype;
             }
         }
 
