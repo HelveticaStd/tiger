@@ -52,6 +52,14 @@ pub static RETURNS_CONST_SET: LazyLock<TigerHashSet<(&'static str, Datatype)>> =
 pub static KEEPS_CONST_SET: LazyLock<TigerHashSet<(&'static str, Datatype)>> =
     LazyLock::new(|| KEEPS_CONST_VIC3.iter().copied().collect());
 
+/// See [`CONST_ARGS_VIC3`]
+pub static CONST_ARGS_SET: LazyLock<TigerHashSet<(&'static str, Datatype, usize)>> =
+    LazyLock::new(|| CONST_ARGS_VIC3.iter().copied().collect());
+
+/// See [`MUTABLE_ARGS_VIC3`]
+pub static MUTABLE_ARGS_SET: LazyLock<TigerHashSet<(&'static str, Datatype, usize)>> =
+    LazyLock::new(|| MUTABLE_ARGS_VIC3.iter().copied().collect());
+
 /// See [`DEFINE_TYPES_VIC3`]
 pub static DEFINE_TYPES_MAP: LazyLock<TigerHashMap<&'static str, Datatype>> =
     LazyLock::new(|| DEFINE_TYPES_VIC3.iter().copied().collect());

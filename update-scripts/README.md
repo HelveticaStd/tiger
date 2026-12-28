@@ -22,7 +22,7 @@ previous files in `out/previous/`.
    game folder's own git repo. `--full` shows diffs of the schema-relevant files
    (`*.md`, defines, code on_actions, new directories).
 2. `./update-scripts/data_types.sh` — regenerate GUI datatype tables. Then run
-   `./update-scripts/arg_types_sync.py` to fill in argument types from the symbols in the game binary,
+   `./update-scripts/arg_types_sync.py` to fill in argument types and constness from the symbols in the game binary,
    and `./update-scripts/constness_sync.py` to test in a headless game which of the functions work on
    read-only objects.
 3. `./update-scripts/docs_compare.py` — compare triggers/effects/iterators/targets/on_actions/

@@ -23,6 +23,13 @@ pub const RETURNS_CONST_VIC3: &[(&str, Datatype)] = include!("include/data_retur
 /// The promotes that return a const object if they are used on one.
 pub const KEEPS_CONST_VIC3: &[(&str, Datatype)] = include!("include/data_keeps_const.rs");
 
+// These are extracted from the symbols in the game binary by `update-scripts/arg_types_sync.py`. The
+// number is the position of the argument, and the type is `Unknown` for global promotes and functions.
+/// The object arguments that must be const.
+pub const CONST_ARGS_VIC3: &[(&str, Datatype, usize)] = include!("include/data_const_args.rs");
+/// The object arguments that must be mutable.
+pub const MUTABLE_ARGS_VIC3: &[(&str, Datatype, usize)] = include!("include/data_mutable_args.rs");
+
 // These are tested in the game by `update-scripts/define_types_sync.py`. Defines without a clear type
 // are not included.
 /// The types that `GetDefine` returns, by the define's group and name.

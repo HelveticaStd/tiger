@@ -578,6 +578,11 @@ pub fn validate_datatypes(
                     continue;
                 }
                 validate_argument(&code.arguments[i], data, sc, dc, *arg, lang, format);
+                if let Arg::DType(dtype) = *arg
+                    && let CodeArg::Chain(chain) = &code.arguments[i]
+                {
+                    validate_argument_constness(&code.name, curtype, i, dtype, chain, data);
+                }
             }
         }
 
@@ -699,6 +704,86 @@ fn validate_constness(
             .filter(|alt| !RETURNS_CONST_SET.contains(&(alt.as_str(), ltype)));
         ConstSource { name: name.clone(), mutable_version }
     })
+}
+
+/// Check that the argument `chain` is const or mutable, whichever the promote or function `name` needs.
+/// * `ltype` is the type that `name` is used on, or `Unknown` if it is first in its chain.
+/// * `argnr` is the position of the argument, counting from 0.
+/// * `expect_type` is the type that the argument should have. Other types are reported elsewhere.
+fn validate_argument_constness(
+    name: &Token,
+    ltype: Datatype,
+    argnr: usize,
+    expect_type: Datatype,
+    chain: &CodeChain,
+    data: &Everything,
+) {
+    use crate::vic3::tables::datafunctions::{CONST_ARGS_SET, MUTABLE_ARGS_SET, RETURNS_CONST_SET};
+
+    let key = (name.as_str(), ltype, argnr);
+    let needs_const = CONST_ARGS_SET.contains(&key);
+    if !needs_const && !MUTABLE_ARGS_SET.contains(&key) {
+        return;
+    }
+
+    let codes = substitute_bindings(chain, data);
+    let Some((last, rest)) = codes.split_last() else { return };
+    let owner = promotes_type(rest, data);
+    let result_type = |name: &str| {
+        if rest.is_empty() {
+            lookup_global_function(name).map(|(_, rtype)| rtype)
+        } else if let LookupResult::Found(_, rtype) = lookup_function(name, owner) {
+            Some(rtype)
+        } else {
+            None
+        }
+    };
+    if !rest.is_empty() && owner == Datatype::Unknown
+        || result_type(last.name.as_str()) != Some(expect_type)
+    {
+        return;
+    }
+
+    let returns_const = |name: &str| RETURNS_CONST_SET.contains(&(name, owner));
+    let last_name = last.name.as_str();
+    let is_const = if last_name == "Self" || returns_const(last_name) {
+        true
+    } else if last_name.starts_with("Access") {
+        false
+    } else {
+        // It's not known.
+        return;
+    };
+    if is_const == needs_const {
+        return;
+    }
+
+    let alternative = if last_name == "Self" {
+        // `AccessSelf` does not work on a const object.
+        let owner_is_const = rest.split_last().is_none_or(|(code, rest)| {
+            RETURNS_CONST_SET.contains(&(code.name.as_str(), promotes_type(rest, data)))
+        });
+        (!owner_is_const).then(|| "AccessSelf".to_owned())
+    } else if last_name == "AccessSelf" {
+        Some("Self".to_owned())
+    } else if is_const {
+        last_name
+            .strip_prefix("Get")
+            .map(|rest| format!("Access{rest}"))
+            .filter(|alt| result_type(alt) == Some(expect_type) && !returns_const(alt))
+    } else {
+        last_name
+            .strip_prefix("Access")
+            .map(|rest| format!("Get{rest}"))
+            .filter(|alt| result_type(alt) == Some(expect_type) && returns_const(alt))
+    };
+    let msg = if needs_const {
+        format!("{name} needs a read-only {expect_type}, but {last_name} returns a modifiable one")
+    } else {
+        format!("{name} needs a modifiable {expect_type}, but {last_name} returns a read-only one")
+    };
+    let info = alternative.map_or_else(String::new, |alt| format!("use {alt} instead"));
+    warn(ErrorKey::Datafunctions).msg(msg).info(info).loc(&last.name).push();
 }
 
 /// Return the codes in `chain`, with the data binding macros substituted.

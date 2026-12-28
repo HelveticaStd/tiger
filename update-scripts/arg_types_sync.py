@@ -9,6 +9,9 @@ needs `nm` from binutils, and does not start the game.
 
 Only arguments of type Unknown are changed. They are left alone if there is no symbol, if overloads
 disagree, or if the C++ type does not match a datatype.
+
+The symbols also show which arguments must be read-only (const) objects and which must be mutable. The
+game accepts only the right kind. These are written to data_const_args.rs and data_mutable_args.rs.
 """
 
 import os
@@ -103,12 +106,16 @@ class Resolver:
                 return None
         return name if name in self.datatypes else None
 
-    def arguments(self, owner, name, count):
-        """Return a list of datatypes, with None for the ones that can't be determined."""
+    def overloads(self, owner, name, count):
+        """Return the parameter lists of the C++ functions that have the right number of parameters."""
         classes = [f"CData{owner}", f"C{owner}", owner] if owner else [""]
         cls = next((c for c in classes if c in self.classes), None)
         overloads = [split_params(p) for p in self.symbols.get((cls, name), ())]
-        overloads = [params for params in overloads if len(params) == count]
+        return [params for params in overloads if len(params) == count]
+
+    def arguments(self, owner, name, count):
+        """Return a list of datatypes, with None for the ones that can't be determined."""
+        overloads = self.overloads(owner, name, count)
         if not overloads:
             return [None] * count
         result = []
@@ -116,6 +123,18 @@ class Resolver:
             types = {self.datatype(p) for p in params}
             result.append(types.pop() if len(types) == 1 else None)
         return result
+
+    def constness(self, owner, name, args):
+        """Yield (argument number, "const" or "mutable") for the object arguments where it is known."""
+        for n, params in enumerate(zip(*self.overloads(owner, name, len(args)))):
+            # If the C++ type is not the datatype's own class, the game converts the argument, and
+            # then the symbol does not show what the script must supply.
+            if any(f"DType(Vic3({self.datatype(p)}))" != args[n] for p in params):
+                continue
+            if all(p.strip().endswith("*") for p in params):
+                kinds = {"const" if re.search(r"\bconst\s*\*$", p.strip()) else "mutable" for p in params}
+                if len(kinds) == 1:
+                    yield n, kinds.pop()
 
 
 def main():
@@ -125,6 +144,7 @@ def main():
     generic = set(re.findall(r'^    "(\w+)",$', GENERIC.read_text(), re.M))
     resolver = Resolver(load_symbols(), datatypes)
     count = Counter()
+    constness = {"const": [], "mutable": []}
 
     for table, lines in tables.items():
         for i, line in enumerate(lines):
@@ -143,7 +163,13 @@ def main():
                     if arg != wrapped:
                         print(f"{m[3] or 'global'} {m[2]} argument {n}: {arg}, symbol {wrapped}")
             lines[i] = m[1] + ", ".join(args) + m[5]
+            for n, kind in resolver.constness(bare(m[3] or ""), m[2], args):
+                constness[kind].append(f'    ("{m[2]}", {m[3] or "Unknown"}, {n}),\n')
         (INCLUDE / table).write_text("\n".join(lines) + "\n")
+    for kind, entries in constness.items():
+        entries = sorted(set(entries))
+        (INCLUDE / f"data_{kind}_args.rs").write_text("&[\n" + "".join(entries) + "]\n")
+        count[f"must be {kind}"] = len(entries)
     for what, n in sorted(count.items()):
         print(f"{what}: {n}")
 
