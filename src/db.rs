@@ -12,6 +12,7 @@ use rayon::prelude::*;
 use strum::EnumCount;
 
 use crate::block::Block;
+use crate::cancel::is_canceled;
 use crate::context::ScopeContext;
 use crate::dead_code::{CodeGraph, REFERENCED_DB_ITEMS};
 use crate::everything::Everything;
@@ -210,7 +211,7 @@ impl Db {
 
     pub fn validate(&self, data: &Everything) {
         self.database.par_iter().for_each(|map| {
-            map.par_iter().for_each(|(_, entry)| {
+            map.par_iter().filter(|_| !is_canceled()).for_each(|(_, entry)| {
                 entry.kind.validate(&entry.key, &entry.block, data);
             });
         });

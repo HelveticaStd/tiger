@@ -18,7 +18,7 @@ pub struct Request<'a> {
     pub unsaved: BTreeMap<&'a str, &'a str>,
 }
 
-/// The response from `vic3-tiger --serve`.
+/// The response from `vic3-tiger --serve`, unless the check was canceled.
 #[derive(Debug, Deserialize)]
 pub struct Response {
     pub reports: Vec<Report>,
@@ -150,7 +150,7 @@ impl Worker {
         Ok(Self { id, root, child, stdin })
     }
 
-    /// Ask for a check. There must not be another one in progress.
+    /// Ask for a check. This cancels the one in progress, which still gets a response.
     pub fn request(&mut self, request: &Request) -> Result<()> {
         let mut line = serde_json::to_vec(request)?;
         line.push(b'\n');

@@ -7,6 +7,7 @@ use std::sync::{Arc, RwLock};
 use rayon::iter::{IntoParallelRefIterator, ParallelIterator};
 
 use crate::block::{BV, Block, BlockItem, Field};
+use crate::cancel::is_canceled;
 use crate::datacontext::DataContext;
 use crate::dead_code::CodeGraph;
 use crate::everything::Everything;
@@ -263,9 +264,13 @@ impl Gui {
     pub fn validate(&self, data: &Everything) {
         // Validation only reads `self` and `data`, and reports are sorted before output,
         // so the items can be validated in parallel.
-        self.files.par_iter().flat_map_iter(|(_, items)| items).for_each(|item| {
-            item.validate(data);
-        });
+        self.files
+            .par_iter()
+            .flat_map_iter(|(_, items)| items)
+            .filter(|_| !is_canceled())
+            .for_each(|item| {
+                item.validate(data);
+            });
         self.templates.par_iter().for_each(|(_, item)| item.validate(data));
         self.types.par_iter().for_each(|(_, item)| item.validate(data));
         for item in self.layers.values() {

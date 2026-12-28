@@ -20,6 +20,7 @@ use std::mem::take;
 use std::sync::{Mutex, RwLock};
 
 use crate::block::{BV, Block, Comparator, Eq::Single, Field};
+use crate::cancel::is_canceled;
 use crate::helpers::{TigerHashMap, TigerHashSet};
 use crate::parse::pdxfile::PdxfileMemory;
 use crate::report::{ErrorKey, warn};
@@ -217,7 +218,7 @@ fn place_types<T>(places: &[Place<T>]) -> Vec<Place<()>> {
 
 /// The types of variables that were learned by validating a mod. They don't refer to the loaded
 /// files, so they can be used after reloading the mod.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct VariableTypes(TigerHashMap<VarKey, VarTypes>);
 
 /// Two places in the script that treat a variable as different scope types.
@@ -332,7 +333,9 @@ impl Variables {
     /// Expand and scan the calls to macro effects that were found by [`Self::scan`], including
     /// the calls found inside those expansions.
     pub fn scan_macro_calls(&mut self, memory: &PdxfileMemory) {
-        while let Some((key, args)) = self.pending_calls.pop() {
+        while let Some((key, args)) = self.pending_calls.pop()
+            && !is_canceled()
+        {
             let values = args.iter().map(|(_, arg)| arg.text().clone()).collect();
             let signature = (key.text().clone(), values);
             if !self.seen_calls.insert(signature) {

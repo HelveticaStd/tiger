@@ -4,6 +4,7 @@ use std::ops::{Bound, RangeBounds};
 use std::str::FromStr;
 
 use crate::block::{BV, Block, BlockItem, Comparator, Eq::*, Field};
+use crate::cancel::is_canceled;
 use crate::context::ScopeContext;
 use crate::date::Date;
 use crate::effect::validate_effect_internal;
@@ -1644,6 +1645,9 @@ impl<'a> Validator<'a> {
         self.accepted_block_fields = true;
         self.accepted_value_fields = true;
         for Field(key, cmp, bv) in self.block.iter_fields() {
+            if is_canceled() {
+                break;
+            }
             if !self.known_fields.contains(&key.as_str()) {
                 self.expect_eq_qeq(key, *cmp);
                 f(key, *cmp, bv);

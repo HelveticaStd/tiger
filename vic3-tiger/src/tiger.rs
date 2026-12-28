@@ -1,5 +1,7 @@
 use std::collections::BTreeMap;
 use std::io::{BufWriter, Write, stdin, stdout};
+use std::sync::mpsc::{Receiver, channel};
+use std::thread::spawn;
 use std::{mem::forget, path::PathBuf};
 
 use anyhow::{Context, Result, bail};
@@ -7,9 +9,10 @@ use clap::{Parser, error::ErrorKind};
 use serde::Deserialize;
 use tiger_lib::ModMetadata;
 use tiger_lib::{
-    Everything, VariableTypes, disable_ansi_colors, emit_reports, get_version_from_launcher,
-    reset_for_reload, set_keep_parsed_files, set_show_loaded_mods, set_show_vanilla,
-    set_unsaved_files, suppress_from_json, validate_config_file,
+    Everything, VariableTypes, announce_check, disable_ansi_colors, emit_reports,
+    get_version_from_launcher, is_canceled, reset_for_reload, set_keep_parsed_files,
+    set_show_loaded_mods, set_show_vanilla, set_unsaved_files, start_check, suppress_from_json,
+    validate_config_file,
 };
 
 use crate::gamedir::{find_game_directory_steam, find_workshop_directory_steam};
@@ -247,32 +250,57 @@ struct Request {
 ///
 /// Each request is a JSON object on one line. The response to it is a JSON object, also on one line.
 /// Its `reports` field has the array of reports, and `scopes` has the scope types of the script blocks
-/// for each file. If a check fails then the process exits with an error.
+/// for each file. A request cancels the check that is in progress, which then has `null` as its
+/// response. If a check fails then the process exits with an error.
 fn serve(args: &Cli) -> Result<()> {
     set_keep_parsed_files(true);
     let mut variable_types = VariableTypes::default();
-    for line in stdin().lines() {
-        let request: Request = serde_json::from_str(&line?).context("invalid request")?;
+    for request in read_requests() {
+        start_check();
         reset_for_reload();
-        set_unsaved_files(request.unsaved);
+        set_unsaved_files(request?.unsaved);
         let mut everything = load(args)?;
         everything.load_config_filtering_rules();
-        everything.set_variable_types(variable_types);
+        everything.set_variable_types(variable_types.clone());
         everything.enable_scope_hints();
         validate(args, &mut everything);
-        variable_types = everything.take_variable_types();
 
-        let mut response = br#"{"reports":"#.to_vec();
-        emit_reports(&mut response, true, false, false);
-        response.extend_from_slice(br#","scopes":"#);
-        serde_json::to_writer(&mut response, &everything.scope_hints())?;
-        response.push(b'}');
-        // Newlines inside strings are escaped, so these are only there for formatting.
-        response.retain(|&c| c != b'\n');
+        let mut response = Vec::new();
+        if is_canceled() {
+            response.extend_from_slice(b"null");
+        } else {
+            variable_types = everything.take_variable_types();
+            response.extend_from_slice(br#"{"reports":"#);
+            emit_reports(&mut response, true, false, false);
+            response.extend_from_slice(br#","scopes":"#);
+            serde_json::to_writer(&mut response, &everything.scope_hints())?;
+            response.push(b'}');
+            // Newlines inside strings are escaped, so these are only there for formatting.
+            response.retain(|&c| c != b'\n');
+        }
         response.push(b'\n');
         let mut output = stdout().lock();
         output.write_all(&response)?;
         output.flush()?;
+        // This takes long enough to delay the next check.
+        spawn(move || drop(everything));
     }
     Ok(())
+}
+
+/// Read the requests in the background, so that each one can cancel the check before it.
+fn read_requests() -> Receiver<Result<Request>> {
+    let (sender, receiver) = channel();
+    spawn(move || {
+        for line in stdin().lines() {
+            let request = line
+                .map_err(Into::into)
+                .and_then(|line| serde_json::from_str(&line).context("invalid request"));
+            announce_check();
+            if sender.send(request).is_err() {
+                break;
+            }
+        }
+    });
+    receiver
 }

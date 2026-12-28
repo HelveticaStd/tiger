@@ -459,6 +459,7 @@ pub fn reset_for_reload() {
     clear_inject_annotations();
     clear_no_ideology_annotations();
     PathTable::clear();
+    MACRO_MAP.clear();
 }
 
 /// Put back reports that were extracted with [`take_reports`], next to any newer ones.

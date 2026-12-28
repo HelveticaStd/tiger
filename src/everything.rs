@@ -17,6 +17,7 @@ use thiserror::Error;
 
 use crate::block::BV;
 use crate::block::Block;
+use crate::cancel::is_canceled;
 use crate::config_load::{check_for_legacy_ignore, load_filter};
 use crate::context::ScopeContext;
 use crate::data::data_binding::DataBindings;
@@ -40,7 +41,6 @@ use crate::fileset::{FileEntry, FileKind, Fileset};
 use crate::helpers::TigerHashSet;
 use crate::item::{Item, ItemExt, ItemLoader};
 use crate::lowercase::Lowercase;
-use crate::macros::MACRO_MAP;
 use crate::parse::ParserMemory;
 use crate::parse::inject::report_unused_inject_annotations;
 use crate::parse::json::parse_json_file;
@@ -71,9 +71,9 @@ const MAX_INFERENCE_PASSES: usize = 8;
 #[allow(clippy::enum_variant_names)]
 pub enum FilesError {
     #[error("Could not read game files at {path}")]
-    VanillaUnreadable { path: PathBuf, source: walkdir::Error },
+    VanillaUnreadable { path: PathBuf, source: std::io::Error },
     #[error("Could not read mod files at {path}")]
-    ModUnreadable { path: PathBuf, source: walkdir::Error },
+    ModUnreadable { path: PathBuf, source: std::io::Error },
     #[error("Could not read config file at {path}")]
     ConfigUnreadable { path: PathBuf },
 }
@@ -382,6 +382,9 @@ impl Everything {
                 });
             });
 
+            if is_canceled() {
+                return;
+            }
             self.database.add_subitems();
             self.effects.add_macro_effects(&mut self.variables);
             self.triggers.scan_variables(&mut self.variables);
@@ -397,6 +400,9 @@ impl Everything {
             self.database.scan_variables(&mut self.variables);
             self.variables.scan_macro_calls(&self.parser.pdxfile);
         });
+        if is_canceled() {
+            return;
+        }
         pdxfile::remove_unused_files();
         localization::remove_unused_files();
         report_unused_inject_annotations();
@@ -475,6 +481,9 @@ impl Everything {
             self.clear_caches();
             self.variables.start_pass();
             scope(|s| self.validate_script(s));
+            if is_canceled() {
+                break;
+            }
             if !self.variables.finish_pass() || pass == MAX_INFERENCE_PASSES {
                 break;
             }
@@ -506,7 +515,14 @@ impl Everything {
 
     /// Validate everything that was loaded. This can be done more than once.
     pub fn validate_all(&self) {
+        // If loading was canceled then the databases are not usable
+        if is_canceled() {
+            return;
+        }
         self.validate_script_and_infer();
+        if is_canceled() {
+            return;
+        }
         scope(|s| self.validate_non_script(s));
         self.localization.validate_pass2(self);
         self.variables.report_problems();
@@ -808,12 +824,5 @@ impl Everything {
 
     pub(crate) fn event_validate_call(&self, id: &Token, sc: &mut ScopeContext) {
         self.events.validate_call(id, self, sc);
-    }
-}
-
-impl Drop for Everything {
-    fn drop(&mut self) {
-        // For the sake of the benchmark code, restore MACRO_MAP to a clean slate
-        MACRO_MAP.clear();
     }
 }

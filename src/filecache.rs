@@ -4,7 +4,7 @@
 
 use std::cell::RefCell;
 use std::fs::metadata;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{LazyLock, RwLock};
 use std::time::{Duration, SystemTime};
@@ -35,6 +35,10 @@ thread_local! {
 /// [`reset_for_reload`]: crate::reset_for_reload
 pub fn set_keep_parsed_files(keep: bool) {
     ENABLED.store(keep, Ordering::Relaxed);
+}
+
+pub(crate) fn keeps_parsed_files() -> bool {
+    ENABLED.load(Ordering::Relaxed)
 }
 
 /// Something that parsing a file does, apart from returning the result.
@@ -84,9 +88,9 @@ pub(crate) fn record_macro_expansion() {
     });
 }
 
-/// Used to detect that a file has changed.
+/// Used to detect that a file or folder has changed.
 #[derive(Debug, PartialEq, Eq)]
-struct Stamp {
+pub(crate) struct Stamp {
     modified: SystemTime,
     len: u64,
     /// Unlike `modified`, programs can't set this to an older time.
@@ -95,8 +99,8 @@ struct Stamp {
 }
 
 impl Stamp {
-    fn new(entry: &FileEntry) -> Option<Self> {
-        let data = metadata(entry.fullpath()).ok()?;
+    pub fn new(fullpath: &Path) -> Option<Self> {
+        let data = metadata(fullpath).ok()?;
         Some(Self {
             modified: data.modified().ok()?,
             len: data.len(),
@@ -108,7 +112,7 @@ impl Stamp {
         })
     }
 
-    fn is_reliable(&self) -> bool {
+    pub fn is_reliable(&self) -> bool {
         self.modified.elapsed().is_ok_and(|age| age > MIN_AGE)
     }
 }
@@ -137,10 +141,10 @@ impl<T: Clone> FileCache<T> {
     /// Return the result of `parse`, or of an earlier call for the same file if it hasn't changed.
     /// `parse` must not depend on anything except the file, and must not use other threads.
     pub fn get_or_parse<F: FnOnce() -> Option<T>>(&self, entry: &FileEntry, parse: F) -> Option<T> {
-        if !ENABLED.load(Ordering::Relaxed) || has_unsaved_changes(entry.fullpath()) {
+        if !keeps_parsed_files() || has_unsaved_changes(entry.fullpath()) {
             return parse();
         }
-        let (Some(idx), Some(stamp)) = (entry.path_idx(), Stamp::new(entry)) else {
+        let (Some(idx), Some(stamp)) = (entry.path_idx(), Stamp::new(entry.fullpath())) else {
             return parse();
         };
         if let Some(file) = self.0.read().unwrap().get(entry.fullpath())

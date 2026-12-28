@@ -1,6 +1,6 @@
 //! The main loop of the language server.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -30,7 +30,10 @@ use crate::mods::{containing_mod, find_mods};
 use crate::uri::uri_to_path;
 
 /// How long to wait for more changes before starting a check.
-const CHANGE_DELAY: Duration = Duration::from_millis(300);
+const CHANGE_DELAY: Duration = Duration::from_millis(150);
+/// Let a check finish after canceling this many in a row, so that there are still new results for
+/// other files while the user keeps typing.
+const MAX_CANCELED: usize = 4;
 
 #[derive(Debug)]
 pub struct Config {
@@ -93,7 +96,8 @@ pub fn run(connection: &Connection, config: Config) -> Result<()> {
         mods: BTreeMap::new(),
         worker: None,
         workers_started: 0,
-        running: None,
+        running: VecDeque::new(),
+        canceled: 0,
         events: event_sender,
         hint_requests: Vec::new(),
         refreshes: 0,
@@ -147,7 +151,10 @@ struct Server<'a> {
     /// memory, and all CPU cores during a check.
     worker: Option<Worker>,
     workers_started: u64,
-    running: Option<Running>,
+    /// The checks that the worker hasn't responded to, oldest first. Each one cancels those before it.
+    running: VecDeque<Running>,
+    /// The number of checks that were canceled since the latest results.
+    canceled: usize,
     events: Sender<Event>,
     /// The requests for inlay hints that are waiting for a check.
     hint_requests: Vec<HintRequest>,
@@ -167,11 +174,7 @@ impl Server<'_> {
         loop {
             self.start_due_check()?;
             self.answer_hint_requests()?;
-            let next_due = self.mods.values().filter_map(|state| state.due).min();
-            let timer = match next_due {
-                Some(due) if self.running.is_none() => at(due),
-                _ => never(),
-            };
+            let timer = self.next_check().map_or_else(never, |(due, _)| at(due));
             select! {
                 recv(self.connection.receiver) -> message => match message {
                     Ok(Message::Request(request)) => {
@@ -209,7 +212,7 @@ impl Server<'_> {
         for request in std::mem::take(&mut self.hint_requests) {
             let root = self.mod_of(&request.path);
             let state = root.as_ref().and_then(|root| self.mods.get(root));
-            let is_running = self.running.as_ref().is_some_and(|r| Some(&r.root) == root.as_ref());
+            let is_running = self.running.iter().any(|r| Some(&r.root) == root.as_ref());
             if is_running || state.is_some_and(|state| state.due.is_some()) {
                 self.hint_requests.push(request);
                 continue;
@@ -332,16 +335,27 @@ impl Server<'_> {
         self.mods.entry(root).or_default().due = Some(Instant::now() + delay);
     }
 
-    /// Start a check if one is due and there is none in progress.
+    /// Return the time and the mod of the next check that can be started. A check of the same mod can
+    /// be canceled for it, but a check of another mod can't.
+    fn next_check(&self) -> Option<(Instant, &PathBuf)> {
+        let can_start = |root: &PathBuf| match self.running.back() {
+            None => true,
+            Some(running) => running.root == *root && self.canceled < MAX_CANCELED,
+        };
+        self.mods
+            .iter()
+            .filter(|(root, _)| can_start(root))
+            .filter_map(|(root, state)| Some((state.due?, root)))
+            .min()
+    }
+
+    /// Start the checks that are due.
     fn start_due_check(&mut self) -> Result<()> {
-        while self.running.is_none() {
-            let now = Instant::now();
-            let is_due = |state: &ModState| state.due.is_some_and(|due| due <= now);
-            let Some((root, state)) = self.mods.iter_mut().find(|(_, state)| is_due(state)) else {
-                break;
-            };
-            state.due = None;
+        while let Some((due, root)) = self.next_check()
+            && due <= Instant::now()
+        {
             let root = root.clone();
+            self.mods.entry(root.clone()).or_default().due = None;
             if let Err(error) = self.start_check(root.clone()) {
                 self.report_error(&root, format!("{error:#}"))?;
             }
@@ -367,7 +381,10 @@ impl Server<'_> {
         };
         worker.request(&check::Request { unsaved: self.documents.unsaved() })?;
         self.worker = Some(worker);
-        self.running = Some(Running { root, versions: self.documents.versions() });
+        if !self.running.is_empty() {
+            self.canceled += 1;
+        }
+        self.running.push_back(Running { root, versions: self.documents.versions() });
         Ok(())
     }
 
@@ -380,9 +397,12 @@ impl Server<'_> {
             // Ignore what remains from processes that were replaced.
             _ if !is_current => (),
             EventKind::Response(response) => {
-                if let Some(running) = self.running.take() {
-                    match serde_json::from_slice::<check::Response>(&response) {
-                        Ok(response) => {
+                if let Some(running) = self.running.pop_front() {
+                    match serde_json::from_slice::<Option<check::Response>>(&response) {
+                        // The check was canceled
+                        Ok(None) => (),
+                        Ok(Some(response)) => {
+                            self.canceled = 0;
                             let files = from_reports(&response.reports, self.with_related);
                             self.publish(&running, files)?;
                             self.update_scopes(&running.root, response.scopes)?;
@@ -397,7 +417,8 @@ impl Server<'_> {
             }
             EventKind::Exited(stderr) => {
                 let worker = self.worker.take();
-                if let Some(running) = self.running.take()
+                self.canceled = 0;
+                if let Some(running) = std::mem::take(&mut self.running).pop_front()
                     && let Some(worker) = worker
                 {
                     self.report_error(&running.root, worker.failure(&stderr))?;

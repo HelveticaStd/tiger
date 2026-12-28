@@ -1,6 +1,7 @@
 //! This library forms the bulk of `vic3-tiger`, a validator for Victoria 3 mods. The executable is
 //! a small wrapper around the functions in this library that start and perform validation.
 
+pub use crate::cancel::{announce_check, is_canceled, start_check};
 pub use crate::config_load::validate_config_file;
 pub use crate::everything::Everything;
 pub use crate::filecache::set_keep_parsed_files;
@@ -22,6 +23,7 @@ pub use crate::variables::VariableTypes;
 mod vic3;
 
 mod block;
+mod cancel;
 mod config_load;
 mod context;
 mod data;
@@ -38,6 +40,7 @@ mod effect_validation;
 mod everything;
 mod filecache;
 mod fileset;
+mod folders;
 mod gui;
 mod helpers;
 mod item;

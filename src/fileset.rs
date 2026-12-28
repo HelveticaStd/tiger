@@ -12,7 +12,9 @@ use rayon::prelude::*;
 use walkdir::WalkDir;
 
 use crate::block::Block;
+use crate::cancel::is_canceled;
 use crate::everything::{Everything, FilesError};
+use crate::folders::find_files;
 use crate::helpers::{TigerHashMap, TigerHashSet};
 use crate::item::{Item, ItemExt};
 use crate::mod_metadata::ModMetadata;
@@ -329,26 +331,14 @@ impl Fileset {
         false
     }
 
-    fn scan(&mut self, path: &Path, kind: FileKind) -> Result<(), walkdir::Error> {
-        for entry in WalkDir::new(path) {
-            let entry = entry?;
-            if entry.depth() == 0 || !entry.file_type().is_file() {
-                continue;
-            }
-            // unwrap is safe here because WalkDir gives us paths with this prefix.
-            let inner_path = entry.path().strip_prefix(path).unwrap();
-            if inner_path.starts_with(".git") {
-                continue;
-            }
+    fn scan(&mut self, path: &Path, kind: FileKind) -> std::io::Result<()> {
+        for inner_path in find_files(path)? {
             let inner_dir = inner_path.parent().unwrap_or_else(|| Path::new(""));
             if self.should_replace(inner_dir, kind) {
                 continue;
             }
-            self.files.push(FileEntry::new(
-                inner_path.to_path_buf(),
-                kind,
-                entry.path().to_path_buf(),
-            ));
+            let fullpath = path.join(&inner_path);
+            self.files.push(FileEntry::new(inner_path, kind, fullpath));
         }
         Ok(())
     }
@@ -444,6 +434,7 @@ impl Fileset {
         F: Fn(&FileEntry) -> Option<T> + Sync + Send,
         T: Send,
     {
+        let f = |entry| if is_canceled() { None } else { f(entry) };
         self.get_files_under(subpath).par_iter().filter_map(f).collect()
     }
 
@@ -455,6 +446,9 @@ impl Fileset {
         let entries = self.filter_map_under(&subpath, |entry| {
             handler.load_file(entry, parser).map(|loaded| (entry.clone(), loaded))
         });
+        if is_canceled() {
+            return;
+        }
         for (entry, loaded) in entries {
             handler.handle_file(&entry, loaded);
         }

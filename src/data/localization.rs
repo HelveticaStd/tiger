@@ -19,6 +19,7 @@ use strum::{EnumCount, IntoEnumIterator};
 use strum_macros::{Display, EnumCount, EnumIter, EnumString, FromRepr, IntoStaticStr};
 
 use crate::block::Block;
+use crate::cancel::is_canceled;
 use crate::context::ScopeContext;
 use crate::datacontext::DataContext;
 use crate::datatype::{CodeChain, Datatype, validate_datatypes};
@@ -548,7 +549,7 @@ impl Localization {
                 let mut unvalidated_entries: Vec<&LocaEntry> =
                     loca.values().filter(|e| !e.validated.load(Relaxed)).collect();
                 unvalidated_entries.sort_unstable();
-                unvalidated_entries.par_iter().for_each(|entry| {
+                unvalidated_entries.par_iter().filter(|_| !is_canceled()).for_each(|entry| {
                     // Technically we can now store true in entry.validated,
                     // but the value is not needed anymore after this.
                     let mut sc = ScopeContext::new_unrooted(Scopes::all(), &entry.key);
