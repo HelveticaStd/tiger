@@ -116,6 +116,8 @@ fn completion_item(item: Completion, kept: &str, part: &str, range: Range) -> Co
     };
     CompletionItem {
         // Some editors insert the label instead of applying the edit, so it has to be the whole word.
+        // An editor can show this instead of the label, if it's configured to.
+        data: Some(name.clone().into()),
         label: word.clone(),
         kind: Some(icon),
         detail: Some(kind),
@@ -257,6 +259,7 @@ mod tests {
         let expected = Range::new(Position::new(2, 4), at);
         let edit = TextEdit::new(expected, "root.scope:one".to_owned());
         assert_eq!(list.items[0].filter_text.as_deref(), Some("root.scope:one"));
+        assert_eq!(list.items[0].data, Some("one".into()));
         assert_eq!(list.items[0].text_edit, Some(CompletionTextEdit::Edit(edit)));
     }
 }
