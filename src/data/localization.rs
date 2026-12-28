@@ -22,7 +22,7 @@ use crate::block::Block;
 use crate::cancel::is_canceled;
 use crate::context::ScopeContext;
 use crate::datacontext::DataContext;
-use crate::datatype::{CodeChain, Datatype, validate_datatypes};
+use crate::datatype::{CodeChain, Datatype, validate_datatypes, validate_format_suffix};
 use crate::dead_code::CodeGraph;
 use crate::everything::Everything;
 use crate::filecache::FileCache;
@@ -475,8 +475,10 @@ impl Localization {
                     Self::check_loca_code(value, data, sc, lang);
                 }
             }
-            // TODO: validate the formatting codes
             LocaValue::Code(chain, format) => {
+                if let Some(format) = format {
+                    validate_format_suffix(format, data);
+                }
                 // TODO: datatype is not really Unknown here, it should be a CString or CFixedPoint or some kind of number.
                 // But we can't express that yet.
                 validate_datatypes(

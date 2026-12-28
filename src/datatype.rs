@@ -261,6 +261,30 @@ fn validate_argument(
     }
 }
 
+/// Validate the formatting code after the `|` in a [ ] expression.
+///
+/// The game reads it one character at a time. Digits, `%`, `=`, `+` and so on affect how numbers are
+/// shown. A letter without its own meaning applies the text format with that name. Other characters
+/// are ignored.
+pub fn validate_format_suffix(format: &Token, data: &Everything) {
+    /// The letters that have a meaning of their own.
+    const SPECIAL: &[u8] = b"DdKkOUlq";
+
+    if format.as_str().trim().is_empty() {
+        let msg = "empty formatting code after `|`";
+        let info = "the game does not accept the [ ] expression";
+        warn(ErrorKey::Datafunctions).msg(msg).info(info).loc(format).push();
+        return;
+    }
+    for c in format.as_str().bytes() {
+        if c.is_ascii_alphabetic() && !SPECIAL.contains(&c) && !data.gui.textformat_letter_exists(c)
+        {
+            let msg = format!("text format `{}` is not defined", char::from(c));
+            warn(ErrorKey::MissingItem).weak().msg(msg).loc(format).push();
+        }
+    }
+}
+
 /// Validate a datafunction chain, which is the stuff between [ ] in localization.
 /// * `chain` is the parsed datafunction structure.
 /// * `sc` is a `ScopeContext` used to evaluate scope references in the datafunctions.

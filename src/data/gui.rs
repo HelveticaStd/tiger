@@ -24,6 +24,11 @@ use crate::text::Text;
 use crate::token::Token;
 use crate::validator::Validator;
 
+/// Return the bit for `c` in a bitmask of letters, ignoring case, or 0 if it's not a letter.
+fn letter_bit(c: u8) -> u32 {
+    if c.is_ascii_alphabetic() { 1 << (c.to_ascii_lowercase() - b'a') } else { 0 }
+}
+
 #[derive(Debug, Default)]
 pub struct Gui {
     files: TigerHashMap<PathBuf, Vec<GuiWidget>>,
@@ -35,6 +40,9 @@ pub struct Gui {
     // iconsize parameters.
     texticons: TigerHashMap<Text, Vec<TextIcon>>,
     textformats: TigerHashMap<Text, TextFormat>,
+    /// The text formats with a one-letter name, as a bitmask with `a` or `A` as the lowest bit.
+    /// Localization uses these very often, so looking them up must be fast.
+    textformat_letters: u32,
     // This is indexed by a (colorblindmode, textformatname) pair
     textformats_colorblind: TigerHashMap<(Text, Text), TextFormat>,
     widget_names: TigerHashSet<Token>,
@@ -210,6 +218,9 @@ impl Gui {
             {
                 dup_error(&key, &other.key, "textformat");
             }
+            if let [c] = key.as_str().as_bytes() {
+                self.textformat_letters |= letter_bit(*c);
+            }
             self.textformats.insert(key.text().clone(), TextFormat::new(key, block, None));
         }
     }
@@ -254,6 +265,11 @@ impl Gui {
 
     pub fn textformat_exists(&self, key: &str) -> bool {
         self.textformats.contains_key(key)
+    }
+
+    /// Is there a text format with the one-letter name `letter`, ignoring case?
+    pub fn textformat_letter_exists(&self, letter: u8) -> bool {
+        self.textformat_letters & letter_bit(letter) != 0
     }
 
     pub fn iter_textformat_keys(&self) -> impl Iterator<Item = &Token> {

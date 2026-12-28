@@ -2,7 +2,7 @@ use crate::block::{BV, Block};
 use crate::context::ScopeContext;
 use crate::data::localization::LocaValue;
 use crate::datacontext::DataContext;
-use crate::datatype::{CodeArg, Datatype, validate_datatypes};
+use crate::datatype::{CodeArg, Datatype, validate_datatypes, validate_format_suffix};
 use crate::everything::Everything;
 use crate::gui::properties::{ALIGN, BLENDMODES, CORNERS};
 use crate::gui::{GuiCategories, GuiValidation, PropertyContainer, WidgetProperty};
@@ -442,8 +442,10 @@ pub fn validate_datatype_field(
             let loca_value = ValueParser::new(vec![value]).parse();
             let mut sc = ScopeContext::new(Scopes::None, key);
             match loca_value {
-                // TODO: validate format
                 LocaValue::Code(chain, format) => {
+                    if let Some(format) = &format {
+                        validate_format_suffix(format, data);
+                    }
                     if key.is("datacontext")
                         && chain.codes.len() == 1
                         && let Some(code) = chain.codes.first()
@@ -497,6 +499,9 @@ fn validate_gui_loca(key: &Token, loca_value: LocaValue, data: &Everything) {
             }
         }
         LocaValue::Code(chain, format) => {
+            if let Some(format) = &format {
+                validate_format_suffix(format, data);
+            }
             let mut sc = ScopeContext::new(Scopes::None, key);
             validate_datatypes(
                 &chain,
