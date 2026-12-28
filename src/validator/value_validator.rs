@@ -113,7 +113,7 @@ impl<'a> ValueValidator<'a> {
     /// The item is looked up, and if it exists then this validator is considered validated.
     /// Return whether the item exists.
     pub fn maybe_item(&mut self, itype: Item) -> bool {
-        if self.data.item_exists(itype, self.value.as_str()) {
+        if self.data.refers_to_item(itype, &self.value) {
             self.validated = true;
             true
         } else {
@@ -162,7 +162,7 @@ impl<'a> ValueValidator<'a> {
             return;
         }
         self.validated = true;
-        if !self.data.item_exists(itype, self.value.as_str()) {
+        if !self.data.refers_to_item(itype, &self.value) {
             // TODO: pass max_severity here
             validate_target(&self.value, self.data, sc, outscopes);
         }

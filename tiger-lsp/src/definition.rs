@@ -1,0 +1,110 @@
+//! Converts between editor positions and the places that `vic3-tiger` uses for definitions.
+
+use std::path::Path;
+
+use lsp_types::{Location, Position, Range};
+
+use crate::check::{Definition, Place};
+use crate::diagnostics::{column_includes_bom, utf16_column};
+use crate::shift::Change;
+use crate::uri::path_to_uri;
+
+/// Return the place to look up for `position` in `text`. `checked` is the text that tiger knows, if
+/// it's different.
+pub fn place<'a>(
+    path: &'a Path,
+    text: &'a str,
+    checked: Option<&str>,
+    position: Position,
+) -> Place<'a> {
+    let word = word_at(text, position);
+    let (text, position) = match checked {
+        Some(checked) => (checked, Change::between(text, checked).map(position)),
+        None => (text, Some(position)),
+    };
+    // Line 0 has no references, so then only the word is used.
+    let (line, column) = position.map_or((0, 0), |position| {
+        let line = text.lines().nth(position.line as usize).unwrap_or_default();
+        let bom = position.line == 0 && column_includes_bom(path);
+        let column = char_column(line, position.character) + 1 + usize::from(bom);
+        (position.line + 1, u32::try_from(column).unwrap_or(u32::MAX))
+    });
+    Place { path, line, column, word }
+}
+
+/// `checked` is the text of the file that tiger knows, and `current` is the text that it has now.
+pub fn location(definition: &Definition, checked: &str, current: &str) -> Option<Location> {
+    let uri = path_to_uri(&definition.path)?;
+    let Some(line) = definition.line.checked_sub(1) else {
+        return Some(Location::new(uri, Range::default()));
+    };
+    let text = checked.lines().nth(line as usize).unwrap_or_default();
+    let bom = line == 0 && column_includes_bom(&definition.path);
+    let start = definition.column.saturating_sub(1 + usize::from(bom));
+    let start_position = Position::new(line, utf16_column(text, start));
+    let end_position = Position::new(line, utf16_column(text, start + definition.length));
+    let change = Change::between(checked, current);
+    // If the name itself was edited then the old position is still close.
+    let start_position = change.map(start_position).unwrap_or(start_position);
+    let end_position = change.map(end_position).unwrap_or(start_position).max(start_position);
+    Some(Location::new(uri, Range::new(start_position, end_position)))
+}
+
+/// Convert a UTF-16 count to a character count. It is limited to the end of the line.
+fn char_column(line: &str, character: u32) -> usize {
+    let mut units = 0;
+    line.chars()
+        .take_while(|c| {
+            units += if c.len_utf16() == 2 { 2 } else { 1 };
+            units <= character
+        })
+        .count()
+}
+
+/// Return the word that contains the position or ends there.
+fn word_at(text: &str, position: Position) -> &str {
+    let is_word = |c: char| c.is_alphanumeric() || c == '_' || c == '-';
+    let line = text.lines().nth(position.line as usize).unwrap_or_default();
+    let column = char_column(line, position.character);
+    let offset = line.char_indices().nth(column).map_or(line.len(), |(offset, _)| offset);
+    let (before, after) = line.split_at(offset);
+    let start = before.trim_end_matches(is_word).len();
+    let end = line.len() - after.trim_start_matches(is_word).len();
+    &line[start..end]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn word_contains_the_position() {
+        let text = "\na = 😀c:law_x.y\n";
+        let word = |character| word_at(text, Position::new(1, character));
+        assert_eq!(word(8), "law_x");
+        assert_eq!(word(13), "law_x");
+        assert_eq!(word(14), "y");
+        assert_eq!(word(99), "y");
+        assert_eq!(word_at(text, Position::new(9, 0)), "");
+    }
+
+    #[test]
+    fn places_are_in_the_checked_text() {
+        let path = Path::new("/file.txt");
+        let (checked, text) = ("é😀 = law\n", "new = 1\né😀 = law\n");
+        let found = place(path, text, Some(checked), Position::new(1, 7));
+        assert_eq!((found.line, found.column, found.word), (1, 7, "law"));
+        let found = place(path, text, Some(checked), Position::new(0, 1));
+        assert_eq!((found.line, found.word), (0, "new"));
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn locations_are_in_the_current_text() {
+        let definition = Definition { path: "/file.txt".into(), line: 1, column: 3, length: 3 };
+        let (checked, text) = ("😀 law = {\n", "new = 1\n😀 law = {\n");
+        let range = |current| location(&definition, checked, current).unwrap().range;
+        assert_eq!(range(checked), Range::new(Position::new(0, 3), Position::new(0, 6)));
+        assert_eq!(range(text), Range::new(Position::new(1, 3), Position::new(1, 6)));
+    }
+}

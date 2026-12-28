@@ -40,7 +40,7 @@ pub enum VarKind {
 }
 
 impl VarKind {
-    const ALL: [VarKind; 6] = [
+    pub const ALL: [VarKind; 6] = [
         VarKind::Variable,
         VarKind::GlobalVariable,
         VarKind::List,
@@ -296,6 +296,14 @@ impl Variables {
     pub fn register(&mut self, kind: VarKind, name: &Token) {
         let places = self.namespaces[kind.index()].entry(name.text().clone()).or_default();
         places.insert(unlinked(name.loc));
+    }
+
+    /// Return the names of the variables with all the places that set them.
+    pub fn iter_places(&self) -> impl Iterator<Item = (VarKind, &Text, Loc)> {
+        VarKind::ALL.into_iter().flat_map(|kind| {
+            let names = self.namespaces[kind.index()].iter();
+            names.flat_map(move |(name, locs)| locs.iter().map(move |&loc| (kind, name, loc)))
+        })
     }
 
     /// Recursively scan a block for effects that set a variable.

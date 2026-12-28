@@ -39,6 +39,7 @@ use crate::dds::DdsFiles;
 use crate::dead_code::CodeGraph;
 use crate::fileset::{FileEntry, FileKind, Fileset};
 use crate::helpers::TigerHashSet;
+use crate::index::{References, Symbol};
 use crate::item::{Item, ItemExt, ItemLoader};
 use crate::lowercase::Lowercase;
 use crate::parse::ParserMemory;
@@ -143,6 +144,8 @@ pub struct Everything {
     pub(crate) variables: Variables,
 
     pub(crate) scope_hints: ScopeHints,
+
+    pub(crate) references: References,
 }
 
 impl Everything {
@@ -226,6 +229,7 @@ impl Everything {
             history: History::default(),
             variables,
             scope_hints: ScopeHints::default(),
+            references: References::default(),
         })
     }
 
@@ -468,6 +472,7 @@ impl Everything {
         self.localization.clear_validated();
         self.warned_defines.write().unwrap().clear();
         self.scope_hints.clear();
+        self.references.clear();
     }
 
     /// Validate everything that can contain script that sets variables, and determine the scope
@@ -497,6 +502,11 @@ impl Everything {
     /// Collect the scope types of the script blocks in the mod during validation.
     pub fn enable_scope_hints(&mut self) {
         self.scope_hints.enable();
+    }
+
+    /// Collect the references to items in the mod during validation, for an [`Index`](crate::Index).
+    pub fn enable_references(&mut self) {
+        self.references.enable();
     }
 
     /// Return the scope types that were collected, by the full path of the file.
@@ -646,6 +656,15 @@ impl Everything {
         }
     }
 
+    /// Like [`Self::item_exists`], for a `token` that refers to the item if it exists.
+    pub(crate) fn refers_to_item(&self, itype: Item, token: &Token) -> bool {
+        let exists = self.item_exists(itype, token.as_str());
+        if exists {
+            self.references.add(Symbol::Item(itype), token.as_str(), token);
+        }
+        exists
+    }
+
     /// Return true iff the item `key` is found with a case insensitive match.
     /// This function is **incomplete**. It only contains the item types for which case insensitive
     /// matches are needed; this is currently the ones used in modif lookups.
@@ -668,6 +687,7 @@ impl Everything {
 
     /// Warn if the variable, list or map `name` is never set anywhere in the mod or vanilla.
     pub(crate) fn verify_variable_exists(&self, kind: VarKind, name: &Token) {
+        self.references.add(Symbol::Variable(kind), name.as_str(), name);
         let script_value = kind == VarKind::Variable
             && self.item_exists(Item::ScriptValue, name.as_str())
             && !self.variables.exists(kind, name.as_str());
@@ -700,6 +720,7 @@ impl Everything {
         token: &Token,
         max_sev: Severity,
     ) {
+        self.references.add(Symbol::Item(itype), key, token);
         match itype {
             Item::Entry => self.fileset.verify_entry_exists(key, token, max_sev),
             Item::File => self.fileset.verify_exists_implied(key, token, max_sev),
@@ -774,11 +795,15 @@ impl Everything {
     }
 
     pub(crate) fn get_trigger(&self, key: &Token) -> Option<&Trigger> {
-        self.triggers.get(key.as_str())
+        let trigger = self.triggers.get(key.as_str())?;
+        self.references.add(Symbol::Item(Item::ScriptedTrigger), key.as_str(), key);
+        Some(trigger)
     }
 
     pub(crate) fn get_effect(&self, key: &Token) -> Option<&Effect> {
-        self.effects.get(key.as_str())
+        let effect = self.effects.get(key.as_str())?;
+        self.references.add(Symbol::Item(Item::ScriptedEffect), key.as_str(), key);
+        Some(effect)
     }
 
     pub(crate) fn get_defined_array(&self, key: &str) -> Option<&Block> {

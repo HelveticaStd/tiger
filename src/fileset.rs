@@ -463,6 +463,11 @@ impl Fileset {
         self.used.write().unwrap().insert(file.to_string());
     }
 
+    /// Return the vanilla and mod files in the order the game would load them.
+    pub fn ordered_files(&self) -> &[FileEntry] {
+        &self.ordered_files
+    }
+
     /// Return the path table index of the file, if it was loaded.
     pub fn find_index(&self, fullpath: &Path) -> Option<PathTableIndex> {
         self.ordered_files.iter().find(|entry| entry.fullpath == fullpath)?.idx

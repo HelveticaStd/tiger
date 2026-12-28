@@ -770,7 +770,7 @@ fn match_trigger_bv(
         }
         Trigger::ItemOrCompareValue(i) => {
             if let Some(token) = bv.expect_value()
-                && !data.item_exists(*i, token.as_str())
+                && !data.refers_to_item(*i, token)
             {
                 must_be_eq = false;
                 validate_target(token, data, sc, Scopes::Value);
@@ -803,7 +803,7 @@ fn match_trigger_bv(
         }
         Trigger::ScopeOrItem(s, i) => {
             if let Some(token) = bv.expect_value()
-                && !data.item_exists(*i, token.as_str())
+                && !data.refers_to_item(*i, token)
             {
                 validate_target(token, data, sc, *s);
             }
@@ -1627,7 +1627,7 @@ fn validate_argument_internal(
             sc.unstash_builder(stash);
         }
         ArgumentValue::ScopeOrItem(scope, item) => {
-            if !data.item_exists(item, arg.as_str()) {
+            if !data.refers_to_item(item, arg) {
                 let stash = sc.stash_builder();
                 validate_target_ok_this(arg, data, sc, scope);
                 sc.unstash_builder(stash);

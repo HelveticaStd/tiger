@@ -99,6 +99,10 @@ impl Documents {
         self.0.iter().map(|(path, document)| (path.clone(), document.version)).collect()
     }
 
+    pub fn texts(&self) -> BTreeMap<PathBuf, String> {
+        self.0.iter().map(|(path, document)| (path.clone(), document.text.clone())).collect()
+    }
+
     pub fn is_unsaved(&self, path: &Path) -> bool {
         self.0.get(path).is_some_and(|document| differs_from_disk(path, &document.text))
     }

@@ -13,16 +13,18 @@ use lsp_types::notification::{
     Cancel, DidChangeTextDocument, DidCloseTextDocument, DidOpenTextDocument, DidSaveTextDocument,
     LogMessage, Notification as _, PublishDiagnostics, ShowMessage,
 };
-use lsp_types::request::{InlayHintRefreshRequest, InlayHintRequest, Request as _};
+use lsp_types::request::{GotoDefinition, InlayHintRefreshRequest, InlayHintRequest, Request as _};
 use lsp_types::{
     CancelParams, Diagnostic, DidChangeTextDocumentParams, DidCloseTextDocumentParams,
-    DidOpenTextDocumentParams, DidSaveTextDocumentParams, InitializeParams, InitializeResult,
-    InlayHintParams, LogMessageParams, MessageType, NumberOrString, OneOf,
-    PublishDiagnosticsParams, Range, ServerCapabilities, ServerInfo, ShowMessageParams,
-    TextDocumentSyncKind, TextDocumentSyncOptions, TextDocumentSyncSaveOptions, Uri,
+    DidOpenTextDocumentParams, DidSaveTextDocumentParams, GotoDefinitionParams, InitializeParams,
+    InitializeResult, InlayHintParams, Location, LogMessageParams, MessageType, NumberOrString,
+    OneOf, PublishDiagnosticsParams, Range, ServerCapabilities, ServerInfo, ShowMessageParams,
+    TextDocumentPositionParams, TextDocumentSyncKind, TextDocumentSyncOptions,
+    TextDocumentSyncSaveOptions, Uri,
 };
 
-use crate::check::{self, Event, EventKind, Report, ScopeHint, Worker};
+use crate::check::{self, Definition, Event, EventKind, Report, ScopeHint, Worker};
+use crate::definition::{location, place};
 use crate::diagnostics::from_reports;
 use crate::documents::Documents;
 use crate::hints::inlay_hints;
@@ -62,6 +64,7 @@ pub fn run(connection: &Connection, config: Config) -> Result<()> {
                 .into(),
             ),
             inlay_hint_provider: Some(OneOf::Left(true)),
+            definition_provider: Some(OneOf::Left(true)),
             ..ServerCapabilities::default()
         },
         server_info: Some(ServerInfo {
@@ -98,6 +101,10 @@ pub fn run(connection: &Connection, config: Config) -> Result<()> {
         workers_started: 0,
         running: VecDeque::new(),
         canceled: 0,
+        indexing: VecDeque::new(),
+        indexed: None,
+        definition_requests: BTreeMap::new(),
+        queries: 0,
         syntax_worker: None,
         syntax_running: VecDeque::new(),
         events: event_sender,
@@ -140,6 +147,8 @@ struct Running {
     first: Option<PathBuf>,
     /// The versions of the open files when the check started.
     versions: BTreeMap<PathBuf, i32>,
+    /// The contents of the open files when the check started.
+    texts: BTreeMap<PathBuf, String>,
 }
 
 /// A check of the syntax of one version of a file.
@@ -169,6 +178,14 @@ struct Server<'a> {
     running: VecDeque<Running>,
     /// The number of checks that were canceled since the latest results.
     canceled: usize,
+    /// The contents of the open files in complete checks that `worker` can't answer queries about
+    /// yet, oldest first.
+    indexing: VecDeque<BTreeMap<PathBuf, String>>,
+    /// The contents of the open files in the check that `worker` uses to answer queries.
+    indexed: Option<BTreeMap<PathBuf, String>>,
+    /// The requests for definitions that `worker` hasn't answered, by the id of the query.
+    definition_requests: BTreeMap<u64, RequestId>,
+    queries: u64,
     /// The process that checks the syntax of open files, which doesn't have to wait for `worker`.
     syntax_worker: Option<Worker>,
     /// The files that `syntax_worker` hasn't responded to, oldest first.
@@ -219,6 +236,10 @@ impl Server<'_> {
             self.hint_requests.push(HintRequest { id: request.id, path, range: params.range });
             return Ok(());
         }
+        if request.method == GotoDefinition::METHOD {
+            let params: GotoDefinitionParams = serde_json::from_value(request.params)?;
+            return self.find_definition(request.id, &params.text_document_position_params);
+        }
         let error = format!("unsupported request {}", request.method);
         self.respond(Response::new_err(request.id, ErrorCode::MethodNotFound as i32, error))
     }
@@ -249,14 +270,71 @@ impl Server<'_> {
         Ok(())
     }
 
+    fn find_definition(&mut self, id: RequestId, at: &TextDocumentPositionParams) -> Result<()> {
+        let path = uri_to_path(&at.text_document.uri).unwrap_or_default();
+        let root = self.mod_of(&path);
+        let worker = self.worker.as_mut().filter(|worker| Some(&worker.root) == root.as_ref());
+        let (Some(worker), Some(indexed)) = (worker, &self.indexed) else {
+            return self.respond(Response::new_ok(id, Vec::<Location>::new()));
+        };
+        let saved;
+        let text = if let Some(text) = self.documents.text(&path) {
+            text
+        } else {
+            saved = read_saved(&path);
+            &saved
+        };
+        let checked = indexed.get(&path).map(String::as_str);
+        self.queries += 1;
+        let definition = place(&path, text, checked, at.position);
+        worker.request(&check::Query { id: self.queries, definition })?;
+        self.definition_requests.insert(self.queries, id);
+        Ok(())
+    }
+
+    fn answer_definition_request(&mut self, query: u64, found: &[Definition]) -> Result<()> {
+        // It's not there if the request was canceled
+        let Some(id) = self.definition_requests.remove(&query) else { return Ok(()) };
+        let locations: Vec<Location> = found
+            .iter()
+            .filter_map(|definition| {
+                let saved;
+                let current = if let Some(text) = self.documents.text(&definition.path) {
+                    text
+                } else {
+                    saved = read_saved(&definition.path);
+                    &saved
+                };
+                let indexed = self.indexed.as_ref();
+                let checked = indexed.and_then(|texts| texts.get(&definition.path));
+                location(definition, checked.map_or(current, String::as_str), current)
+            })
+            .collect();
+        self.respond(Response::new_ok(id, locations))
+    }
+
+    /// Do this when `worker` has stopped.
+    fn forget_index(&mut self) -> Result<()> {
+        self.indexing.clear();
+        self.indexed = None;
+        for (_, id) in std::mem::take(&mut self.definition_requests) {
+            self.respond(Response::new_ok(id, Vec::<Location>::new()))?;
+        }
+        Ok(())
+    }
+
     fn cancel(&mut self, id: NumberOrString) -> Result<()> {
         let id = match id {
             NumberOrString::Number(id) => RequestId::from(id),
             NumberOrString::String(id) => RequestId::from(id),
         };
+        let hint = self.hint_requests.iter().position(|request| request.id == id);
+        let query = self.definition_requests.iter().find(|(_, request)| **request == id);
+        let query = query.map(|(&query, _)| query);
         // Other requests have already been answered
-        if let Some(index) = self.hint_requests.iter().position(|request| request.id == id) {
-            self.hint_requests.remove(index);
+        if hint.is_some() || query.is_some() {
+            hint.map(|index| self.hint_requests.remove(index));
+            query.map(|query| self.definition_requests.remove(&query));
             let code = ErrorCode::RequestCanceled as i32;
             self.respond(Response::new_err(id, code, "canceled".to_owned()))?;
         }
@@ -276,6 +354,7 @@ impl Server<'_> {
                     serde_json::from_value::<DidOpenTextDocumentParams>(params)?.text_document;
                 let Some(path) = uri_to_path(&document.uri) else { return Ok(()) };
                 self.set_document(&path, document.version, document.text);
+                self.record_saved_text(&path);
                 if let Some(root) = self.mod_of(&path) {
                     self.check_syntax(&root, &path);
                     let is_new = !self.mods.contains_key(&root);
@@ -327,6 +406,19 @@ impl Server<'_> {
             _ => (),
         }
         Ok(())
+    }
+
+    /// Remember what a file contained in the checks that started before it was opened. Those used the
+    /// contents on disk.
+    fn record_saved_text(&mut self, path: &Path) {
+        if self.documents.text(path).is_none() {
+            return;
+        }
+        let saved = read_saved(path);
+        let running = self.running.iter_mut().map(|running| &mut running.texts);
+        for texts in running.chain(&mut self.indexing).chain(&mut self.indexed) {
+            texts.entry(path.to_owned()).or_insert_with(|| saved.clone());
+        }
     }
 
     fn set_document(&mut self, path: &Path, version: i32, text: String) {
@@ -393,6 +485,7 @@ impl Server<'_> {
             old => {
                 // Stop the old process first, to free its memory.
                 drop(old);
+                self.forget_index()?;
                 self.workers_started += 1;
                 Worker::start(
                     self.workers_started,
@@ -412,7 +505,8 @@ impl Server<'_> {
         if !self.running.is_empty() {
             self.canceled += 1;
         }
-        self.running.push_back(Running { root, first, versions: self.documents.versions() });
+        let (versions, texts) = (self.documents.versions(), self.documents.texts());
+        self.running.push_back(Running { root, first, versions, texts });
         Ok(())
     }
 
@@ -485,19 +579,32 @@ impl Server<'_> {
             _ if !is_current => (),
             EventKind::Response(response) => {
                 let response = serde_json::from_slice::<Option<check::Response>>(&response);
-                if let Ok(Some(check::Response::Preview { preview })) = response {
-                    return self.publish_preview(&preview);
+                match response {
+                    Ok(Some(check::Response::Preview { preview })) => {
+                        return self.publish_preview(&preview);
+                    }
+                    Ok(Some(check::Response::Indexed { indexed })) => {
+                        if indexed {
+                            self.indexed = self.indexing.pop_front();
+                        }
+                        return Ok(());
+                    }
+                    Ok(Some(check::Response::Answer { id, definitions })) => {
+                        return self.answer_definition_request(id, &definitions);
+                    }
+                    _ => (),
                 }
                 if let Some(running) = self.running.pop_front() {
                     match response {
-                        // The check was canceled
-                        Ok(None | Some(check::Response::Preview { .. })) => (),
                         Ok(Some(check::Response::Complete { reports, scopes })) => {
                             self.canceled = 0;
                             let files = from_reports(&reports, self.with_related);
                             self.publish(&running, files)?;
                             self.update_scopes(&running.root, scopes)?;
+                            self.indexing.push_back(running.texts);
                         }
+                        // The check was canceled, or the response was handled above
+                        Ok(_) => (),
                         Err(error) => {
                             let message =
                                 format!("could not read the vic3-tiger response: {error}");
@@ -509,6 +616,7 @@ impl Server<'_> {
             EventKind::Exited(stderr) => {
                 let worker = self.worker.take();
                 self.canceled = 0;
+                self.forget_index()?;
                 if let Some(running) = std::mem::take(&mut self.running).pop_front()
                     && let Some(worker) = worker
                 {
@@ -521,7 +629,7 @@ impl Server<'_> {
 
     /// Add the diagnostics for the first file of the oldest check, unless the file changed since then.
     fn publish_preview(&mut self, reports: &[Report]) -> Result<()> {
-        if let Some(Running { root, first: Some(path), versions }) = self.running.front()
+        if let Some(Running { root, first: Some(path), versions, .. }) = self.running.front()
             && let Some(version) = self.documents.version(path)
             && versions.get(path) == Some(&version)
             && let Some(uri) = path_to_uri(path)
@@ -608,4 +716,10 @@ impl Server<'_> {
         self.connection.sender.send(notification.into())?;
         Ok(())
     }
+}
+
+/// Return the contents on disk, like an editor would show them.
+fn read_saved(path: &Path) -> String {
+    let text = fs::read_to_string(path).unwrap_or_default();
+    text.trim_start_matches('\u{feff}').replace('\r', "")
 }

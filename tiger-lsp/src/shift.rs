@@ -39,6 +39,15 @@ impl Change {
         });
     }
 
+    /// Return where a position in the old text is now, or `None` if the text there was replaced.
+    pub fn map(&self, position: Position) -> Option<Position> {
+        if position <= self.start {
+            Some(position)
+        } else {
+            (position >= self.old_end).then(|| self.shift(position))
+        }
+    }
+
     /// `position` must not be before the end of the change.
     fn shift(&self, position: Position) -> Position {
         let line = (position.line + self.new_end.line).saturating_sub(self.old_end.line);

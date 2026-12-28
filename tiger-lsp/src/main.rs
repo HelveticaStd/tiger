@@ -7,6 +7,7 @@
 // `Uri` has a cell inside, but it is compared and hashed by its string.
 #![allow(clippy::mutable_key_type)]
 mod check;
+mod definition;
 mod diagnostics;
 mod documents;
 mod hints;

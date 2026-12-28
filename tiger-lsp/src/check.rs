@@ -20,6 +20,24 @@ pub struct Request<'a> {
     pub first: Option<&'a Path>,
 }
 
+/// A question to `vic3-tiger --serve`, which is answered with the results of an earlier check.
+#[derive(Debug, Serialize)]
+pub struct Query<'a> {
+    pub id: u64,
+    /// Find the definitions of what is at this place.
+    pub definition: Place<'a>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Place<'a> {
+    pub path: &'a Path,
+    /// Both start at 1, and the column counts characters.
+    pub line: u32,
+    pub column: u32,
+    /// The word at this place. It's used if tiger doesn't know what the place refers to.
+    pub word: &'a str,
+}
+
 /// A request to `vic3-tiger --serve-syntax`. The response is a list of reports.
 #[derive(Debug, Serialize)]
 pub struct SyntaxRequest<'a> {
@@ -39,6 +57,22 @@ pub enum Response {
         /// The scope types of the script blocks, by full path.
         scopes: BTreeMap<PathBuf, Vec<ScopeHint>>,
     },
+    /// From now on, queries are answered with the results of the next complete check. There is one
+    /// of these for each complete check, in the same order.
+    Indexed { indexed: bool },
+    /// The answer to the [`Query`] with this id.
+    Answer { id: u64, definitions: Vec<Definition> },
+}
+
+/// A place where something is defined.
+#[derive(Debug, Deserialize)]
+pub struct Definition {
+    pub path: PathBuf,
+    /// Both start at 1, and the column counts characters. The line is 0 for the file as a whole.
+    pub line: u32,
+    pub column: usize,
+    /// The number of characters.
+    pub length: usize,
 }
 
 /// The scope types of `this` in one block.
@@ -167,7 +201,8 @@ impl Worker {
         Ok(Self { id, root, child, stdin })
     }
 
-    /// Ask for a check. With `--serve`, this cancels the one in progress, which still gets a response.
+    /// Send a request. With `--serve`, a request for a check cancels the one in progress, which still
+    /// gets a response.
     pub fn request<R: Serialize>(&mut self, request: &R) -> Result<()> {
         let mut line = serde_json::to_vec(request)?;
         line.push(b'\n');

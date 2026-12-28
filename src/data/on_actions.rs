@@ -63,9 +63,9 @@ impl OnActions {
         self.on_actions.contains_key(key)
     }
 
+    /// Return the keys of all definitions. An `on_action` can have more than one.
     pub fn iter_keys(&self) -> impl Iterator<Item = &Token> {
-        // SAFETY: The item's constructor guarantees at least one element in `actions`.
-        self.on_actions.values().map(|item| &item.actions[0].0)
+        self.on_actions.values().flat_map(|item| item.actions.iter().map(|(key, _)| key))
     }
 
     pub fn validate(&self, data: &Everything, selection: Selection) {

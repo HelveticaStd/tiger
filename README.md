@@ -93,6 +93,8 @@ vim.lsp.enable("tiger")
 
 It uses the `vic3-tiger` in its own directory, or else the one in `PATH`. Use `--tiger <PATH>` to choose another. Put options for `vic3-tiger` after `--`, for example `tiger-lsp -- --game <GAME>`.
 
+Go-to-definition finds items, variables and localization keys, both in the mod and in the game files. It works after the first check is done.
+
 It also shows the scope type of script blocks as inlay hints, for example `state` after `every_scope_state = {`. Blocks have no hint if tiger can't narrow the type down to three or fewer. In Neovim, turn the hints on with `vim.lsp.inlay_hint.enable()`.
 
 Each check uses all CPU cores for about a second. Use `--save-only` to check only when you save a file.

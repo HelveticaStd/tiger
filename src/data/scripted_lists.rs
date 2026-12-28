@@ -63,7 +63,9 @@ impl ScriptedLists {
     }
 
     pub fn validate_call(&self, key: &Token, data: &Everything, sc: &mut ScopeContext) {
-        if let Some(item) = self.lists.get(key.as_str()) {
+        if data.refers_to_item(Item::ScriptedList, key)
+            && let Some(item) = self.lists.get(key.as_str())
+        {
             item.validate_call(key, data, sc);
         }
     }

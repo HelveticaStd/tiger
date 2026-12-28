@@ -1,18 +1,20 @@
 use std::collections::BTreeMap;
 use std::io::{BufWriter, Write, stdin, stdout};
+use std::mem::{forget, replace};
+use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, channel};
-use std::thread::spawn;
-use std::{mem::forget, path::PathBuf};
+use std::sync::{Arc, RwLock};
+use std::thread::{JoinHandle, spawn};
 
 use anyhow::{Context, Result, bail};
 use clap::{Parser, error::ErrorKind};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use tiger_lib::ModMetadata;
 use tiger_lib::{
-    Everything, VariableTypes, announce_check, check_syntax, disable_ansi_colors, emit_reports,
-    get_version_from_launcher, is_canceled, reset_for_reload, set_keep_parsed_files,
-    set_show_loaded_mods, set_show_vanilla, set_unsaved_files, start_check, suppress_from_json,
-    validate_config_file,
+    Definition, Everything, Index, VariableTypes, announce_check, check_syntax,
+    disable_ansi_colors, emit_reports, get_version_from_launcher, is_canceled, reset_for_reload,
+    set_keep_parsed_files, set_show_loaded_mods, set_show_vanilla, set_unsaved_files, start_check,
+    suppress_from_json, validate_config_file,
 };
 
 use crate::gamedir::{find_game_directory_steam, find_workshop_directory_steam};
@@ -259,6 +261,42 @@ struct Request {
     first: Option<PathBuf>,
 }
 
+/// A question about the mod, as it was in the latest complete check.
+#[derive(Deserialize)]
+struct Query {
+    /// Used in the answer.
+    id: u64,
+    /// Find the definitions of what is at this place.
+    definition: Place,
+}
+
+#[derive(Deserialize)]
+struct Place {
+    /// The full path of the file.
+    path: PathBuf,
+    /// Both start at 1, and the column counts characters.
+    line: u32,
+    column: u32,
+    /// The word at this place. It's used if tiger doesn't know what the place refers to.
+    word: String,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Message {
+    Query(Query),
+    Check(Request),
+}
+
+#[derive(Serialize)]
+struct Answer<'a> {
+    id: u64,
+    definitions: Vec<Definition<'a>>,
+}
+
+/// The index from the latest complete check.
+type SharedIndex = Arc<RwLock<Index>>;
+
 /// A request to check the syntax of one file.
 #[derive(Deserialize)]
 struct SyntaxRequest {
@@ -303,10 +341,16 @@ fn write_line(mut response: Vec<u8>) -> Result<()> {
 ///
 /// If the request has a `first` file, then there can be another response before that one. Its `preview`
 /// field has the reports from checking only that file.
+///
+/// Some time after each complete check there is an extra response with an `indexed` field. From then
+/// on, a [`Query`] is answered with the results of that check. Queries are answered right away, also
+/// during a check. Those responses have the `id` of the query.
 fn serve(args: &Cli) -> Result<()> {
     set_keep_parsed_files(true);
     let mut variable_types: Option<VariableTypes> = None;
-    for request in read_requests() {
+    let index = SharedIndex::default();
+    let mut indexer: Option<JoinHandle<()>> = None;
+    for request in read_requests(Arc::clone(&index)) {
         start_check();
         reset_for_reload();
         let request = request?;
@@ -317,6 +361,7 @@ fn serve(args: &Cli) -> Result<()> {
         let first = request.first.filter(|_| variable_types.is_some());
         everything.set_variable_types(variable_types.clone().unwrap_or_default());
         everything.enable_scope_hints();
+        everything.enable_references();
         load_files(args, &mut everything);
         if let Some(reports) = first.and_then(|path| everything.preview_file(&path))
             && !is_canceled()
@@ -329,31 +374,66 @@ fn serve(args: &Cli) -> Result<()> {
         validate(args, &mut everything);
 
         let mut response = Vec::new();
-        if is_canceled() {
-            response.extend_from_slice(b"null");
-        } else {
+        let is_complete = !is_canceled();
+        if is_complete {
             variable_types = Some(everything.take_variable_types());
             response.extend_from_slice(br#"{"reports":"#);
             emit_reports(&mut response, true, false, false);
             response.extend_from_slice(br#","scopes":"#);
             serde_json::to_writer(&mut response, &everything.scope_hints())?;
             response.push(b'}');
+        } else {
+            response.extend_from_slice(b"null");
         }
         write_line(response)?;
-        // This takes long enough to delay the next check.
-        spawn(move || drop(everything));
+        // Both of these take long enough to delay the next check.
+        if is_complete {
+            // Keep the indexes in order
+            if let Some(previous) = indexer.take() {
+                let _ = previous.join();
+            }
+            let index = Arc::clone(&index);
+            indexer = Some(spawn(move || {
+                let new = Index::new(&everything);
+                // Keep the lock while writing, so that no answer from the new index comes first.
+                let mut current = index.write().unwrap();
+                let old = replace(&mut *current, new);
+                // This only fails if stdout is closed, and then the next response fails too.
+                let _ = write_line(br#"{"indexed":true}"#.to_vec());
+                drop(current);
+                drop(old);
+                drop(everything);
+            }));
+        } else {
+            spawn(move || drop(everything));
+        }
     }
     Ok(())
 }
 
+fn answer(query: &Query, index: &Index) -> Result<()> {
+    let Place { path, line, column, word } = &query.definition;
+    let definitions = index.find_definitions(path, *line, *column, word);
+    write_line(serde_json::to_vec(&Answer { id: query.id, definitions })?)
+}
+
 /// Read the requests in the background, so that each one can cancel the check before it.
-fn read_requests() -> Receiver<Result<Request>> {
+/// Queries are answered here.
+fn read_requests(index: SharedIndex) -> Receiver<Result<Request>> {
     let (sender, receiver) = channel();
     spawn(move || {
         for line in stdin().lines() {
-            let request = line
+            let message = line
                 .map_err(Into::into)
                 .and_then(|line| serde_json::from_str(&line).context("invalid request"));
+            let request = match message {
+                Ok(Message::Query(query)) => match answer(&query, &index.read().unwrap()) {
+                    Ok(()) => continue,
+                    Err(error) => Err(error),
+                },
+                Ok(Message::Check(request)) => Ok(request),
+                Err(error) => Err(error),
+            };
             announce_check();
             if sender.send(request).is_err() {
                 break;

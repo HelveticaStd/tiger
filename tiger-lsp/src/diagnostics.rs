@@ -116,7 +116,7 @@ pub fn utf16_column(text: &str, chars: usize) -> u32 {
 }
 
 /// Tiger counts the byte order mark as a character in localization files. Editors don't.
-fn column_includes_bom(path: &Path) -> bool {
+pub fn column_includes_bom(path: &Path) -> bool {
     let mut start = [0; 3];
     path.extension().is_some_and(|ext| ext == "yml")
         && File::open(path).and_then(|mut file| file.read_exact(&mut start)).is_ok()

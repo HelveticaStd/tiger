@@ -253,7 +253,7 @@ pub fn validate_effect_field(
             }
             Effect::ScopeOrItem(outscopes, itype) => {
                 if let Some(token) = bv.expect_value()
-                    && !data.item_exists(itype, token.as_str())
+                    && !data.refers_to_item(itype, token)
                 {
                     validate_target(token, data, sc, outscopes);
                 }
