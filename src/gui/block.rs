@@ -371,7 +371,61 @@ impl GuiBlock {
 
     /// Validate the property fields of this [`GuiBlock`] and all its contents.
     pub fn validate(&self, data: &Everything, dc: &mut DataContext) {
+        self.validate_state_links();
         self.validate_inner(None, data, dc, true);
+    }
+
+    /// Check that every `next` in the states of this widget is the name of a state in this widget.
+    fn validate_state_links(&self) {
+        // Partial blocks may be used in a widget that has the missing states.
+        if self.is_partial || self.substnames_incomplete {
+            return;
+        }
+        let mut names = Vec::new();
+        let mut links = Vec::new();
+        self.collect_states(false, &mut names, &mut links);
+        if names.iter().any(|name| name.starts_with("[")) {
+            return;
+        }
+        for link in links {
+            if !link.starts_with("[") && !names.iter().any(|name| name.is(link.as_str())) {
+                let msg = format!("this widget has no state named `{link}`");
+                warn(ErrorKey::Gui).weak().msg(msg).loc(link).push();
+            }
+        }
+    }
+
+    /// Collect the values of the `name` and `next` properties from the states of this widget.
+    /// `in_state` is true if this block is part of a state.
+    fn collect_states<'a>(
+        &'a self,
+        in_state: bool,
+        names: &mut Vec<&'a Token>,
+        links: &mut Vec<&'a Token>,
+    ) {
+        if let Some(base) = &self.base {
+            base.collect_states(in_state, names, links);
+        }
+        for item in &self.items {
+            match item {
+                GuiItem::Property(WidgetProperty::name, _, BV::Value(name)) if in_state => {
+                    names.push(name);
+                }
+                GuiItem::Property(WidgetProperty::next, _, BV::Value(link)) if in_state => {
+                    links.push(link);
+                }
+                GuiItem::Subst(_, gui) | GuiItem::Template(gui) => {
+                    gui.collect_states(in_state, names, links);
+                }
+                GuiItem::ComplexProperty(gui)
+                    if gui.container
+                        == Some(PropertyContainer::ComplexProperty(WidgetProperty::state)) =>
+                {
+                    gui.collect_states(true, names, links);
+                }
+                _ => (),
+            }
+        }
     }
 
     /// Validate a block that is contained in another one and doesn't share its datacontext.
@@ -380,6 +434,7 @@ impl GuiBlock {
     /// already validated where they are written. Only a datacontext could make a difference.
     fn validate_contained(&self, data: &Everything, dc: &DataContext, is_local: bool) {
         if is_local || self.is_overridden || dc.sgui_name().is_some() {
+            self.validate_state_links();
             self.validate_inner(None, data, &mut dc.clone(), is_local);
         }
     }

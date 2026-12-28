@@ -57,6 +57,7 @@ use crate::rivers::Rivers;
 use crate::scope_hints::{ScopeHint, ScopeHints};
 use crate::scopes::Scopes;
 use crate::selection::Selection;
+use crate::shaders::Shaders;
 use crate::token::{Loc, Token};
 use crate::variables::{VarKind, VariableTypes, Variables};
 use crate::vic3::data::{
@@ -108,6 +109,9 @@ pub struct Everything {
 
     /// Tracks specifically the .dds files, and their formats and sizes.
     pub(crate) dds: DdsFiles,
+
+    /// Tracks the effects defined in the .shader files.
+    pub(crate) shaders: Shaders,
 
     /// A general database of item types. Most items go here. The ones that need special handling
     /// go in the separate databases listed below.
@@ -210,6 +214,7 @@ impl Everything {
             parser: ParserMemory::default(),
             fileset,
             dds: DdsFiles::default(),
+            shaders: Shaders::default(),
             config,
             warned_defines: RwLock::new(TigerHashSet::default()),
             database: Db::default(),
@@ -368,6 +373,7 @@ impl Everything {
 
             scope(|s| {
                 s.spawn(|_| self.fileset.handle(&mut self.dds, &self.parser));
+                s.spawn(|_| self.fileset.handle(&mut self.shaders, &self.parser));
                 s.spawn(|_| self.fileset.handle(&mut self.defines, &self.parser));
                 s.spawn(|_| self.fileset.handle(&mut self.triggers, &self.parser));
                 s.spawn(|_| self.fileset.handle(&mut self.effects, &self.parser));

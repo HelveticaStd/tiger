@@ -21,6 +21,12 @@ use WidgetProperty::*;
 pub enum GuiValidation {
     /// Accept any value; we don't know.
     UncheckedValue,
+    /// Any literal value, or a datatype expression.
+    ValueOrExpr,
+    /// The name of an effect from a `.shader` file, without the suffix for the widget's state.
+    EffectName,
+    /// One value from [`ALIGN`] or one of the corners, or a datatype expression.
+    LayoutAnchor,
     /// A datatype expression; we don't know the specific type.
     DatatypeExpr,
     /// A datatype expression that ends with a promote. Can be any type.
@@ -82,6 +88,8 @@ pub enum GuiValidation {
     MouseButtonSet(&'static [&'static str]),
     /// One of the strings in the array given here.
     Choice(&'static [&'static str]),
+    /// One of the strings in the array given here, but the array may be incomplete.
+    KnownChoice(&'static [&'static str]),
     /// A `|`-separated list of strings from the array given here.
     ChoiceSet(&'static [&'static str]),
     /// A block containing one widget, or the name of a template containing one widget.
@@ -529,6 +537,51 @@ impl<'a> TryFrom<&Lowercase<'a>> for WidgetProperty {
     }
 }
 
+/// These are from the strings in the game binary. There may be others.
+// LAST UPDATED VIC3 VERSION 1.15.3
+const GFX_TYPES: &[&str] = &[
+    "animatedbuttongfx",
+    "buttongfx",
+    "checkbuttongfx",
+    "coatofarmsbuttongfx",
+    "editboxgfx",
+    "entity3dwidgetgfx",
+    "entity_designer_gfx",
+    "entity_viewer_gfx",
+    "entitygfx",
+    "flag3dwidgetgfx",
+    "framedbuttongfx",
+    "framedprogressbargfx",
+    "icongfx",
+    "jomini_entitygfx",
+    "jomini_entitygfx_sprite",
+    "linegfx",
+    "linegfx_deprecated",
+    "material_preview_gfx",
+    "minimapgfx",
+    "nodelinegfx",
+    "piechartgfx",
+    "pieslicegfx",
+    "plotlinefillgfx",
+    "portraitbuttongfx",
+    "portraitpreviewgfx",
+    "progressbargfx",
+    "progresspiegfx",
+    "propstretchedicongfx",
+    "textboxgfx",
+    "togglepushbuttongfx",
+    "treemapslicegfx",
+    "videogfx",
+    "webwindowgfx",
+    "windowgfx",
+];
+
+/// These all occur in the game binary, but there may be others.
+const FONT_WEIGHTS: &[&str] =
+    &["light", "regular", "normal", "medium", "semibold", "bold", "extrabold"];
+
+pub const CORNERS: &[&str] = &["topleft", "topright", "bottomleft", "bottomright"];
+
 const LAYOUT_POLICIES: &[&str] = &["expanding", "fixed", "growing", "preferred", "shrinking"];
 
 pub const BLENDMODES: &[&str] = &[
@@ -581,7 +634,7 @@ impl GuiValidation {
             bottomtotop => Boolean,
             button_ignore => MouseButton(&["both", "none", "left", "right"]),
             button_tooltip_override => UncheckedValue, // TODO
-            button_trigger => UncheckedValue,          // only example is "none"
+            button_trigger => ValueOrExpr,             // only example is "none"
             buttontext => Widget,
             camera_fov_y_degrees => Integer,
             camera_look_at => CVector3f,
@@ -594,12 +647,12 @@ impl GuiValidation {
             checked => Boolean,
             clamp_pan_position => Boolean,
             clear_color => CVector4f,
-            click_mode => UncheckedValue,     // TODO
-            click_modifier => UncheckedValue, // TODO
+            click_mode => ValueOrExpr,     // TODO
+            click_modifier => ValueOrExpr, // TODO
             click_modifiers => ComplexProperty,
-            click_type => UncheckedValue, // TODO
+            click_type => ValueOrExpr, // TODO
             clicksound => ItemOrBlank(Item::Sound),
-            clicksoundlater => UncheckedValue, // TODO
+            clicksoundlater => ValueOrExpr, // TODO
             close_on_click_outside => Boolean,
             close_sound => Item(Item::Sound),
             coat_of_arms => Item(Item::File),
@@ -610,13 +663,13 @@ impl GuiValidation {
             color => Color,
             colormap_coordinates => UncheckedValue, // TODO
             colorpicker_reticule_icon => Widget,
-            conditions => UncheckedValue,   // TODO
-            confirmation => UncheckedValue, // TODO
+            conditions => ValueOrExpr,   // TODO
+            confirmation => ValueOrExpr, // TODO
             constantbuffers => DatatypeExpr,
             contextmenu_enabled => UncheckedValue, // TODO
             contextmenu_widget => UncheckedValue,  // TODO
-            cost => UncheckedValue,                // TODO
-            cursor => UncheckedValue,              // TODO
+            cost => ValueOrExpr,                   // TODO
+            cursor => ValueOrExpr,                 // TODO
             cursorcolor => Color,
             datacontext => Datacontext,
             datamodel => Datamodel,
@@ -644,18 +697,18 @@ impl GuiValidation {
             drag_drop_id => UncheckedValue, // TODO what are the options?
             dragdropargs => RawText,
             dragdropid => RawText,
-            draggable_behavior => UncheckedValue, // TODO
+            draggable_behavior => ValueOrExpr, // TODO
             draggable_by => MouseButtonSet(&["left", "right", "middle"]),
-            drop_target => UncheckedValue, // TODO
+            drop_target => ValueOrExpr, // TODO
             droptarget => Boolean,
             duration => Number,
             effect => DatatypeExpr,
-            effectname => UncheckedValue, // TODO validate effect names
-            effects => UncheckedValue,    // TODO
+            effectname => EffectName,
+            effects => ValueOrExpr, // TODO
             elide => Choice(&["right", "middle", "left"]),
             enabled => Boolean,
             enabled_input => UncheckedValue, // TODO
-            enabled_post_effects => UncheckedValue,
+            enabled_post_effects => ValueOrExpr,
             end_sound => ComplexProperty,
             endangle => NumberOrInt32,
             entity_enable_sound => Boolean,
@@ -675,7 +728,7 @@ impl GuiValidation {
             fontsize => Integer,
             fontsize_min => Integer,
             fonttintcolor => Color,
-            fontweight => UncheckedValue, // TODO: what are the options?
+            fontweight => KnownChoice(FONT_WEIGHTS),
             force_data_properties_update => Boolean,
             forcedown => DatatypeExpr,
             format_override => FormatOverride,
@@ -685,7 +738,7 @@ impl GuiValidation {
             framesize => CVector2i,
             from => CVector2f,
             gfx_environment_file => Item(Item::File),
-            gfxtype => UncheckedValue, // TODO: what are the options?
+            gfxtype => KnownChoice(GFX_TYPES),
             glow => ComplexProperty,
             glow_alpha => Number,
             glow_alpha_mask => Integer,
@@ -698,7 +751,7 @@ impl GuiValidation {
             grid_entity_name => Item(Item::Entity),
             header_height => Integer,
             highlightchecked => Boolean,
-            hold_time_factor => UncheckedValue, // TODO
+            hold_time_factor => ValueOrExpr, // TODO
             ignore_in_debug_draw => Boolean,
             ignore_layout => UncheckedValue, // TODO
             ignore_unset_buttons => MouseButtonSet(&["right", "middle", "left"]), // middle and left are guesses
@@ -710,7 +763,7 @@ impl GuiValidation {
             inherit_visibility => Choice(&["yes", "no", "hidden"]),
             inherit_visual_state => Boolean,
             input_action => Item(Item::Shortcut),
-            input_context => UncheckedValue, // TODO: what are the options?
+            input_context => ValueOrExpr,
             intersectionmask => Boolean,
             intersectionmask_texture => Item(Item::File),
             invert_reticule_color => Boolean,
@@ -719,7 +772,7 @@ impl GuiValidation {
             item => Widget,
             keyframe_editor_lane_container => Widget,
             layer => Item(Item::GuiLayer),
-            layoutanchor => UncheckedValue, // TODO: only example is "bottomleft"
+            layoutanchor => LayoutAnchor,
             layoutpolicy_horizontal => ChoiceSet(LAYOUT_POLICIES),
             layoutpolicy_vertical => ChoiceSet(LAYOUT_POLICIES),
             layoutstretchfactor_horizontal => NumberOrInt32,
@@ -728,7 +781,7 @@ impl GuiValidation {
             left_click_and_hold_action => UncheckedValue, // TODO
             line_cap => Boolean,
             line_feather_distance => Integer,
-            line_type => UncheckedValue, // TODO: only example is "nodeline"
+            line_type => KnownChoice(&["bspline", "line", "nodeline"]),
             list => Widget,
             Loop => Boolean,
             loopinterval => Number,
@@ -758,18 +811,18 @@ impl GuiValidation {
             mipmaplodbias => Integer,
             mirror => ChoiceSet(&["horizontal", "vertical"]),
             modal => Boolean,
-            modality => UncheckedValue, // TODO: only example is "all"
+            modality => ValueOrExpr, // TODO: only example is "all"
             modify_texture => ComplexProperty,
             movable => Boolean,
             multiline => Boolean,
             multiplicative_zoom => Boolean,
-            name => UncheckedValue,
-            next => UncheckedValue, // TODO: choices are states in the same widget
+            name => ValueOrExpr,
+            next => UncheckedValue, // checked in `GuiBlock::validate_state_links`
             noprogresstexture => Item(Item::File),
             odd_row_widget => Widget,
-            on_action => UncheckedValue,             // TODO
-            on_action_with_params => UncheckedValue, // TODO
-            on_escape_pressed => UncheckedValue,     // TODO
+            on_action => ValueOrExpr,             // TODO
+            on_action_with_params => ValueOrExpr, // TODO
+            on_escape_pressed => UncheckedValue,  // TODO
             on_finish => DatatypeExpr,
             on_input_action_shortcut => UncheckedValue, // TODO
             on_keyframe_move => DatatypeExpr,
@@ -791,9 +844,9 @@ impl GuiValidation {
             onenter_signal => DatatypeExpr,
             onfocusout => DatatypeExpr,
             onleave_signal => DatatypeExpr,
-            onmousedragfinished => UncheckedValue,
-            onmousedragged => UncheckedValue,
-            onmousedragstarted => UncheckedValue,
+            onmousedragfinished => DatatypeExpr,
+            onmousedragged => DatatypeExpr,
+            onmousedragstarted => DatatypeExpr,
             onmousehierarchyenter => DatatypeExpr,
             onmousehierarchyleave => DatatypeExpr,
             onpressed => DatatypeExpr,
@@ -840,8 +893,8 @@ impl GuiValidation {
             raw_tooltip => RawText,
             realtime => Boolean,
             recursive => Yes,
-            render_pass => UncheckedValue, // only example is an unknown datafunction
-            reorder_on_mouse => UncheckedValue, // TODO: only example is "presstop"
+            render_pass => DatatypeExpr,
+            reorder_on_mouse => ValueOrExpr, // TODO: only example is "presstop"
             resizable => Boolean,
             resizeparent => Boolean,
             resizetofit => UncheckedValue, // TODO
@@ -856,8 +909,8 @@ impl GuiValidation {
             rotate_uv => Number,
             row_height => Integer,
             scale => Number,
-            scale_mode => UncheckedValue, // TODO: only example is "fixedwidth"
-            scene => UncheckedValue,      // TODO
+            scale_mode => ValueOrExpr, // TODO: only example is "fixedwidth"
+            scene => UncheckedValue,   // TODO
             scissor => Boolean,
             screen_grab => UncheckedValue, // TODO
             scrollbar_horizontal => Widget,
@@ -889,8 +942,10 @@ impl GuiValidation {
             spriteborder_left => Integer,
             spriteborder_right => Integer,
             spriteborder_top => Integer,
-            spritetype => UncheckedValue, // TODO
-            stackmode => UncheckedValue,  // TODO only example is "top"
+            spritetype => {
+                KnownChoice(&["corneredstretched", "corneredtiled", "stretched", "tiled"])
+            }
+            stackmode => ValueOrExpr, // TODO only example is "top"
             start_sound => ComplexProperty,
             startangle => NumberOrInt32,
             state => ComplexProperty,
@@ -905,7 +960,7 @@ impl GuiValidation {
             textcontext => UncheckedValue, // TODO
             texture => Item(Item::File),
             texture_density => Number,
-            timeline_line_direction => UncheckedValue, // TODO only example is "up"
+            timeline_line_direction => ValueOrExpr, // TODO only example is "up"
             timeline_line_height => Integer,
             timeline_texts => Widget,
             timeline_time_points => Integer,
@@ -927,7 +982,7 @@ impl GuiValidation {
             track => Widget,
             track_highlight => UncheckedValue, // TODO
             track_range => UncheckedValue,     // TODO
-            tracknavigation => UncheckedValue, // TODO only example is "direct"
+            tracknavigation => ValueOrExpr,    // TODO only example is "direct"
             translate_uv => CVector2f,
             trigger_on_create => Boolean,
             trigger_when => Boolean,
@@ -937,7 +992,7 @@ impl GuiValidation {
             url => RawText,
             use_for_loading_screen => UncheckedValue, // TODO
             use_global_input_instance => UncheckedValue, // TODO
-            useragent => UncheckedValue,
+            useragent => ValueOrExpr,
             uv_scale => CVector2f,
             value => NumberOrInt32,
             video => Item(Item::File),
@@ -946,7 +1001,7 @@ impl GuiValidation {
             visible_at_creation => Boolean,
             wheelstep => NumberOrInt32,
             widgetanchor => Align,
-            widgetid => UncheckedValue,
+            widgetid => ValueOrExpr,
             width => Number,
             wrap_count => Number,
             wrap_length => UncheckedValue, // TODO

@@ -4,7 +4,7 @@ use crate::data::localization::LocaValue;
 use crate::datacontext::DataContext;
 use crate::datatype::{CodeArg, Datatype, validate_datatypes};
 use crate::everything::Everything;
-use crate::gui::properties::{ALIGN, BLENDMODES};
+use crate::gui::properties::{ALIGN, BLENDMODES, CORNERS};
 use crate::gui::{GuiCategories, GuiValidation, PropertyContainer, WidgetProperty};
 use crate::helpers::stringify_choices;
 use crate::item::Item;
@@ -46,6 +46,49 @@ pub fn validate_property(
         GuiValidation::UncheckedValue | GuiValidation::Format => {
             // TODO: validate Format as a format string
             _ = bv.expect_value();
+        }
+        GuiValidation::ValueOrExpr => {
+            if let Some(value) = bv.expect_value()
+                && value.starts_with("[")
+            {
+                validate_datatype_field(Datatype::Unknown, key, bv, data, dc, false);
+            }
+        }
+        GuiValidation::EffectName => {
+            if let Some(value) = bv.expect_value() {
+                if value.starts_with("[") {
+                    validate_datatype_field(Datatype::Unknown, key, bv, data, dc, false);
+                } else if !data.shaders.gui_effect_exists(value.as_str()) {
+                    let msg = format!("effect {value} not defined in gfx/FX/");
+                    warn(ErrorKey::MissingItem).msg(msg).loc(value).push();
+                }
+            }
+        }
+        GuiValidation::LayoutAnchor => {
+            if let Some(value) = bv.expect_value() {
+                if value.starts_with("[") {
+                    validate_datatype_field(Datatype::Unknown, key, bv, data, dc, false);
+                } else {
+                    let value_lc = value.as_str().to_ascii_lowercase();
+                    if !CORNERS.contains(&&*value_lc) && !ALIGN.contains(&&*value_lc) {
+                        let msg = format!("unknown {key} {value}");
+                        let info = format!("expected one of {}", stringify_choices(CORNERS));
+                        warn(ErrorKey::Choice).weak().msg(msg).info(info).loc(value).push();
+                    }
+                }
+            }
+        }
+        GuiValidation::KnownChoice(choices) => {
+            if let Some(value) = bv.expect_value() {
+                let value_lc = value.as_str().to_ascii_lowercase();
+                if value.starts_with("[") {
+                    validate_datatype_field(Datatype::Unknown, key, bv, data, dc, false);
+                } else if !choices.contains(&&*value_lc) {
+                    let msg = format!("unknown {key} {value}");
+                    let info = format!("known values are {}", stringify_choices(choices));
+                    warn(ErrorKey::Choice).weak().msg(msg).info(info).loc(value).push();
+                }
+            }
         }
         GuiValidation::DatatypeExpr | GuiValidation::Datamodel => {
             validate_datatype_field(Datatype::Unknown, key, bv, data, dc, false);

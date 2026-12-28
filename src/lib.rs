@@ -65,6 +65,7 @@ mod scope_hints;
 mod scopes;
 mod script_value;
 mod selection;
+mod shaders;
 mod special_tokens;
 mod syntax;
 mod text;
