@@ -4,6 +4,7 @@
 //! that individual functions can access all the defined game items.
 
 use std::borrow::Cow;
+use std::collections::BTreeMap;
 use std::fmt::Debug;
 use std::path::{Path, PathBuf};
 use std::sync::RwLock;
@@ -52,6 +53,7 @@ use crate::report::{
     take_reports,
 };
 use crate::rivers::Rivers;
+use crate::scope_hints::{ScopeHint, ScopeHints};
 use crate::scopes::Scopes;
 use crate::token::{Loc, Token};
 use crate::variables::{VarKind, VariableTypes, Variables};
@@ -138,6 +140,8 @@ pub struct Everything {
     pub(crate) history: History,
 
     pub(crate) variables: Variables,
+
+    pub(crate) scope_hints: ScopeHints,
 }
 
 impl Everything {
@@ -234,6 +238,7 @@ impl Everything {
             coas: Coas::default(),
             history: History::default(),
             variables,
+            scope_hints: ScopeHints::default(),
         })
     }
 
@@ -454,6 +459,7 @@ impl Everything {
         self.script_values.clear_caches();
         self.localization.clear_validated();
         self.warned_defines.write().unwrap().clear();
+        self.scope_hints.clear();
     }
 
     /// Validate everything that can contain script that sets variables, and determine the scope
@@ -475,6 +481,16 @@ impl Everything {
             take_reports();
         }
         restore_reports(earlier_reports);
+    }
+
+    /// Collect the scope types of the script blocks in the mod during validation.
+    pub fn enable_scope_hints(&mut self) {
+        self.scope_hints.enable();
+    }
+
+    /// Return the scope types that were collected, by the full path of the file.
+    pub fn scope_hints(&self) -> BTreeMap<String, Vec<ScopeHint>> {
+        self.scope_hints.by_file()
     }
 
     /// Return the types of the script variables, for use with [`Self::set_variable_types`].

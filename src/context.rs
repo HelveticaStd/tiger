@@ -3,7 +3,7 @@
 use std::borrow::Cow;
 use std::thread::panicking;
 
-use crate::block::BV;
+use crate::block::{BV, Block};
 use crate::everything::Everything;
 use crate::helpers::{ActionOrEvent, TigerHashMap, TigerHashSet, stringify_choices};
 use crate::macros::{MACRO_MAP, MacroMapIndex};
@@ -1690,6 +1690,14 @@ impl ScopeContext {
     /// Return true iff it's possible that `this` is the same type as one of the `scopes` types.
     pub fn can_be(&self, scopes: Scopes, data: &Everything) -> bool {
         self.scopes(data).intersects(scopes)
+    }
+
+    /// Record the scope types of `this` in `block`, to show them in an editor. Do this after
+    /// validating the block, because that can narrow them down.
+    pub fn record_hint(&self, block: &Block, data: &Everything) {
+        if !self.no_warn && data.scope_hints.wants(block.loc) {
+            data.scope_hints.add(block.loc, self.scopes(data));
+        }
     }
 
     /// Return the possible scope types of this scope level.

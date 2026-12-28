@@ -58,6 +58,7 @@ impl DbKind for CommanderOrder {
             // TODO: `NOT = { has_trait = foo }` in this trigger will be misrepresented in the UI
             let mut sc = ScopeContext::new(Scopes::Character, key);
             validate_trigger(block, data, &mut sc, Tooltipped::No);
+            sc.record_hint(block, data);
         });
         vd.field_validated_block("modifier", |block, data| {
             let vd = Validator::new(block, data);

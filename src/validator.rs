@@ -748,6 +748,10 @@ impl<'a> Validator<'a> {
                 false,
             );
             sc.assume_check();
+            // The iterator that a `filter` belongs to already has a hint.
+            if name != "filter" {
+                sc.record_hint(block, data);
+            }
         })
     }
 
@@ -777,6 +781,7 @@ impl<'a> Validator<'a> {
                 tooltipped,
                 false,
             );
+            sc.record_hint(block, data);
         })
     }
 
@@ -809,6 +814,7 @@ impl<'a> Validator<'a> {
                 tooltipped,
                 false,
             );
+            sc.record_hint(block, data);
         })
     }
 
@@ -836,6 +842,7 @@ impl<'a> Validator<'a> {
                 tooltipped,
                 &mut SpecialTokens::none(),
             );
+            sc.record_hint(block, data);
         })
     }
 
@@ -865,6 +872,7 @@ impl<'a> Validator<'a> {
                 tooltipped,
                 &mut SpecialTokens::none(),
             );
+            sc.record_hint(block, data);
         })
     }
 
@@ -897,6 +905,7 @@ impl<'a> Validator<'a> {
                 tooltipped,
                 &mut SpecialTokens::none(),
             );
+            sc.record_hint(block, data);
         })
     }
 

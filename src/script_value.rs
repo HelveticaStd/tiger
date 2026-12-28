@@ -249,6 +249,7 @@ fn validate_inner(
                             sc.exit_loop();
                         }
                         made_changes = true;
+                        sc.record_hint(block, data);
                         sc.close();
                         have_value = TriBool::Maybe;
                     }
@@ -266,6 +267,7 @@ fn validate_inner(
                 let vd = Validator::new(block, data);
                 made_changes |= validate_inner(vd, block, data, sc, have_value, check_desc, nested);
                 have_value = TriBool::Maybe;
+                sc.record_hint(block, data);
             }
             sc.close();
         }

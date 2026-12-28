@@ -226,6 +226,7 @@ impl Effect {
                 our_sc = ScopeContext::new_unrooted(scopes, key);
                 our_sc.set_strict_scopes(false);
             }
+            our_sc.record_hint(&self.block, data);
             sc.expect_compatibility(&our_sc, key, data);
             special_tokens.merge(&our_st);
             self.cache.insert(key, &[], tooltipped, false, (our_sc, our_st, has_tooltip));
@@ -302,6 +303,7 @@ impl Effect {
                 our_sc.set_strict_scopes(false);
             }
 
+            our_sc.record_hint(&self.block, data);
             sc.expect_compatibility(&our_sc, key, data);
             special_tokens.merge(&our_st);
             self.cache.insert(key, args, tooltipped, false, (our_sc, our_st, has_tooltip));

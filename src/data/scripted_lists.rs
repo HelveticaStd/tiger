@@ -140,6 +140,7 @@ impl List {
         {
             sc.open_scope(outscope, token.clone());
             validate_trigger(block, data, sc, Tooltipped::No);
+            sc.record_hint(block, data);
             sc.close();
         }
     }

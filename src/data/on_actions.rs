@@ -158,6 +158,7 @@ fn validate_on_action_internal(
         if !*seen_trigger {
             *seen_trigger = true;
             validate_trigger(block, data, sc, Tooltipped::No);
+            sc.record_hint(block, data);
         }
     });
     vd.field_validated_block_sc("weight_multiplier", sc, validate_modifiers_with_base);
@@ -168,6 +169,7 @@ fn validate_on_action_internal(
             // The scopes and local variables that are set here don't reach the events and on_actions
             // that are fired below.
             validate_effect(block, data, &mut sc.clone(), Tooltipped::No);
+            sc.record_hint(block, data);
         }
     });
 

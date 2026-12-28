@@ -245,8 +245,9 @@ struct Request {
 
 /// Check the mod once for every request, until stdin is closed.
 ///
-/// Each request is a JSON object on one line. The response to it is the JSON array of reports, also
-/// on one line. If a check fails then the process exits with an error.
+/// Each request is a JSON object on one line. The response to it is a JSON object, also on one line.
+/// Its `reports` field has the array of reports, and `scopes` has the scope types of the script blocks
+/// for each file. If a check fails then the process exits with an error.
 fn serve(args: &Cli) -> Result<()> {
     set_keep_parsed_files(true);
     let mut variable_types = VariableTypes::default();
@@ -257,11 +258,15 @@ fn serve(args: &Cli) -> Result<()> {
         let mut everything = load(args)?;
         everything.load_config_filtering_rules();
         everything.set_variable_types(variable_types);
+        everything.enable_scope_hints();
         validate(args, &mut everything);
         variable_types = everything.take_variable_types();
 
-        let mut response = Vec::new();
+        let mut response = br#"{"reports":"#.to_vec();
         emit_reports(&mut response, true, false, false);
+        response.extend_from_slice(br#","scopes":"#);
+        serde_json::to_writer(&mut response, &everything.scope_hints())?;
+        response.push(b'}');
         // Newlines inside strings are escaped, so these are only there for formatting.
         response.retain(|&c| c != b'\n');
         response.push(b'\n');

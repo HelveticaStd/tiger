@@ -28,6 +28,10 @@ impl Documents {
         self.0.get(path).map(|document| document.version)
     }
 
+    pub fn text(&self, path: &Path) -> Option<&str> {
+        self.0.get(path).map(|document| document.text.as_str())
+    }
+
     pub fn versions(&self) -> BTreeMap<PathBuf, i32> {
         self.0.iter().map(|(path, document)| (path.clone(), document.version)).collect()
     }

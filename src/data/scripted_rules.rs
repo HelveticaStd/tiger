@@ -38,6 +38,7 @@ impl DbKind for ScriptedRule {
                 sc.define_list(list, *s, key);
             }
             validate_trigger(block, data, &mut sc, sr_sc.tooltipped);
+            sc.record_hint(block, data);
         } else {
             let msg = "unknown scripted rule";
             err(ErrorKey::Validation).msg(msg).loc(key).push();

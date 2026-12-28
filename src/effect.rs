@@ -393,6 +393,7 @@ pub fn validate_effect_field(
             if is_loop {
                 sc.exit_loop();
             }
+            sc.record_hint(b, data);
             sc.close();
         }
         return has_tooltip && tooltipped.is_tooltipped();
@@ -411,6 +412,7 @@ pub fn validate_effect_field(
         if let Some(block) = bv.expect_block() {
             validate_type_scope_block(key, block);
             has_tooltip |= validate_effect(block, data, sc, tooltipped);
+            sc.record_hint(block, data);
         }
     }
     sc.close();

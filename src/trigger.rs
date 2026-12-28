@@ -382,6 +382,7 @@ fn validate_trigger_field(
                 negated,
             );
             sc.exit_loop();
+            sc.record_hint(block, data);
             sc.close();
             let check = sc.take_check();
             // With `count` or `percent`, it can be true without any of the scopes matching.
@@ -638,6 +639,7 @@ pub fn validate_trigger_rhs(
                 tooltipped,
                 negated,
             );
+            sc.record_hint(b, data);
             sc.close();
             let mut check = sc.take_check().given(&key_check);
             if matches!(cmp, Comparator::Equals(Question)) {

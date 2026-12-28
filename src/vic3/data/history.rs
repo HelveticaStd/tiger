@@ -106,6 +106,7 @@ impl HistoryEffect {
     pub fn validate(&self, data: &Everything) {
         let mut sc = ScopeContext::new(Scopes::None, &self.key);
         validate_effect(&self.block, data, &mut sc, Tooltipped::No);
+        sc.record_hint(&self.block, data);
     }
 }
 

@@ -2,26 +2,30 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use crossbeam_channel::{Receiver, Sender, at, never, select, unbounded};
-use lsp_server::{Connection, ErrorCode, Message, Notification, Response};
+use lsp_server::{Connection, ErrorCode, Message, Notification, Request, RequestId, Response};
 use lsp_types::notification::{
-    DidChangeTextDocument, DidCloseTextDocument, DidOpenTextDocument, DidSaveTextDocument,
+    Cancel, DidChangeTextDocument, DidCloseTextDocument, DidOpenTextDocument, DidSaveTextDocument,
     LogMessage, Notification as _, PublishDiagnostics, ShowMessage,
 };
+use lsp_types::request::{InlayHintRefreshRequest, InlayHintRequest, Request as _};
 use lsp_types::{
-    Diagnostic, DidChangeTextDocumentParams, DidCloseTextDocumentParams, DidOpenTextDocumentParams,
-    DidSaveTextDocumentParams, InitializeParams, InitializeResult, LogMessageParams, MessageType,
-    PublishDiagnosticsParams, ServerCapabilities, ServerInfo, ShowMessageParams,
+    CancelParams, Diagnostic, DidChangeTextDocumentParams, DidCloseTextDocumentParams,
+    DidOpenTextDocumentParams, DidSaveTextDocumentParams, InitializeParams, InitializeResult,
+    InlayHintParams, LogMessageParams, MessageType, NumberOrString, OneOf,
+    PublishDiagnosticsParams, Range, ServerCapabilities, ServerInfo, ShowMessageParams,
     TextDocumentSyncKind, TextDocumentSyncOptions, TextDocumentSyncSaveOptions, Uri,
 };
 
-use crate::check::{Event, EventKind, Report, Request, Worker};
+use crate::check::{self, Event, EventKind, ScopeHint, Worker};
 use crate::diagnostics::from_reports;
 use crate::documents::Documents;
+use crate::hints::inlay_hints;
 use crate::mods::{containing_mod, find_mods};
 use crate::uri::uri_to_path;
 
@@ -54,6 +58,7 @@ pub fn run(connection: &Connection, config: Config) -> Result<()> {
                 }
                 .into(),
             ),
+            inlay_hint_provider: Some(OneOf::Left(true)),
             ..ServerCapabilities::default()
         },
         server_info: Some(ServerInfo {
@@ -70,11 +75,19 @@ pub fn run(connection: &Connection, config: Config) -> Result<()> {
         .and_then(|caps| caps.publish_diagnostics.as_ref())
         .and_then(|caps| caps.related_information)
         .unwrap_or(false);
+    let can_refresh_hints = params
+        .capabilities
+        .workspace
+        .as_ref()
+        .and_then(|caps| caps.inlay_hint.as_ref())
+        .and_then(|caps| caps.refresh_support)
+        .unwrap_or(false);
     let (event_sender, event_receiver) = unbounded();
     let mut server = Server {
         connection,
         config,
         with_related,
+        can_refresh_hints,
         folders: workspace_folders(&params),
         documents: Documents::default(),
         mods: BTreeMap::new(),
@@ -82,6 +95,8 @@ pub fn run(connection: &Connection, config: Config) -> Result<()> {
         workers_started: 0,
         running: None,
         events: event_sender,
+        hint_requests: Vec::new(),
+        refreshes: 0,
     };
     server.check_only_mod();
     server.main_loop(&event_receiver)
@@ -103,6 +118,8 @@ struct ModState {
     due: Option<Instant>,
     /// The files that the editor currently has diagnostics for.
     published: BTreeSet<Uri>,
+    /// The scope types from the latest check, by full path.
+    scopes: BTreeMap<PathBuf, Vec<ScopeHint>>,
     /// The error from the latest check, to avoid showing the same one after every change.
     error: Option<String>,
 }
@@ -120,6 +137,8 @@ struct Server<'a> {
     config: Config,
     /// Whether the editor supports related locations in diagnostics.
     with_related: bool,
+    /// Whether the server can ask the editor to request the inlay hints again.
+    can_refresh_hints: bool,
     folders: Vec<PathBuf>,
     /// This stays empty if unsaved changes are ignored.
     documents: Documents,
@@ -130,12 +149,24 @@ struct Server<'a> {
     workers_started: u64,
     running: Option<Running>,
     events: Sender<Event>,
+    /// The requests for inlay hints that are waiting for a check.
+    hint_requests: Vec<HintRequest>,
+    /// The number of times that the editor was asked to refresh the inlay hints.
+    refreshes: i32,
+}
+
+#[derive(Debug)]
+struct HintRequest {
+    id: RequestId,
+    path: PathBuf,
+    range: Range,
 }
 
 impl Server<'_> {
     fn main_loop(&mut self, events: &Receiver<Event>) -> Result<()> {
         loop {
             self.start_due_check()?;
+            self.answer_hint_requests()?;
             let next_due = self.mods.values().filter_map(|state| state.due).min();
             let timer = match next_due {
                 Some(due) if self.running.is_none() => at(due),
@@ -147,10 +178,7 @@ impl Server<'_> {
                         if self.connection.handle_shutdown(&request)? {
                             return Ok(());
                         }
-                        let error = format!("unsupported request {}", request.method);
-                        let code = ErrorCode::MethodNotFound as i32;
-                        let response = Response::new_err(request.id, code, error);
-                        self.connection.sender.send(response.into())?;
+                        self.handle_request(request)?;
                     }
                     Ok(Message::Notification(notification)) => self.handle(notification)?,
                     Ok(Message::Response(_)) => (),
@@ -161,6 +189,62 @@ impl Server<'_> {
                 recv(timer) -> _ => (),
             }
         }
+    }
+
+    fn handle_request(&mut self, request: Request) -> Result<()> {
+        if request.method == InlayHintRequest::METHOD {
+            let params: InlayHintParams = serde_json::from_value(request.params)?;
+            let path = uri_to_path(&params.text_document.uri).unwrap_or_default();
+            self.hint_requests.push(HintRequest { id: request.id, path, range: params.range });
+            return Ok(());
+        }
+        let error = format!("unsupported request {}", request.method);
+        self.respond(Response::new_err(request.id, ErrorCode::MethodNotFound as i32, error))
+    }
+
+    /// Answer the requests for inlay hints, except for mods that still have to be checked. Not all
+    /// editors can be told to refresh the hints, so an answer from before the check could stay on
+    /// the screen.
+    fn answer_hint_requests(&mut self) -> Result<()> {
+        for request in std::mem::take(&mut self.hint_requests) {
+            let root = self.mod_of(&request.path);
+            let state = root.as_ref().and_then(|root| self.mods.get(root));
+            let is_running = self.running.as_ref().is_some_and(|r| Some(&r.root) == root.as_ref());
+            if is_running || state.is_some_and(|state| state.due.is_some()) {
+                self.hint_requests.push(request);
+                continue;
+            }
+            let hints = state.and_then(|state| state.scopes.get(&request.path));
+            let hints = hints.map_or_else(Vec::new, |hints| {
+                if let Some(text) = self.documents.text(&request.path) {
+                    inlay_hints(hints, text, request.range)
+                } else {
+                    let text = fs::read_to_string(&request.path).unwrap_or_default();
+                    inlay_hints(hints, &text, request.range)
+                }
+            });
+            self.respond(Response::new_ok(request.id, hints))?;
+        }
+        Ok(())
+    }
+
+    fn cancel(&mut self, id: NumberOrString) -> Result<()> {
+        let id = match id {
+            NumberOrString::Number(id) => RequestId::from(id),
+            NumberOrString::String(id) => RequestId::from(id),
+        };
+        // Other requests have already been answered
+        if let Some(index) = self.hint_requests.iter().position(|request| request.id == id) {
+            self.hint_requests.remove(index);
+            let code = ErrorCode::RequestCanceled as i32;
+            self.respond(Response::new_err(id, code, "canceled".to_owned()))?;
+        }
+        Ok(())
+    }
+
+    fn respond(&self, response: Response) -> Result<()> {
+        self.connection.sender.send(response.into())?;
+        Ok(())
     }
 
     fn handle(&mut self, notification: Notification) -> Result<()> {
@@ -209,6 +293,9 @@ impl Server<'_> {
                         self.schedule(root, CHANGE_DELAY);
                     }
                 }
+            }
+            Cancel::METHOD => {
+                self.cancel(serde_json::from_value::<CancelParams>(params)?.id)?;
             }
             _ => (),
         }
@@ -278,7 +365,7 @@ impl Server<'_> {
                 )?
             }
         };
-        worker.request(&Request { unsaved: self.documents.unsaved() })?;
+        worker.request(&check::Request { unsaved: self.documents.unsaved() })?;
         self.worker = Some(worker);
         self.running = Some(Running { root, versions: self.documents.versions() });
         Ok(())
@@ -294,13 +381,15 @@ impl Server<'_> {
             _ if !is_current => (),
             EventKind::Response(response) => {
                 if let Some(running) = self.running.take() {
-                    match serde_json::from_slice::<Vec<Report>>(&response) {
-                        Ok(reports) => {
-                            let files = from_reports(&reports, self.with_related);
+                    match serde_json::from_slice::<check::Response>(&response) {
+                        Ok(response) => {
+                            let files = from_reports(&response.reports, self.with_related);
                             self.publish(&running, files)?;
+                            self.update_scopes(&running.root, response.scopes)?;
                         }
                         Err(error) => {
-                            let message = format!("could not read the vic3-tiger reports: {error}");
+                            let message =
+                                format!("could not read the vic3-tiger response: {error}");
                             self.report_error(&running.root, message)?;
                         }
                     }
@@ -352,6 +441,23 @@ impl Server<'_> {
             ))?;
         }
         self.mods.entry(running.root.clone()).or_default().published = published;
+        Ok(())
+    }
+
+    fn update_scopes(
+        &mut self,
+        root: &Path,
+        scopes: BTreeMap<PathBuf, Vec<ScopeHint>>,
+    ) -> Result<()> {
+        let state = self.mods.entry(root.to_path_buf()).or_default();
+        state.scopes = scopes;
+        // Do this even if they are the same, because editing the text can remove hints.
+        if self.can_refresh_hints {
+            self.refreshes += 1;
+            let method = InlayHintRefreshRequest::METHOD.to_owned();
+            let request = Request::new(self.refreshes.into(), method, ());
+            self.connection.sender.send(request.into())?;
+        }
         Ok(())
     }
 

@@ -14,6 +14,7 @@ pub use crate::report::{
     add_loaded_mod_root, disable_ansi_colors, emit_reports, log, reset_for_reload,
     set_output_style, set_show_loaded_mods, set_show_vanilla, suppress_from_json, take_reports,
 };
+pub use crate::scope_hints::ScopeHint;
 pub use crate::token::{Loc, Token};
 pub use crate::unsaved::set_unsaved_files;
 pub use crate::variables::VariableTypes;
@@ -51,6 +52,7 @@ mod pathtable;
 mod pdxfile;
 mod report;
 mod rivers;
+mod scope_hints;
 mod scopes;
 mod script_value;
 mod special_tokens;

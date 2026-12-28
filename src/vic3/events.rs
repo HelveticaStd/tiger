@@ -130,6 +130,7 @@ pub fn validate_event(event: &Event, data: &Everything, sc: &mut ScopeContext) {
         }
         sc.wipe_temporaries();
         validate_effect(block, data, sc, tooltipped);
+        sc.record_hint(block, data);
     });
 }
 
@@ -179,4 +180,5 @@ fn validate_event_option(
         tooltipped,
         &mut SpecialTokens::none(),
     );
+    sc.record_hint(block, data);
 }

@@ -18,6 +18,23 @@ pub struct Request<'a> {
     pub unsaved: BTreeMap<&'a str, &'a str>,
 }
 
+/// The response from `vic3-tiger --serve`.
+#[derive(Debug, Deserialize)]
+pub struct Response {
+    pub reports: Vec<Report>,
+    /// The scope types of the script blocks, by full path.
+    pub scopes: BTreeMap<PathBuf, Vec<ScopeHint>>,
+}
+
+/// The scope types of `this` in one block.
+#[derive(Debug, Deserialize)]
+pub struct ScopeHint {
+    /// The location of the block's opening brace. Both start at 1, and the column counts characters.
+    pub line: u32,
+    pub column: usize,
+    pub scopes: String,
+}
+
 /// One report in the response from `vic3-tiger --serve`.
 #[derive(Debug, Deserialize)]
 pub struct Report {

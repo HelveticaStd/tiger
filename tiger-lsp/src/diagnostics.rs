@@ -111,7 +111,7 @@ fn range(loc: &Location) -> Range {
 }
 
 /// Convert a character count to the UTF-16 count that LSP uses. It is limited to the end of the line.
-fn utf16_column(text: &str, chars: usize) -> u32 {
+pub fn utf16_column(text: &str, chars: usize) -> u32 {
     text.chars().take(chars).map(|c| if c.len_utf16() == 2 { 2 } else { 1 }).sum()
 }
 

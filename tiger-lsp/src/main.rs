@@ -1,5 +1,5 @@
 //! A language server that runs `vic3-tiger` on the mod being edited and publishes its reports as
-//! diagnostics.
+//! diagnostics. It also shows the scope types of script blocks as inlay hints.
 //!
 //! Tiger runs as a separate process, because it keeps global state. The process is reused until a
 //! different mod is checked.
@@ -9,6 +9,7 @@
 mod check;
 mod diagnostics;
 mod documents;
+mod hints;
 mod mods;
 mod server;
 mod uri;
