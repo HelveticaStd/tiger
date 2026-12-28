@@ -13,6 +13,7 @@ use crate::report::{ErrorKey, Severity, err, warn};
 use crate::scopes::Scopes;
 use crate::token::Token;
 use crate::validator::Validator;
+use tiger_tables::datatype::Vic3Datatype;
 
 pub fn validate_property(
     property: WidgetProperty,
@@ -92,6 +93,16 @@ pub fn validate_property(
         }
         GuiValidation::DatatypeExpr => {
             validate_datatype_field(Datatype::Unknown, key, bv, data, dc, false);
+        }
+        GuiValidation::Callback => {
+            // Other return types can't be checked: the game runs some functions that return a value,
+            // such as `GetVariableSystem.Toggle`, but not others.
+            let rtype = validate_datatype_field(Datatype::void, key, bv, data, dc, false);
+            if rtype == Datatype::Vic3(Vic3Datatype::Command) {
+                let msg = format!("this does nothing in {key} because the command is not executed");
+                let info = "use Execute( ) around the command";
+                warn(ErrorKey::Datafunctions).msg(msg).info(info).loc(bv).push();
+            }
         }
         GuiValidation::Datamodel => {
             let rtype = validate_datatype_field(Datatype::Unknown, key, bv, data, dc, false);
@@ -443,16 +454,25 @@ pub fn validate_datatype_field(
                             dc.set_sgui_name(name.clone());
                         }
                     }
-                    return validate_datatypes(
+                    // Callers that expect void report other types themselves.
+                    let expect_type =
+                        if dtype == Datatype::void { Datatype::Unknown } else { dtype };
+                    let rtype = validate_datatypes(
                         &chain,
                         data,
                         &mut sc,
                         dc,
-                        dtype,
+                        expect_type,
                         None,
                         format.as_ref(),
                         allow_promote,
                     );
+                    if dtype == Datatype::Unknown && rtype == Datatype::void {
+                        let msg = format!("{key} needs a value, but this does not return one");
+                        warn(ErrorKey::Datafunctions).msg(msg).loc(value).push();
+                        return Datatype::Unknown;
+                    }
+                    return rtype;
                 }
                 LocaValue::Error => (),
                 _ => {
