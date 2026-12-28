@@ -7,7 +7,7 @@ pub use crate::everything::Everything;
 pub use crate::filecache::set_keep_parsed_files;
 pub use crate::fileset::FileKind;
 pub use crate::helpers::{TigerHashMap, TigerHashSet};
-pub use crate::index::{Definition, Index};
+pub use crate::index::{Definition, Index, SymbolInfo};
 pub use crate::item::Item;
 pub use crate::launcher_settings::get_version_from_launcher;
 pub use crate::mod_metadata::ModMetadata;

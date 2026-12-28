@@ -11,7 +11,7 @@ use clap::{Parser, error::ErrorKind};
 use serde::{Deserialize, Serialize};
 use tiger_lib::ModMetadata;
 use tiger_lib::{
-    Definition, Everything, Index, VariableTypes, announce_check, check_syntax,
+    Definition, Everything, Index, SymbolInfo, VariableTypes, announce_check, check_syntax,
     disable_ansi_colors, emit_reports, get_version_from_launcher, is_canceled, reset_for_reload,
     set_keep_parsed_files, set_show_loaded_mods, set_show_vanilla, set_unsaved_files, start_check,
     suppress_from_json, validate_config_file,
@@ -266,8 +266,17 @@ struct Request {
 struct Query {
     /// Used in the answer.
     id: u64,
+    #[serde(flatten)]
+    question: Question,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Question {
     /// Find the definitions of what is at this place.
-    definition: Place,
+    Definition(Place),
+    /// Describe what is at this place.
+    Hover(Place),
 }
 
 #[derive(Deserialize)]
@@ -291,7 +300,15 @@ enum Message {
 #[derive(Serialize)]
 struct Answer<'a> {
     id: u64,
-    definitions: Vec<Definition<'a>>,
+    #[serde(flatten)]
+    result: Found<'a>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Found<'a> {
+    Definitions(Vec<Definition<'a>>),
+    Symbols(Vec<SymbolInfo<'a>>),
 }
 
 /// The index from the latest complete check.
@@ -376,7 +393,7 @@ fn serve(args: &Cli) -> Result<()> {
         let mut response = Vec::new();
         let is_complete = !is_canceled();
         if is_complete {
-            variable_types = Some(everything.take_variable_types());
+            variable_types = Some(everything.variable_types());
             response.extend_from_slice(br#"{"reports":"#);
             emit_reports(&mut response, true, false, false);
             response.extend_from_slice(br#","scopes":"#);
@@ -412,9 +429,15 @@ fn serve(args: &Cli) -> Result<()> {
 }
 
 fn answer(query: &Query, index: &Index) -> Result<()> {
-    let Place { path, line, column, word } = &query.definition;
-    let definitions = index.find_definitions(path, *line, *column, word);
-    write_line(serde_json::to_vec(&Answer { id: query.id, definitions })?)
+    let result = match &query.question {
+        Question::Definition(Place { path, line, column, word }) => {
+            Found::Definitions(index.find_definitions(path, *line, *column, word))
+        }
+        Question::Hover(Place { path, line, column, word }) => {
+            Found::Symbols(index.describe(path, *line, *column, word))
+        }
+    };
+    write_line(serde_json::to_vec(&Answer { id: query.id, result })?)
 }
 
 /// Read the requests in the background, so that each one can cancel the check before it.

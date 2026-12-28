@@ -337,6 +337,13 @@ impl Localization {
             .flat_map(|hash| hash.values().map(|item| &item.key))
     }
 
+    /// Return the keys with their texts, one language after the other.
+    pub fn iter_texts(&self) -> impl Iterator<Item = (&Token, &Token)> {
+        self.iter_lang()
+            .flat_map(|lang| self.locas[lang].values())
+            .filter_map(|entry| Some((&entry.key, entry.orig.as_ref()?)))
+    }
+
     pub fn verify_exists_implied(&self, key: &str, token: &Token, max_sev: Severity) {
         if key.is_empty() {
             return;

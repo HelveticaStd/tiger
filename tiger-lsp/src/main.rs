@@ -11,6 +11,7 @@ mod definition;
 mod diagnostics;
 mod documents;
 mod hints;
+mod hover;
 mod mods;
 mod server;
 mod shift;

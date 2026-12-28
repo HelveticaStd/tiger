@@ -11,8 +11,14 @@ use crate::pathtable::{PathTable, PathTableIndex};
 use crate::scopes::Scopes;
 use crate::token::Loc;
 
-/// Don't show the scope types of a block if there are more than this.
+/// Don't show the scope types if there are more than this.
 const MAX_SCOPE_TYPES: u32 = 3;
+
+/// Return `None` if the scope types say too little to be useful.
+pub(crate) fn describe_scopes(scopes: Scopes) -> Option<String> {
+    let is_useful = !scopes.is_empty() && scopes.bits().count_ones() <= MAX_SCOPE_TYPES;
+    is_useful.then(|| scopes.to_string())
+}
 
 /// The scope types of `this` in one block.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -60,8 +66,8 @@ impl ScopeHints {
         let mut files: BTreeMap<PathTableIndex, Vec<ScopeHint>> = BTreeMap::new();
         if let Some(hints) = &self.0 {
             for (&(idx, line, column), &scopes) in hints.lock().unwrap().iter() {
-                if !scopes.is_empty() && scopes.bits().count_ones() <= MAX_SCOPE_TYPES {
-                    let hint = ScopeHint { line, column, scopes: scopes.to_string() };
+                if let Some(scopes) = describe_scopes(scopes) {
+                    let hint = ScopeHint { line, column, scopes };
                     files.entry(idx).or_default().push(hint);
                 }
             }

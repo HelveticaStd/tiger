@@ -16,7 +16,6 @@
 //! they are tracked by the [`ScopeContext`](crate::context::ScopeContext) instead.
 
 use std::fmt::{Display, Formatter};
-use std::mem::take;
 use std::sync::{Mutex, RwLock};
 
 use crate::block::{BV, Block, Comparator, Eq::Single, Field};
@@ -577,8 +576,8 @@ impl Variables {
     }
 
     /// Return what was learned in the latest validation pass.
-    pub fn take_types(&self) -> VariableTypes {
-        VariableTypes(take(&mut *self.known.write().unwrap()))
+    pub fn types(&self) -> VariableTypes {
+        VariableTypes(self.known.read().unwrap().clone())
     }
 
     /// Use what was learned from an earlier version of the mod in the first validation pass.

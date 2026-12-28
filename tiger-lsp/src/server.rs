@@ -13,21 +13,26 @@ use lsp_types::notification::{
     Cancel, DidChangeTextDocument, DidCloseTextDocument, DidOpenTextDocument, DidSaveTextDocument,
     LogMessage, Notification as _, PublishDiagnostics, ShowMessage,
 };
-use lsp_types::request::{GotoDefinition, InlayHintRefreshRequest, InlayHintRequest, Request as _};
+use lsp_types::request::{
+    GotoDefinition, HoverRequest, InlayHintRefreshRequest, InlayHintRequest, Request as _,
+};
 use lsp_types::{
     CancelParams, Diagnostic, DidChangeTextDocumentParams, DidCloseTextDocumentParams,
-    DidOpenTextDocumentParams, DidSaveTextDocumentParams, GotoDefinitionParams, InitializeParams,
-    InitializeResult, InlayHintParams, Location, LogMessageParams, MessageType, NumberOrString,
-    OneOf, PublishDiagnosticsParams, Range, ServerCapabilities, ServerInfo, ShowMessageParams,
-    TextDocumentPositionParams, TextDocumentSyncKind, TextDocumentSyncOptions,
-    TextDocumentSyncSaveOptions, Uri,
+    DidOpenTextDocumentParams, DidSaveTextDocumentParams, GotoDefinitionParams, HoverParams,
+    HoverProviderCapability, InitializeParams, InitializeResult, InlayHintParams, Location,
+    LogMessageParams, MarkupKind, MessageType, NumberOrString, OneOf, PublishDiagnosticsParams,
+    Range, ServerCapabilities, ServerInfo, ShowMessageParams, TextDocumentPositionParams,
+    TextDocumentSyncKind, TextDocumentSyncOptions, TextDocumentSyncSaveOptions, Uri,
 };
 
-use crate::check::{self, Definition, Event, EventKind, Report, ScopeHint, Worker};
+use crate::check::{
+    self, Definition, Event, EventKind, Place, Question, Report, ScopeHint, SymbolInfo, Worker,
+};
 use crate::definition::{location, place};
 use crate::diagnostics::from_reports;
 use crate::documents::Documents;
 use crate::hints::inlay_hints;
+use crate::hover::hover;
 use crate::mods::{containing_mod, find_mods};
 use crate::uri::{path_to_uri, uri_to_path};
 
@@ -65,6 +70,7 @@ pub fn run(connection: &Connection, config: Config) -> Result<()> {
             ),
             inlay_hint_provider: Some(OneOf::Left(true)),
             definition_provider: Some(OneOf::Left(true)),
+            hover_provider: Some(HoverProviderCapability::Simple(true)),
             ..ServerCapabilities::default()
         },
         server_info: Some(ServerInfo {
@@ -81,6 +87,13 @@ pub fn run(connection: &Connection, config: Config) -> Result<()> {
         .and_then(|caps| caps.publish_diagnostics.as_ref())
         .and_then(|caps| caps.related_information)
         .unwrap_or(false);
+    // The formats are in order of preference
+    let hover_markup = params
+        .capabilities
+        .text_document
+        .as_ref()
+        .and_then(|caps| caps.hover.as_ref()?.content_format.as_ref()?.first().cloned())
+        .unwrap_or(MarkupKind::PlainText);
     let can_refresh_hints = params
         .capabilities
         .workspace
@@ -93,6 +106,7 @@ pub fn run(connection: &Connection, config: Config) -> Result<()> {
         connection,
         config,
         with_related,
+        hover_markup,
         can_refresh_hints,
         folders: workspace_folders(&params),
         documents: Documents::default(),
@@ -103,7 +117,7 @@ pub fn run(connection: &Connection, config: Config) -> Result<()> {
         canceled: 0,
         indexing: VecDeque::new(),
         indexed: None,
-        definition_requests: BTreeMap::new(),
+        query_requests: BTreeMap::new(),
         queries: 0,
         syntax_worker: None,
         syntax_running: VecDeque::new(),
@@ -164,6 +178,8 @@ struct Server<'a> {
     config: Config,
     /// Whether the editor supports related locations in diagnostics.
     with_related: bool,
+    /// The format that the editor prefers for hover texts.
+    hover_markup: MarkupKind,
     /// Whether the server can ask the editor to request the inlay hints again.
     can_refresh_hints: bool,
     folders: Vec<PathBuf>,
@@ -183,8 +199,8 @@ struct Server<'a> {
     indexing: VecDeque<BTreeMap<PathBuf, String>>,
     /// The contents of the open files in the check that `worker` uses to answer queries.
     indexed: Option<BTreeMap<PathBuf, String>>,
-    /// The requests for definitions that `worker` hasn't answered, by the id of the query.
-    definition_requests: BTreeMap<u64, RequestId>,
+    /// The editor's requests that `worker` hasn't answered, by the id of the query.
+    query_requests: BTreeMap<u64, RequestId>,
     queries: u64,
     /// The process that checks the syntax of open files, which doesn't have to wait for `worker`.
     syntax_worker: Option<Worker>,
@@ -229,6 +245,8 @@ impl Server<'_> {
         }
     }
 
+    // The enum constructors are not generic enough to pass them without a closure.
+    #[allow(clippy::redundant_closure)]
     fn handle_request(&mut self, request: Request) -> Result<()> {
         if request.method == InlayHintRequest::METHOD {
             let params: InlayHintParams = serde_json::from_value(request.params)?;
@@ -238,7 +256,13 @@ impl Server<'_> {
         }
         if request.method == GotoDefinition::METHOD {
             let params: GotoDefinitionParams = serde_json::from_value(request.params)?;
-            return self.find_definition(request.id, &params.text_document_position_params);
+            let at = params.text_document_position_params;
+            return self.query(request.id, &at, |place| Question::Definition(place));
+        }
+        if request.method == HoverRequest::METHOD {
+            let params: HoverParams = serde_json::from_value(request.params)?;
+            let at = params.text_document_position_params;
+            return self.query(request.id, &at, |place| Question::Hover(place));
         }
         let error = format!("unsupported request {}", request.method);
         self.respond(Response::new_err(request.id, ErrorCode::MethodNotFound as i32, error))
@@ -270,12 +294,18 @@ impl Server<'_> {
         Ok(())
     }
 
-    fn find_definition(&mut self, id: RequestId, at: &TextDocumentPositionParams) -> Result<()> {
+    /// Ask `worker` about what is at a position.
+    fn query(
+        &mut self,
+        id: RequestId,
+        at: &TextDocumentPositionParams,
+        question: for<'a> fn(Place<'a>) -> Question<'a>,
+    ) -> Result<()> {
         let path = uri_to_path(&at.text_document.uri).unwrap_or_default();
         let root = self.mod_of(&path);
         let worker = self.worker.as_mut().filter(|worker| Some(&worker.root) == root.as_ref());
         let (Some(worker), Some(indexed)) = (worker, &self.indexed) else {
-            return self.respond(Response::new_ok(id, Vec::<Location>::new()));
+            return self.respond(Response::new_ok(id, ()));
         };
         let saved;
         let text = if let Some(text) = self.documents.text(&path) {
@@ -286,39 +316,54 @@ impl Server<'_> {
         };
         let checked = indexed.get(&path).map(String::as_str);
         self.queries += 1;
-        let definition = place(&path, text, checked, at.position);
-        worker.request(&check::Query { id: self.queries, definition })?;
-        self.definition_requests.insert(self.queries, id);
+        let question = question(place(&path, text, checked, at.position));
+        worker.request(&check::Query { id: self.queries, question })?;
+        self.query_requests.insert(self.queries, id);
         Ok(())
     }
 
-    fn answer_definition_request(&mut self, query: u64, found: &[Definition]) -> Result<()> {
+    fn answer_definition(&mut self, query: u64, found: &[Definition]) -> Result<()> {
         // It's not there if the request was canceled
-        let Some(id) = self.definition_requests.remove(&query) else { return Ok(()) };
-        let locations: Vec<Location> = found
-            .iter()
-            .filter_map(|definition| {
-                let saved;
-                let current = if let Some(text) = self.documents.text(&definition.path) {
-                    text
-                } else {
-                    saved = read_saved(&definition.path);
-                    &saved
-                };
-                let indexed = self.indexed.as_ref();
-                let checked = indexed.and_then(|texts| texts.get(&definition.path));
-                location(definition, checked.map_or(current, String::as_str), current)
-            })
-            .collect();
+        let Some(id) = self.query_requests.remove(&query) else { return Ok(()) };
+        let locations: Vec<Location> =
+            found.iter().filter_map(|definition| self.current_location(definition)).collect();
         self.respond(Response::new_ok(id, locations))
+    }
+
+    /// Return where a definition is now, if its file was edited since the check.
+    fn current_location(&self, definition: &Definition) -> Option<Location> {
+        let saved;
+        let current = if let Some(text) = self.documents.text(&definition.path) {
+            text
+        } else {
+            saved = read_saved(&definition.path);
+            &saved
+        };
+        let indexed = self.indexed.as_ref();
+        let checked = indexed.and_then(|texts| texts.get(&definition.path));
+        location(definition, checked.map_or(current, String::as_str), current)
+    }
+
+    fn answer_hover(&mut self, query: u64, mut symbols: Vec<SymbolInfo>) -> Result<()> {
+        let Some(id) = self.query_requests.remove(&query) else { return Ok(()) };
+        for definition in symbols.iter_mut().flat_map(|symbol| &mut symbol.definitions) {
+            // Other files are rarely edited between checks, and reading them all can be slow.
+            if definition.line > 0
+                && self.documents.text(&definition.path).is_some()
+                && let Some(location) = self.current_location(definition)
+            {
+                definition.line = location.range.start.line + 1;
+            }
+        }
+        self.respond(Response::new_ok(id, hover(&symbols, &self.hover_markup)))
     }
 
     /// Do this when `worker` has stopped.
     fn forget_index(&mut self) -> Result<()> {
         self.indexing.clear();
         self.indexed = None;
-        for (_, id) in std::mem::take(&mut self.definition_requests) {
-            self.respond(Response::new_ok(id, Vec::<Location>::new()))?;
+        for (_, id) in std::mem::take(&mut self.query_requests) {
+            self.respond(Response::new_ok(id, ()))?;
         }
         Ok(())
     }
@@ -329,12 +374,12 @@ impl Server<'_> {
             NumberOrString::String(id) => RequestId::from(id),
         };
         let hint = self.hint_requests.iter().position(|request| request.id == id);
-        let query = self.definition_requests.iter().find(|(_, request)| **request == id);
+        let query = self.query_requests.iter().find(|(_, request)| **request == id);
         let query = query.map(|(&query, _)| query);
         // Other requests have already been answered
         if hint.is_some() || query.is_some() {
             hint.map(|index| self.hint_requests.remove(index));
-            query.map(|query| self.definition_requests.remove(&query));
+            query.map(|query| self.query_requests.remove(&query));
             let code = ErrorCode::RequestCanceled as i32;
             self.respond(Response::new_err(id, code, "canceled".to_owned()))?;
         }
@@ -589,8 +634,11 @@ impl Server<'_> {
                         }
                         return Ok(());
                     }
-                    Ok(Some(check::Response::Answer { id, definitions })) => {
-                        return self.answer_definition_request(id, &definitions);
+                    Ok(Some(check::Response::Definitions { id, definitions })) => {
+                        return self.answer_definition(id, &definitions);
+                    }
+                    Ok(Some(check::Response::Symbols { id, symbols })) => {
+                        return self.answer_hover(id, symbols);
                     }
                     _ => (),
                 }

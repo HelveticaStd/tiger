@@ -135,7 +135,7 @@ fn validate(
     everything.set_variable_types(take(variable_types));
     let preview = latest.and_then(|path| everything.preview_file(path));
     everything.validate_all();
-    *variable_types = everything.take_variable_types();
+    *variable_types = everything.variable_types();
     everything.check_rivers();
     let mut output = Vec::new();
     emit_reports(&mut output, true, false, false);

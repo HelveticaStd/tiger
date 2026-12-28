@@ -1,5 +1,7 @@
 //! Remembers where items are defined and referred to, so that an editor can look them up.
 
+use std::collections::hash_map::Entry;
+use std::fmt::{Display, Formatter};
 use std::mem::take;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -11,10 +13,11 @@ use crate::everything::Everything;
 use crate::fileset::FileKind;
 use crate::helpers::{TigerHashMap, TigerHashSet};
 use crate::item::Item;
-use crate::pathtable::PathTableIndex;
+use crate::pathtable::{PathTable, PathTableIndex};
+use crate::scope_hints::describe_scopes;
 use crate::text::Text;
 use crate::token::{Loc, Token};
-use crate::variables::VarKind;
+use crate::variables::{VarKind, VarRef};
 
 /// The kinds of things that have a name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -26,6 +29,15 @@ pub(crate) enum Symbol {
 impl Symbol {
     fn all() -> impl Iterator<Item = Self> {
         Item::iter().map(Symbol::Item).chain(VarKind::ALL.into_iter().map(Symbol::Variable))
+    }
+}
+
+impl Display for Symbol {
+    fn fmt(&self, f: &mut Formatter) -> std::fmt::Result {
+        match self {
+            Symbol::Item(itype) => itype.fmt(f),
+            Symbol::Variable(kind) => kind.fmt(f),
+        }
     }
 }
 
@@ -84,6 +96,10 @@ impl References {
 pub struct Definition<'a> {
     /// The full path of the file.
     pub path: &'a Path,
+    /// The path inside the game or mod.
+    pub local: &'a Path,
+    /// Is it in the base game or a DLC?
+    pub vanilla: bool,
     /// Both start at 1, and the column counts characters. The line is 0 for the file as a whole.
     pub line: u32,
     pub column: u32,
@@ -91,15 +107,38 @@ pub struct Definition<'a> {
     pub length: usize,
 }
 
+/// What is known about an item or variable.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct SymbolInfo<'a> {
+    /// For example `law type` or `global variable`.
+    pub kind: String,
+    pub name: String,
+    /// The localization for the name.
+    pub text: Option<&'a str>,
+    /// The scope types of a variable's value.
+    pub value: Option<&'a str>,
+    pub definitions: Vec<Definition<'a>>,
+}
+
 /// The definitions of all items and variables, and the references to them in the mod.
 ///
 /// It doesn't depend on the [`Everything`] that it was made from, or on any global state.
 #[derive(Debug, Default)]
 pub struct Index {
-    files: TigerHashMap<PathTableIndex, Arc<Path>>,
+    files: TigerHashMap<PathTableIndex, IndexedFile>,
     definitions: TigerHashMap<(Symbol, Text), Vec<Loc>>,
     /// The references in each file, in order.
     references: TigerHashMap<Arc<Path>, Vec<Reference>>,
+    /// The text for each localization key, in one language.
+    texts: TigerHashMap<Text, Text>,
+    /// The scope types of the values of variables, if they are known.
+    values: TigerHashMap<(VarKind, Text), String>,
+}
+
+#[derive(Debug)]
+struct IndexedFile {
+    full: Arc<Path>,
+    local: Arc<Path>,
 }
 
 impl Index {
@@ -109,7 +148,8 @@ impl Index {
         let mut index = Self::default();
         for entry in data.fileset.ordered_files() {
             if let Some(idx) = entry.path_idx() {
-                index.files.insert(idx, entry.fullpath().into());
+                let (full, local) = (PathTable::lookup_fullpath(idx), PathTable::lookup_path(idx));
+                index.files.insert(idx, IndexedFile { full, local });
                 let name = entry.path().to_string_lossy().into_owned();
                 index.define(Symbol::Item(Item::File), name.into(), entry.into());
             }
@@ -122,11 +162,21 @@ impl Index {
         }
         for (kind, name, loc) in data.variables.iter_places() {
             index.define(Symbol::Variable(kind), name.clone(), loc);
+            if let Entry::Vacant(entry) = index.values.entry((kind, name.clone())) {
+                let var = VarRef::global(kind, name.clone());
+                if let Some(scopes) = describe_scopes(data.variables.scopes(&var)) {
+                    entry.insert(scopes);
+                }
+            }
+        }
+
+        for (key, text) in data.localization.iter_texts() {
+            index.texts.entry(key.text().clone()).or_insert_with(|| text.text().clone());
         }
 
         for (idx, reference) in data.references.take() {
-            if let Some(path) = index.files.get(&idx) {
-                index.references.entry(Arc::clone(path)).or_default().push(reference);
+            if let Some(file) = index.files.get(&idx) {
+                index.references.entry(Arc::clone(&file.full)).or_default().push(reference);
             }
         }
         for references in index.references.values_mut() {
@@ -158,19 +208,54 @@ impl Index {
         column: u32,
         word: &str,
     ) -> Vec<Definition<'_>> {
+        self.definitions_of(self.find_symbols(path, line, column, word))
+    }
+
+    /// Describe what the text at this location refers to. The parameters are the same as for
+    /// [`Self::find_definitions`].
+    pub fn describe(&self, path: &Path, line: u32, column: u32, word: &str) -> Vec<SymbolInfo<'_>> {
+        let mut symbols = self.find_symbols(path, line, column, word);
+        // The localization is shown as part of the other symbols.
+        let is_localization = |symbol| symbol == Symbol::Item(Item::Localization);
+        if symbols.iter().any(|&(symbol, _)| !is_localization(symbol)) {
+            symbols.retain(|&(symbol, _)| !is_localization(symbol));
+        }
+        symbols
+            .into_iter()
+            .map(|(symbol, name)| SymbolInfo {
+                kind: symbol.to_string(),
+                name: name.to_string(),
+                text: self.texts.get(&name).map(Text::as_str),
+                value: match symbol {
+                    Symbol::Variable(kind) => {
+                        self.values.get(&(kind, name.clone())).map(String::as_str)
+                    }
+                    Symbol::Item(_) => None,
+                },
+                definitions: self.definitions_of([(symbol, name)]),
+            })
+            .collect()
+    }
+
+    /// Return the names that the location refers to, if they have a definition.
+    fn find_symbols(&self, path: &Path, line: u32, column: u32, word: &str) -> Vec<(Symbol, Text)> {
         let references = self.references_at(path, line, column);
         for implied in [false, true] {
-            let names = references
+            let found: Vec<_> = references
                 .iter()
                 .filter(|reference| reference.implied == implied)
-                .map(|reference| (reference.symbol, reference.name.clone()));
-            let found = self.definitions_of(names);
+                .map(|reference| (reference.symbol, reference.name.clone()))
+                .filter(|key| self.definitions.contains_key(key))
+                .collect();
             if !found.is_empty() {
                 return found;
             }
         }
         let word = Text::from(word.to_owned());
-        self.definitions_of(Symbol::all().map(|symbol| (symbol, word.clone())))
+        Symbol::all()
+            .map(|symbol| (symbol, word.clone()))
+            .filter(|key| self.definitions.contains_key(key))
+            .collect()
     }
 
     /// Return the references that contain the location. If they start in different places, then only
@@ -186,13 +271,23 @@ impl Index {
         if found.iter().any(contains) { found } else { &[] }
     }
 
-    fn definitions_of<I: Iterator<Item = (Symbol, Text)>>(&self, names: I) -> Vec<Definition<'_>> {
+    fn definitions_of<I: IntoIterator<Item = (Symbol, Text)>>(
+        &self,
+        names: I,
+    ) -> Vec<Definition<'_>> {
         let mut found = Vec::new();
         for key in names {
             for loc in self.definitions.get(&key).into_iter().flatten() {
-                if let Some(path) = self.files.get(&loc.idx) {
+                if let Some(IndexedFile { full, local }) = self.files.get(&loc.idx) {
                     let length = if loc.line == 0 { 0 } else { key.1.chars().count() };
-                    found.push(Definition { path, line: loc.line, column: loc.column, length });
+                    found.push(Definition {
+                        path: full,
+                        local,
+                        vanilla: loc.kind.counts_as_vanilla(),
+                        line: loc.line,
+                        column: loc.column,
+                        length,
+                    });
                 }
             }
         }
@@ -210,7 +305,7 @@ mod tests {
         let path = Path::new("/index");
         let mut loc = Loc::for_file(path, FileKind::Mod, path);
         let mut index = Index::default();
-        index.files.insert(loc.idx, path.into());
+        index.files.insert(loc.idx, IndexedFile { full: path.into(), local: path.into() });
         for (line, itype, name) in [
             (1, Item::LawType, "law"),
             (2, Item::Country, "GBR"),
@@ -235,6 +330,8 @@ mod tests {
             reference(6, 1, 3, Item::Localization, "law_desc", true),
         ];
         index.references.insert(path.into(), references);
+        index.texts.insert("law".into(), "The Law".into());
+        index.texts.insert("law_desc".into(), "About the law".into());
         index
     }
 
@@ -249,6 +346,20 @@ mod tests {
         assert_eq!(lines(5, 2, ""), [1]);
         assert_eq!(lines(5, 3, ""), [2]);
         assert_eq!(lines(5, 6, ""), [2]);
+    }
+
+    #[test]
+    fn descriptions_have_the_localization() {
+        let mut index = index();
+        let (path, idx) = (Path::new("/index"), *index.files.keys().next().unwrap());
+        let loc = Loc { idx, kind: FileKind::Mod, line: 4, column: 1, link_idx: None };
+        index.define(Symbol::Item(Item::Localization), "law".into(), loc);
+        let describe = |line, word| {
+            let found = index.describe(path, line, 1, word);
+            found.iter().map(|info| (info.kind.clone(), info.text)).collect::<Vec<_>>()
+        };
+        assert_eq!(describe(9, "law"), [("law type".to_owned(), Some("The Law"))]);
+        assert_eq!(describe(6, ""), [("localization".to_owned(), Some("About the law"))]);
     }
 
     #[test]

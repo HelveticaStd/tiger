@@ -24,8 +24,17 @@ pub struct Request<'a> {
 #[derive(Debug, Serialize)]
 pub struct Query<'a> {
     pub id: u64,
+    #[serde(flatten)]
+    pub question: Question<'a>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Question<'a> {
     /// Find the definitions of what is at this place.
-    pub definition: Place<'a>,
+    Definition(Place<'a>),
+    /// Describe what is at this place.
+    Hover(Place<'a>),
 }
 
 #[derive(Debug, Serialize)]
@@ -60,14 +69,33 @@ pub enum Response {
     /// From now on, queries are answered with the results of the next complete check. There is one
     /// of these for each complete check, in the same order.
     Indexed { indexed: bool },
-    /// The answer to the [`Query`] with this id.
-    Answer { id: u64, definitions: Vec<Definition> },
+    /// The answer to the [`Query`] with this id, if that was a [`Question::Definition`].
+    Definitions { id: u64, definitions: Vec<Definition> },
+    /// The answer to the [`Query`] with this id, if that was a [`Question::Hover`].
+    Symbols { id: u64, symbols: Vec<SymbolInfo> },
+}
+
+/// What is known about an item or variable.
+#[derive(Debug, Deserialize)]
+pub struct SymbolInfo {
+    /// For example `law type` or `global variable`.
+    pub kind: String,
+    pub name: String,
+    /// The localization for the name.
+    pub text: Option<String>,
+    /// The scope types of a variable's value.
+    pub value: Option<String>,
+    pub definitions: Vec<Definition>,
 }
 
 /// A place where something is defined.
 #[derive(Debug, Deserialize)]
 pub struct Definition {
     pub path: PathBuf,
+    /// The path inside the game or mod.
+    pub local: PathBuf,
+    /// Is it in the base game or a DLC?
+    pub vanilla: bool,
     /// Both start at 1, and the column counts characters. The line is 0 for the file as a whole.
     pub line: u32,
     pub column: usize,

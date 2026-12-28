@@ -515,8 +515,8 @@ impl Everything {
     }
 
     /// Return the types of the script variables, for use with [`Self::set_variable_types`].
-    pub fn take_variable_types(&self) -> VariableTypes {
-        self.variables.take_types()
+    pub fn variable_types(&self) -> VariableTypes {
+        self.variables.types()
     }
 
     /// Start validation with variable types that were inferred from an earlier version of the mod.

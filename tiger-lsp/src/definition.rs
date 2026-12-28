@@ -101,7 +101,14 @@ mod tests {
     #[cfg(not(windows))]
     #[test]
     fn locations_are_in_the_current_text() {
-        let definition = Definition { path: "/file.txt".into(), line: 1, column: 3, length: 3 };
+        let definition = Definition {
+            path: "/file.txt".into(),
+            local: "file.txt".into(),
+            vanilla: false,
+            line: 1,
+            column: 3,
+            length: 3,
+        };
         let (checked, text) = ("😀 law = {\n", "new = 1\n😀 law = {\n");
         let range = |current| location(&definition, checked, current).unwrap().range;
         assert_eq!(range(checked), Range::new(Position::new(0, 3), Position::new(0, 6)));
