@@ -30,7 +30,7 @@ use crate::variables::Variables;
 #[derive(Debug, Default)]
 pub struct Effects {
     scope_overrides: TigerHashMap<Text, Scopes>,
-    effects: TigerHashMap<Text, Effect>,
+    items: TigerHashMap<Text, Effect>,
     /// Items with a prefix such as `REPLACE:`, to be loaded after all the others.
     prefixed: Vec<(Token, Block)>,
 }
@@ -42,29 +42,29 @@ impl Effects {
             err(ErrorKey::NameConflict).strong().msg(msg).loc(key).push();
         } else if let Some(name) =
             limited_item_prefix_should_insert(Item::ScriptedEffect, key, |key| {
-                self.effects.get(key).map(|entry| &entry.key)
+                self.items.get(key).map(|entry| &entry.key)
             })
         {
             let scope_override = self.scope_overrides.get(name.as_str()).copied();
             if block.source.is_some() {
                 MACRO_MAP.insert_or_get_loc(name.loc);
             }
-            if let Some(other) = self.effects.get(name.as_str()) {
+            if let Some(other) = self.items.get(name.as_str()) {
                 let identical = other.block.equivalent(&block);
                 identical_override_untidy(&name, &other.key, identical, "scripted effect");
             }
-            self.effects.insert(name.text().clone(), Effect::new(name, block, scope_override));
+            self.items.insert(name.text().clone(), Effect::new(name, block, scope_override));
         }
     }
 
     pub fn scan_variables(&self, registry: &mut Variables) {
-        for item in self.effects.values() {
+        for item in self.items.values() {
             registry.scan(&item.block);
         }
     }
 
     pub fn add_to_graph<'a>(&'a self, graph: &mut CodeGraph<'a>) {
-        for item in self.effects.values() {
+        for item in self.items.values() {
             graph.add_item(Item::ScriptedEffect, &item.key, [&item.block]);
         }
     }
@@ -72,32 +72,32 @@ impl Effects {
     /// Tell the variables registry which scripted effects take macro parameters, so that it can
     /// expand their calls.
     pub fn add_macro_effects(&self, registry: &mut Variables) {
-        for (name, item) in &self.effects {
+        for (name, item) in &self.items {
             registry.add_macro_effect(name.clone(), &item.block);
         }
     }
 
     pub fn exists(&self, key: &str) -> bool {
-        self.effects.contains_key(key)
+        self.items.contains_key(key)
     }
 
     pub fn iter_keys(&self) -> impl Iterator<Item = &Token> {
-        self.effects.values().map(|item| &item.key)
+        self.items.values().map(|item| &item.key)
     }
 
     pub fn get(&self, key: &str) -> Option<&Effect> {
-        self.effects.get(key)
+        self.items.get(key)
     }
 
     pub fn validate(&self, data: &Everything, selection: Selection) {
-        for item in self.effects.values().filter(|item| selection.has(&item.key)) {
+        for item in self.items.values().filter(|item| selection.has(&item.key)) {
             item.validate(data);
         }
     }
 
     /// Forget the results of earlier validation.
     pub fn clear_caches(&self) {
-        for item in self.effects.values() {
+        for item in self.items.values() {
             item.clear_cache();
         }
     }

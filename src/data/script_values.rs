@@ -25,14 +25,14 @@ use crate::variables::Variables;
 #[derive(Debug, Default)]
 pub struct ScriptValues {
     scope_overrides: TigerHashMap<Text, Scopes>,
-    script_values: TigerHashMap<Text, ScriptValue>,
+    items: TigerHashMap<Text, ScriptValue>,
     /// Items with a prefix such as `REPLACE:`, to be loaded after all the others.
     prefixed: Vec<(Token, BV)>,
 }
 
 impl ScriptValues {
     fn load_item(&mut self, key: &Token, bv: &BV) {
-        if let Some(other) = self.script_values.get(key.as_str())
+        if let Some(other) = self.items.get(key.as_str())
             && other.key.loc.kind >= key.loc.kind
         {
             if other.bv.equivalent(bv) {
@@ -46,15 +46,15 @@ impl ScriptValues {
             err(ErrorKey::NameConflict).strong().msg(msg).loc(key).push();
         } else {
             match item_prefix_should(Item::ScriptValue, key, |key| {
-                self.script_values.get(key).map(|entry| &entry.key)
+                self.items.get(key).map(|entry| &entry.key)
             }) {
                 PrefixShould::Insert(name) => {
-                    if let Some(other) = self.script_values.get(name.as_str()) {
+                    if let Some(other) = self.items.get(name.as_str()) {
                         let identical = other.bv.equivalent(bv);
                         identical_override_untidy(&name, &other.key, identical, "script value");
                     }
                     let scope_override = self.scope_overrides.get(name.as_str()).copied();
-                    self.script_values.insert(
+                    self.items.insert(
                         name.text().clone(),
                         ScriptValue::new(name, bv.clone(), scope_override),
                     );
@@ -65,8 +65,8 @@ impl ScriptValues {
                         err(ErrorKey::Prefixes).msg(msg).loc(value).push();
                     }
                     BV::Block(block) => {
-                        self.script_values.entry(name.text().clone()).and_modify(|entry| {
-                            match &mut entry.bv {
+                        self.items.entry(name.text().clone()).and_modify(
+                            |entry| match &mut entry.bv {
                                 BV::Value(value) => {
                                     let msg = "cannot inject into a simple value";
                                     err(ErrorKey::Prefixes)
@@ -78,8 +78,8 @@ impl ScriptValues {
                                 BV::Block(old_block) => {
                                     old_block.append(&mut block.clone());
                                 }
-                            }
-                        });
+                            },
+                        );
                     }
                 },
                 PrefixShould::Ignore => (),
@@ -88,7 +88,7 @@ impl ScriptValues {
     }
 
     pub fn scan_variables(&self, registry: &mut Variables) {
-        for item in self.script_values.values() {
+        for item in self.items.values() {
             if let Some(block) = &item.bv.get_block() {
                 registry.scan(block);
             }
@@ -96,40 +96,40 @@ impl ScriptValues {
     }
 
     pub fn add_to_graph<'a>(&'a self, graph: &mut CodeGraph<'a>) {
-        for item in self.script_values.values() {
+        for item in self.items.values() {
             graph.add_item(Item::ScriptValue, &item.key, [&item.bv]);
         }
     }
 
     /// Forget the results of earlier validation.
     pub fn clear_caches(&self) {
-        for item in self.script_values.values() {
+        for item in self.items.values() {
             item.cache.clear();
         }
     }
 
     pub fn exists(&self, key: &str) -> bool {
-        self.script_values.contains_key(key)
+        self.items.contains_key(key)
     }
 
     pub fn iter_keys(&self) -> impl Iterator<Item = &Token> {
-        self.script_values.values().map(|item| &item.key)
+        self.items.values().map(|item| &item.key)
     }
 
     pub fn validate(&self, data: &Everything, selection: Selection) {
-        for item in self.script_values.values().filter(|item| selection.has(&item.key)) {
+        for item in self.items.values().filter(|item| selection.has(&item.key)) {
             item.validate(data);
         }
     }
 
     pub fn validate_call(&self, key: &Token, data: &Everything, sc: &mut ScopeContext) {
-        if let Some(item) = self.script_values.get(key.as_str()) {
+        if let Some(item) = self.items.get(key.as_str()) {
             item.validate_call(key, data, sc);
         }
     }
 
     pub fn validate_non_dynamic_call(&self, key: &Token, data: &Everything) {
-        if let Some(item) = self.script_values.get(key.as_str()) {
+        if let Some(item) = self.items.get(key.as_str()) {
             item.validate_non_dynamic_call(data);
         }
     }

@@ -9,6 +9,8 @@ removed; don't reintroduce per-game code or feature flags. This file is mainly a
 
 - Don't commit; the maintainer commits. When asked to "list" or "sort" reports, report findings
   and wait for confirmation before changing tiger.
+- Work isn't finished until all clippy warnings are resolved. This must print none:
+  `nix develop -c cargo clippy --release --workspace --all-targets --all-features`
 - The repo is colocated with **jj** (`.jj/`). jj auto-tracks new files, which shows as `A`
   (intent-to-add) in `git status`. Consequences:
   - `git stash` fails on intent-to-add files. To build a baseline, use a `git worktree`

@@ -46,7 +46,7 @@ impl OnActions {
         }
     }
 
-    /// The game engine fires the builtin on_actions. Others have to be fired by script.
+    /// The game engine fires the builtin `on_actions`. Others have to be fired by script.
     pub fn add_to_graph<'a>(&'a self, graph: &mut CodeGraph<'a>) {
         for item in self.on_actions.values() {
             let key = &item.actions[0].0;

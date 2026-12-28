@@ -84,12 +84,11 @@ pub struct CodeGraph<'a> {
 
 impl<'a> CodeGraph<'a> {
     /// Add an item that is only used if something refers to it.
-    pub fn add_item(
-        &mut self,
-        itype: Item,
-        key: &'a Token,
-        bodies: impl IntoIterator<Item = impl Into<Body<'a>>>,
-    ) {
+    pub fn add_item<I>(&mut self, itype: Item, key: &'a Token, bodies: I)
+    where
+        I: IntoIterator,
+        I::Item: Into<Body<'a>>,
+    {
         let bodies: Vec<Body> = bodies.into_iter().map(Into::into).collect();
         let mut parms = Vec::new();
         for body in &bodies {
@@ -109,7 +108,7 @@ impl<'a> CodeGraph<'a> {
     }
 
     /// Add script that is used by the game engine itself.
-    pub fn add_root(&mut self, body: impl Into<Body<'a>>) {
+    pub fn add_root<B: Into<Body<'a>>>(&mut self, body: B) {
         self.root_bodies.push(body.into());
     }
 
