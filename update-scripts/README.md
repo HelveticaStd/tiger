@@ -21,7 +21,9 @@ previous files in `out/previous/`.
 1. `./update-scripts/game_diff.sh` — what changed in the game between the last two commits of the
    game folder's own git repo. `--full` shows diffs of the schema-relevant files
    (`*.md`, defines, code on_actions, new directories).
-2. `./update-scripts/data_types.sh` — regenerate GUI datatype tables.
+2. `./update-scripts/data_types.sh` — regenerate GUI datatype tables. Then run
+   `./update-scripts/constness_sync.py` to test in a headless game which of the functions work on
+   read-only objects.
 3. `./update-scripts/docs_compare.py` — compare triggers/effects/iterators/targets/on_actions/
    static modifiers in `docs/` with tiger's tables. Already-`Removed` entries, control keywords and
    geographic-region iterators are filtered out. Most remaining SCOPE lines are long-standing

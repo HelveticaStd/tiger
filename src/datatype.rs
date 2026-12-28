@@ -284,6 +284,8 @@ pub fn validate_datatypes(
     expect_promote: bool,
 ) -> Datatype {
     let mut curtype = Datatype::Unknown;
+    // Set if the object so far is known to be const.
+    let mut const_from: Option<ConstSource> = None;
     let mut codes = Cow::from(&chain.codes[..]);
     let mut macro_count = 0;
     // Have to loop with `while` instead of `for` because the array can mutate during the loop because of macro substitution
@@ -598,6 +600,7 @@ pub fn validate_datatypes(
             data.script_values.validate_call(token, data, &mut sv_sc);
         }
 
+        const_from = validate_constness(&code.name, curtype, is_first, const_from.as_ref());
         curtype = rtype;
 
         if is_last
@@ -623,6 +626,75 @@ pub fn validate_datatypes(
         i += 1;
     }
     curtype
+}
+
+/// The promote that returned a const object.
+struct ConstSource {
+    name: Token,
+    /// A promote that returns a mutable object instead.
+    mutable_version: Option<String>,
+}
+
+/// Check that `name` can be used if the object of type `ltype` before it is const.
+/// Returns where the constness comes from if the result of `name` is const too.
+fn validate_constness(
+    name: &Token,
+    ltype: Datatype,
+    is_first: bool,
+    const_from: Option<&ConstSource>,
+) -> Option<ConstSource> {
+    use crate::vic3::tables::datafunctions::{
+        KEEPS_CONST_SET, NEEDS_MUTABLE_SET, RETURNS_CONST_SET,
+    };
+
+    if ltype == Datatype::Unknown && !is_first {
+        return None;
+    }
+    let key = (name.as_str(), ltype);
+    let exists = |name: &str| {
+        if is_first {
+            lookup_global_promote(name).is_some()
+        } else {
+            matches!(lookup_promote(name, ltype), LookupResult::Found(_, _))
+                || matches!(lookup_function(name, ltype), LookupResult::Found(_, _))
+        }
+    };
+
+    if let Some(source) = const_from
+        && NEEDS_MUTABLE_SET.contains(&key)
+    {
+        let const_version = if name.is("AccessSelf") {
+            Some("Self".to_owned())
+        } else {
+            name.as_str().strip_prefix("Access").map(|rest| format!("Get{rest}"))
+        }
+        .filter(|alt| exists(alt) && !NEEDS_MUTABLE_SET.contains(&(alt.as_str(), ltype)));
+        let info = match (const_version, &source.mutable_version) {
+            (Some(alt), _) => format!("use {alt} instead"),
+            (None, Some(alt)) => format!("use {alt} instead of {}", source.name),
+            (None, None) => String::new(),
+        };
+        let msg = format!("{name} does not work on a read-only {ltype}");
+        warn(ErrorKey::Datafunctions)
+            .msg(msg)
+            .info(info)
+            .loc(name)
+            .loc_msg(&source.name, "this returns a read-only object")
+            .push();
+        return None;
+    }
+
+    let is_const = RETURNS_CONST_SET.contains(&key)
+        || (const_from.is_some() && KEEPS_CONST_SET.contains(&key));
+    is_const.then(|| {
+        let mutable_version = name
+            .as_str()
+            .strip_prefix("Get")
+            .map(|rest| format!("Access{rest}"))
+            .filter(|alt| const_from.is_none() && exists(alt))
+            .filter(|alt| !RETURNS_CONST_SET.contains(&(alt.as_str(), ltype)));
+        ConstSource { name: name.clone(), mutable_version }
+    })
 }
 
 /// Return the codes in `chain`, with the data binding macros substituted.

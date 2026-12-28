@@ -40,6 +40,18 @@ pub static DATATYPE_AND_SCOPE_MAP: LazyLock<BiTigerHashMap<Datatype, Scopes>> =
         map
     });
 
+/// See [`NEEDS_MUTABLE_VIC3`]
+pub static NEEDS_MUTABLE_SET: LazyLock<TigerHashSet<(&'static str, Datatype)>> =
+    LazyLock::new(|| NEEDS_MUTABLE_VIC3.iter().copied().collect());
+
+/// See [`RETURNS_CONST_VIC3`]
+pub static RETURNS_CONST_SET: LazyLock<TigerHashSet<(&'static str, Datatype)>> =
+    LazyLock::new(|| RETURNS_CONST_VIC3.iter().copied().collect());
+
+/// See [`KEEPS_CONST_VIC3`]
+pub static KEEPS_CONST_SET: LazyLock<TigerHashSet<(&'static str, Datatype)>> =
+    LazyLock::new(|| KEEPS_CONST_VIC3.iter().copied().collect());
+
 /// See [`ITEM_TYPES_VIC3`]
 #[allow(clippy::type_complexity)]
 pub static ITEM_TYPES_MAP: LazyLock<TigerHashMap<(Datatype, &'static str), &'static [Datatype]>> =

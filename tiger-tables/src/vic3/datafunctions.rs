@@ -14,6 +14,15 @@ pub const PROMOTES_VIC3: &[(&str, Datatype, Args, Datatype)] = include!("include
 pub const FUNCTIONS_VIC3: &[(&str, Datatype, Args, Datatype)] =
     include!("include/data_functions.rs");
 
+// These are tested in the game by `update-scripts/constness_sync.py`. The type is `Unknown` for global
+// promotes. Functions that could not be tested are not included.
+/// The promotes and functions that don't work on a const object.
+pub const NEEDS_MUTABLE_VIC3: &[(&str, Datatype)] = include!("include/data_needs_mutable.rs");
+/// The promotes that always return a const object.
+pub const RETURNS_CONST_VIC3: &[(&str, Datatype)] = include!("include/data_returns_const.rs");
+/// The promotes that return a const object if they are used on one.
+pub const KEEPS_CONST_VIC3: &[(&str, Datatype)] = include!("include/data_keeps_const.rs");
+
 // These are inferred from the vanilla gui files by `munch-gui-contexts`.
 /// The types of the items in a datamodel, by the function that returns it and the type it's a
 /// function of. If there is more than one type, it's not known which is right.
