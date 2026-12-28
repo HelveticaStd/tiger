@@ -214,6 +214,12 @@ impl Gui {
         }
     }
 
+    pub fn types_and_templates(
+        &self,
+    ) -> (&TigerHashMap<Lowercase<'static>, GuiType>, &TigerHashMap<Text, GuiTemplate>) {
+        (&self.types, &self.templates)
+    }
+
     pub fn template_exists(&self, key: &str) -> bool {
         self.templates.contains_key(key)
     }
@@ -455,7 +461,7 @@ impl GuiWidget {
             &data.gui.templates,
         );
         let mut dc = DataContext::new();
-        guiblock.validate(None, data, &mut dc);
+        guiblock.validate(data, &mut dc);
     }
 }
 
@@ -529,7 +535,7 @@ impl GuiTemplate {
     pub fn validate(&self, data: &Everything) {
         let mut dc = DataContext::new();
         // unwrapping the Option is safe because they were all calculated during finalize
-        self.gui_block.read().unwrap().as_ref().unwrap().validate(None, data, &mut dc);
+        self.gui_block.read().unwrap().as_ref().unwrap().validate(data, &mut dc);
     }
 
     pub fn calculate_gui_block(
@@ -611,7 +617,7 @@ impl GuiType {
         }
         let mut dc = DataContext::new();
         // Unwrapping the Option is safe because they were all calculated during finalize
-        self.gui_block.read().unwrap().as_ref().unwrap().validate(None, data, &mut dc);
+        self.gui_block.read().unwrap().as_ref().unwrap().validate(data, &mut dc);
     }
 
     pub fn calculate_builtin(

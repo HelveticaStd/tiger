@@ -72,6 +72,10 @@ pub fn validate_property(
         }
         GuiValidation::Align => {
             if let Some(value) = bv.expect_value() {
+                if value.starts_with("[") {
+                    validate_datatype_field(Datatype::Unknown, key, bv, data, dc, false);
+                    return;
+                }
                 for part in value.split('|') {
                     if !ALIGN.contains(&part.as_str()) {
                         let msg = format!("unknown {key} {part}");
@@ -327,7 +331,7 @@ pub fn validate_property(
                 BV::Block(_block) => {
                     // TODO: verify that this block contains only one widget (though it may also
                     // have a recursive = yes field).
-                    // TODO: if this block is not recursive, validate it now.
+                    // The contents are validated by the caller.
                     // TODO: perform blockoverrides on this block.
                 }
             }
