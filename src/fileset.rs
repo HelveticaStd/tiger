@@ -97,9 +97,10 @@ impl FileEntry {
         self.path.file_name().unwrap()
     }
 
+    /// Only for use without a `Fileset`.
     pub(crate) fn store_in_pathtable(&mut self) {
         assert!(self.idx.is_none());
-        let idx = PathTable::store(self.kind, self.path.clone(), self.fullpath.clone());
+        let idx = PathTable::store(self.kind, &self.path, &self.fullpath);
         self.idx = Some(idx);
     }
 
@@ -413,9 +414,11 @@ impl Fileset {
             }
         }
 
-        for entry in &mut self.ordered_files {
+        let paths = self.ordered_files.iter().map(|e| (e.kind, e.path(), e.fullpath()));
+        let indexes = PathTable::store_all(paths);
+        for (entry, idx) in self.ordered_files.iter_mut().zip(indexes) {
             // Do this first, so that the token's loc uses the same index.
-            entry.store_in_pathtable();
+            entry.idx = Some(idx);
             let token = Token::new(&entry.filename().to_string_lossy(), (&*entry).into());
             self.filename_tokens.push(token);
             self.filenames.insert(entry.path.clone());

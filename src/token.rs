@@ -6,7 +6,7 @@ use std::cmp::Ordering;
 use std::fmt::{Debug, Display, Error, Formatter};
 use std::hash::Hash;
 use std::ops::{Bound, Range, RangeBounds};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 
 use crate::date::Date;
@@ -30,7 +30,7 @@ pub struct Loc {
 
 impl Loc {
     #[must_use]
-    pub(crate) fn for_file(pathname: PathBuf, kind: FileKind, fullpath: PathBuf) -> Self {
+    pub(crate) fn for_file(pathname: &Path, kind: FileKind, fullpath: &Path) -> Self {
         let idx = PathTable::store(kind, pathname, fullpath);
         Loc { idx, kind, line: 0, column: 0, link_idx: None }
     }
@@ -78,7 +78,7 @@ impl From<&FileEntry> for Loc {
         if let Some(idx) = entry.path_idx() {
             Loc { idx, kind: entry.kind(), line: 0, column: 0, link_idx: None }
         } else {
-            Self::for_file(entry.path().to_path_buf(), entry.kind(), entry.fullpath().to_path_buf())
+            Self::for_file(entry.path(), entry.kind(), entry.fullpath())
         }
     }
 }

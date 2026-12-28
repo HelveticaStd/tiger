@@ -740,6 +740,9 @@ const CREATORS: &[(&str, VarKind, Extract)] = &[
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+    use std::sync::atomic::{AtomicU32, Ordering};
+
     use super::*;
     use crate::fileset::FileKind;
 
@@ -795,9 +798,12 @@ mod tests {
         token("foo")
     }
 
-    /// Every token is in a new file, so that they all have different locs.
+    /// Every token is on a new line, so that they all have different locs.
     fn token(name: &str) -> Token {
-        Token::new(name, Loc::for_file("r".into(), FileKind::Mod, "r".into()))
+        static LINE: AtomicU32 = AtomicU32::new(1);
+        let mut loc = Loc::for_file(Path::new("r"), FileKind::Mod, Path::new("r"));
+        loc.line = LINE.fetch_add(1, Ordering::Relaxed);
+        Token::new(name, loc)
     }
 
     fn var(name: &'static str, owner: Scopes) -> VarRef {

@@ -30,6 +30,8 @@ impl Selection {
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use super::*;
     use crate::block::{BV, Comparator, Eq::Single};
     use crate::fileset::FileKind;
@@ -37,8 +39,9 @@ mod tests {
 
     #[test]
     fn items_with_contents_from_the_file_are_selected() {
-        let token =
-            |file: &str| Token::new("key", Loc::for_file(file.into(), FileKind::Mod, file.into()));
+        let token = |file: &str| {
+            Token::new("key", Loc::for_file(Path::new(file), FileKind::Mod, Path::new(file)))
+        };
         let (key, injected, other) = (token("a"), token("b"), token("c"));
         let mut block = Block::new(key.loc);
         let value = BV::Value(injected.clone());

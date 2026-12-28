@@ -78,13 +78,15 @@ impl ScopeHints {
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use super::*;
 
     #[test]
     fn types_are_combined_and_unknown_ones_left_out() {
         let mut hints = ScopeHints::default();
         hints.enable();
-        let mut loc = Loc::for_file("hints".into(), FileKind::Mod, "hints".into());
+        let mut loc = Loc::for_file(Path::new("hints"), FileKind::Mod, Path::new("hints"));
         loc.line = 2;
         hints.add(loc, Scopes::all());
         loc.line = 1;

@@ -52,14 +52,14 @@ pub fn clear_no_ideology_annotations() {
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
+    use std::path::Path;
 
     use super::*;
     use crate::fileset::FileKind;
 
     fn is_annotation(s: &str) -> bool {
-        let path = PathBuf::from("common/laws/test.txt");
-        is_no_ideology_comment(&Token::new(s, Loc::for_file(path.clone(), FileKind::Mod, path)))
+        let path = Path::new("common/laws/test.txt");
+        is_no_ideology_comment(&Token::new(s, Loc::for_file(path, FileKind::Mod, path)))
     }
 
     #[test]

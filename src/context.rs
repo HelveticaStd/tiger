@@ -2362,13 +2362,13 @@ impl IfElseBranches {
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
+    use std::path::Path;
 
     use super::*;
     use crate::fileset::FileKind;
 
     fn token(s: &str) -> Token {
-        Token::new(s, Loc::for_file(PathBuf::from("test"), FileKind::Mod, PathBuf::from("test")))
+        Token::new(s, Loc::for_file(Path::new("test"), FileKind::Mod, Path::new("test")))
     }
 
     /// Save `scope:x` in the first of two branches, then enter the second.

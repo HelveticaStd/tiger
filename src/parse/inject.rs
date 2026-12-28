@@ -106,14 +106,14 @@ pub fn clear_inject_annotations() {
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
+    use std::path::Path;
 
     use super::*;
     use crate::fileset::FileKind;
 
     fn token(s: &str) -> Token {
-        let path = PathBuf::from("common/static_modifiers/test.txt");
-        Token::new(s, Loc::for_file(path.clone(), FileKind::Mod, path))
+        let path = Path::new("common/static_modifiers/test.txt");
+        Token::new(s, Loc::for_file(path, FileKind::Mod, path))
     }
 
     fn pairs(annotation: &InjectAnnotation) -> Vec<(&str, &str)> {

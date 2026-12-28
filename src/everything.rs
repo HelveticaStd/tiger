@@ -244,7 +244,7 @@ impl Everything {
                 .ok_or(FilesError::ConfigUnreadable { path })?,
             path => {
                 let path = path.unwrap_or_else(|| PathBuf::from(config_file_name));
-                Block::new(Loc::for_file(path.clone(), FileKind::Mod, path))
+                Block::new(Loc::for_file(&path, FileKind::Mod, &path))
             }
         })
     }

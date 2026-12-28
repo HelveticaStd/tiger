@@ -20,7 +20,7 @@ use crate::macros::MACRO_MAP;
 use crate::parse::ignore::IgnoreFilter;
 use crate::parse::inject::clear_inject_annotations;
 use crate::parse::no_ideology::clear_no_ideology_annotations;
-use crate::pathtable::{PathTable, PathTableIndex};
+use crate::pathtable::PathTableIndex;
 use crate::report::error_loc::ErrorLoc;
 use crate::report::filter::ReportFilter;
 use crate::report::suppress::{Suppression, SuppressionKey};
@@ -458,7 +458,6 @@ pub fn reset_for_reload() {
     *errors = Errors { styles, suppress, ..Errors::default() };
     clear_inject_annotations();
     clear_no_ideology_annotations();
-    PathTable::clear();
     MACRO_MAP.clear();
 }
 
