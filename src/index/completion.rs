@@ -663,6 +663,6 @@ mod tests {
     fn fields_accept_what_the_mod_uses_in_them() {
         assert_eq!(complete(&["x"], Some("group"), ""), (0, vec!["lawgroup_test".to_owned()]));
         assert_eq!(complete(&[], Some("unknown"), "test."), (0, vec!["test.1".to_owned()]));
-        assert!(complete(&[], Some("unknown"), "te").1.is_empty());
+        assert_eq!(complete(&[], Some("unknown"), "te"), (0, vec![]));
     }
 }

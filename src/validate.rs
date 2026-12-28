@@ -1,6 +1,7 @@
 //! Validation functions that are useful for more than one data module.
 
 use std::fmt::{Display, Formatter};
+use std::str::FromStr;
 
 use crate::block::{BV, Block, BlockItem, Field};
 use crate::context::ScopeContext;
@@ -51,10 +52,10 @@ impl Display for ListType {
     }
 }
 
-impl TryFrom<&str> for ListType {
-    type Error = std::fmt::Error;
+impl FromStr for ListType {
+    type Err = std::fmt::Error;
 
-    fn try_from(from: &str) -> Result<Self, Self::Error> {
+    fn from_str(from: &str) -> Result<Self, Self::Err> {
         match from {
             "" => Ok(ListType::None),
             "any" => Ok(ListType::Any),

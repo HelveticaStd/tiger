@@ -4,7 +4,6 @@ version = "26.12.3"
 edition = "2024"
 license = "GPL-3.0-or-later"
 description = "Language server that shows the reports of vic3-tiger in your editor"
-homepage = "https://github.com/HelveticaStd/tiger"
 repository = "https://github.com/HelveticaStd/tiger"
 keywords = ["victoria3", "vic3", "lsp", "mods", "validator"]
 categories = ["development-tools", "game-development"]

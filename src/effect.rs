@@ -364,7 +364,7 @@ pub fn validate_effect_field(
     }
 
     if let Some((it_type, it_name)) = key.split_once('_')
-        && let Ok(ltype) = ListType::try_from(it_type.as_str())
+        && let Ok(ltype) = it_type.as_str().parse::<ListType>()
         && let Some((inscopes, outscope)) = scope_iterator(&it_name, data, sc)
     {
         if ltype.is_for_triggers() {

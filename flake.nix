@@ -30,7 +30,6 @@
               ./Cargo.lock
               ./build.rs
               ./src
-              ./benches
               ./tiger-lsp
               ./tiger-tables
               ./utils

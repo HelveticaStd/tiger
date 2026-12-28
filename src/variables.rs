@@ -829,7 +829,7 @@ mod tests {
         let mut v = Variables::new();
         set(&mut v, &var("foo", Scopes::Character), VarValue::Known(Scopes::Value));
         v.record_read(VarKind::Variable, &foo_token(), Scopes::Character | Scopes::State);
-        assert!(v.misplaced_reads(&v.solve()).is_empty());
+        assert_eq!(v.misplaced_reads(&v.solve()).len(), 0);
         v.record_read(VarKind::Variable, &foo_token(), Scopes::Country);
         assert_eq!(v.misplaced_reads(&v.solve()).len(), 1);
     }
@@ -840,7 +840,7 @@ mod tests {
         set(&mut v, &var("foo", Scopes::Character), VarValue::Known(Scopes::Value));
         v.register(VarKind::Variable, &foo_token());
         v.record_read(VarKind::Variable, &foo_token(), Scopes::Country);
-        assert!(v.misplaced_reads(&v.solve()).is_empty());
+        assert_eq!(v.misplaced_reads(&v.solve()).len(), 0);
     }
 
     #[test]

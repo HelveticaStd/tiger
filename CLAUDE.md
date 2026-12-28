@@ -9,8 +9,9 @@ removed; don't reintroduce per-game code or feature flags. This file is mainly a
 
 - Don't commit; the maintainer commits. When asked to "list" or "sort" reports, report findings
   and wait for confirmation before changing tiger.
-- Work isn't finished until all clippy warnings are resolved. This must print none:
-  `nix develop -c cargo clippy --release --workspace --all-targets --all-features`
+- Work isn't finished until all clippy warnings are resolved. GitHub uses the latest stable Rust,
+  which has more lints than the one in `nix develop`. This must print no warnings:
+  `nix develop -c nix shell github:oxalica/rust-overlay#rust -c cargo clippy --release --workspace --all-targets --all-features`
 - The repo is colocated with **jj** (`.jj/`). jj auto-tracks new files, which shows as `A`
   (intent-to-add) in `git status`. Consequences:
   - `git stash` fails on intent-to-add files. To build a baseline, use a `git worktree`

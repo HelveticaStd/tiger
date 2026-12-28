@@ -13,30 +13,17 @@ version = "26.12.3"
 edition = "2024"
 license = "GPL-3.0-or-later"
 description = "Library used by vic3-tiger. This library holds the bulk of the code for it."
-homepage = "https://github.com/amtep/tiger"
 repository = "https://github.com/amtep/tiger"
 readme = "README.md"
 rust-version = "1.88"
-
-[features]
-internal_benches = ["dep:divan", "dep:toml"]
 
 [build-dependencies]
 lalrpop = "0.22.0"
 
 [dependencies]
-# Benchmark deps
-# These must be optional dependencies enabled with a feature flag
-# If they are in dev-dependencies, the benchmarks won't run
-# https://github.com/nvzqz/divan/issues/26
-divan = { version = "0.1.21", optional = true }
-toml = { version = "0.9.5", optional = true }
-
-# Standard deps
 ansiterm = "0.12.2"
 anyhow = "1"
 as-any = "0.3.0"
-atomic_enum = "0.3.0"
 bimap = "0.6.3"
 bitflags = "2.10"
 bitvec = "1.0"
@@ -60,12 +47,6 @@ glob = "0.3.2"
 itertools = "0.14.0"
 
 tiger-tables = { path = "tiger-tables", version = "26.12.3" }
-
-[[bench]]
-name = "internals"
-harness = false
-
-required-features = ["internal_benches"]
 
 [profile.bench]
 debug = true
