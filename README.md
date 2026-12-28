@@ -162,6 +162,8 @@ The various path options are only needed if Tiger can't find the paths on its ow
   -V, --version              Print version
 ```
 
+To use `--serve` or `--serve-syntax` in your own tools, see the [protocol description](serve.md).
+
 ### License
 
 This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version.

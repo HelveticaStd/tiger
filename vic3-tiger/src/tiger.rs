@@ -369,6 +369,8 @@ fn write_line(mut response: Vec<u8>) -> Result<()> {
 /// Some time after each complete check there is an extra response with an `indexed` field. From then
 /// on, a [`Query`] is answered with the results of that check. Queries are answered right away, also
 /// during a check. Those responses have the `id` of the query.
+///
+/// The protocol is described in `serve.md`. Update that file when you change it.
 fn serve(args: &Cli) -> Result<()> {
     set_keep_parsed_files(true);
     let mut variable_types: Option<VariableTypes> = None;
