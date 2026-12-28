@@ -11,10 +11,11 @@ use clap::{Parser, error::ErrorKind};
 use serde::{Deserialize, Serialize};
 use tiger_lib::ModMetadata;
 use tiger_lib::{
-    CompletionContext, Completions, Definition, Everything, Index, SymbolInfo, VariableTypes,
-    announce_check, check_syntax, disable_ansi_colors, emit_reports, get_version_from_launcher,
-    is_canceled, reset_for_reload, set_keep_parsed_files, set_show_loaded_mods, set_show_vanilla,
-    set_unsaved_files, start_check, suppress_from_json, validate_config_file,
+    CompletionContext, Completions, Definition, Everything, Highlight, Index, Script, SymbolInfo,
+    VariableTypes, announce_check, check_syntax, disable_ansi_colors, emit_reports,
+    get_version_from_launcher, is_canceled, reset_for_reload, set_keep_parsed_files,
+    set_show_loaded_mods, set_show_vanilla, set_unsaved_files, start_check, suppress_from_json,
+    validate_config_file,
 };
 
 use crate::gamedir::{find_game_directory_steam, find_workshop_directory_steam};
@@ -279,6 +280,8 @@ enum Question {
     Hover(Place),
     /// Find names that can be typed here.
     Completion(CompletionContext),
+    /// Describe the words of a script.
+    Highlight(Script),
 }
 
 #[derive(Deserialize)]
@@ -312,6 +315,7 @@ enum Found<'a> {
     Definitions(Vec<Definition<'a>>),
     Symbols(Vec<SymbolInfo<'a>>),
     Completions(Completions<'a>),
+    Highlights(Vec<Highlight>),
 }
 
 /// The index from the latest complete check.
@@ -440,6 +444,7 @@ fn answer(query: &Query, index: &Index) -> Result<()> {
             Found::Symbols(index.describe(path, *line, *column, word))
         }
         Question::Completion(context) => Found::Completions(index.complete(context)),
+        Question::Highlight(script) => Found::Highlights(index.highlight(script)),
     };
     write_line(serde_json::to_vec(&Answer { id: query.id, result })?)
 }

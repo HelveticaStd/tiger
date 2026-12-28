@@ -37,6 +37,35 @@ pub enum Question<'a> {
     Hover(Place<'a>),
     /// Find names that can be typed here.
     Completion(CompletionContext<'a>),
+    /// Describe the words of a script.
+    Highlight(Script<'a>),
+}
+
+/// The words and blocks of a script file.
+#[derive(Debug, Serialize)]
+pub struct Script<'a> {
+    pub path: &'a Path,
+    /// Every block comes after the one that contains it.
+    pub blocks: Vec<ScriptBlock<'a>>,
+    pub words: Vec<ScriptWord<'a>>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ScriptBlock<'a> {
+    /// The index of the block that contains this one.
+    pub parent: Option<usize>,
+    #[serde(flatten)]
+    pub block: OpenBlock<'a>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ScriptWord<'a> {
+    /// The index of the block that contains the field.
+    pub block: Option<usize>,
+    /// The key of the field, if the word is its value or is in a list that is its value. Otherwise
+    /// the word is itself a key.
+    pub field: Option<&'a str>,
+    pub text: &'a str,
 }
 
 /// The script before the cursor.
@@ -99,6 +128,8 @@ pub enum Response {
     Symbols { id: u64, symbols: Vec<SymbolInfo> },
     /// The answer to the [`Query`] with this id, if that was a [`Question::Completion`].
     Completions { id: u64, completions: Completions },
+    /// The answer to the [`Query`] with this id, if that was a [`Question::Highlight`].
+    Highlights { id: u64, highlights: Vec<Highlight> },
 }
 
 #[derive(Debug, Deserialize)]
@@ -115,6 +146,40 @@ pub struct Completion {
     pub kind: String,
     /// The localization for the name.
     pub text: Option<String>,
+}
+
+/// What a word or a part of it is.
+#[derive(Debug, Deserialize)]
+pub struct Highlight {
+    /// The index in [`Script::words`].
+    pub word: usize,
+    /// The start and length of the part, in bytes.
+    pub start: usize,
+    pub length: usize,
+    pub kind: HighlightKind,
+    /// Is this where the name is defined?
+    pub definition: bool,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HighlightKind {
+    /// A part of a scope chain
+    Scope,
+    /// A trigger or effect of the game
+    Builtin,
+    /// A scripted effect, trigger, value, list or modifier
+    Scripted,
+    /// An iterator, or a trigger or effect that contains others
+    Control,
+    Field,
+    Item,
+    Variable,
+    /// A name that was made with `save_scope_as`
+    NamedScope,
+    /// One of a fixed list of values
+    Choice,
+    Localization,
 }
 
 /// What is known about an item or variable.

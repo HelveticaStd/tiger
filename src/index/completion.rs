@@ -24,7 +24,7 @@ const MAX_COMPLETIONS: usize = 500;
 /// If it's not known what fits, then only suggest names after this many characters.
 const MIN_TYPED: usize = 3;
 
-const ITERATOR_PREFIXES: [&str; 4] = ["any_", "every_", "ordered_", "random_"];
+pub(super) const ITERATOR_PREFIXES: [&str; 4] = ["any_", "every_", "ordered_", "random_"];
 
 /// The script before the cursor.
 #[derive(Debug, Deserialize)]
@@ -67,11 +67,11 @@ pub struct Completion<'a> {
 
 /// What can be used as a value.
 #[derive(Clone, Debug, Default)]
-struct Accepts {
-    symbols: Vec<Symbol>,
+pub(super) struct Accepts {
+    pub(super) symbols: Vec<Symbol>,
     /// Can it be a scope chain?
-    targets: bool,
-    words: &'static [&'static str],
+    pub(super) targets: bool,
+    pub(super) words: &'static [&'static str],
 }
 
 impl Accepts {
@@ -137,7 +137,7 @@ impl From<Effect> for Accepts {
 
 /// What is known about the innermost block.
 #[derive(Debug)]
-enum Surroundings {
+pub(super) enum Surroundings {
     /// Triggers or effects, with the scope types of `this`.
     Script(BlockKind, Scopes),
     /// A block with these fields.
@@ -163,7 +163,8 @@ impl Index {
     /// Return the names that fit at the cursor.
     pub fn complete(&self, context: &CompletionContext) -> Completions<'_> {
         let place = self.surroundings(context);
-        let accepts = context.field.as_deref().map(|field| self.accepted(&place, context, field));
+        let accepts =
+            context.field.as_deref().map(|field| self.accepted(&place, &context.path, field));
         let typed = context.typed.as_str();
 
         let mut separator = typed.rfind(['.', ':', '|']);
@@ -186,7 +187,7 @@ impl Index {
             self.add_symbols(&mut found, &symbols);
         } else if let Some(accepts) = accepts {
             if accepts.is_unknown() {
-                if let Some(usage) = self.usage_near(context) {
+                if let Some(usage) = self.usage_near(&context.path) {
                     let field = context.field.as_deref().unwrap_or_default().to_ascii_lowercase();
                     add_learned(&mut found, usage.choices(&field), "value");
                 }
@@ -220,7 +221,7 @@ impl Index {
     }
 
     /// Return what is in the block of a field that was added after the latest check.
-    fn enter(&self, place: &Surroundings, key: &str) -> Surroundings {
+    pub(super) fn enter(&self, place: &Surroundings, key: &str) -> Surroundings {
         let key = key.to_ascii_lowercase();
         let &Surroundings::Script(kind, scopes) = place else {
             return match key.as_str() {
@@ -279,7 +280,7 @@ impl Index {
     }
 
     /// Return what can be the value of `field`.
-    fn accepted(&self, place: &Surroundings, context: &CompletionContext, field: &str) -> Accepts {
+    pub(super) fn accepted(&self, place: &Surroundings, path: &Path, field: &str) -> Accepts {
         let field_lc = field.to_ascii_lowercase();
         let accepts = match place {
             Surroundings::Script(BlockKind::Trigger, _) => {
@@ -303,7 +304,7 @@ impl Index {
         {
             return Accepts::variable(kind);
         }
-        if field_lc == "using" && context.path.extension().is_some_and(|ext| ext == "gui") {
+        if field_lc == "using" && path.extension().is_some_and(|ext| ext == "gui") {
             return Accepts::item(Item::GuiTemplate);
         }
         let name = Text::from(field.to_owned());
@@ -312,14 +313,14 @@ impl Index {
                 return Accepts::BOOL;
             }
         }
-        Accepts { symbols: self.learned_symbols(context, field), ..Accepts::default() }
+        Accepts { symbols: self.learned_symbols(path, field), ..Accepts::default() }
     }
 
     /// Return the kinds of names that the mod already uses in fields with this key. Prefer the ones
     /// from the same folder.
-    fn learned_symbols(&self, context: &CompletionContext, field: &str) -> Vec<Symbol> {
+    fn learned_symbols(&self, path: &Path, field: &str) -> Vec<Symbol> {
         let Some(used) = self.fields.get(field) else { return Vec::new() };
-        let folder = context.path.parent();
+        let folder = path.parent();
         let mut symbols: Vec<Symbol> = used
             .iter()
             .filter(|(path, _)| Some(&**path) == folder)
@@ -350,8 +351,8 @@ impl Index {
             Surroundings::Unknown => {
                 // It can be a list, such as `tags = { a b c }`.
                 if let Some(block) = context.blocks.last() {
-                    self.add_symbols(found, &self.learned_symbols(context, &block.key));
-                    if let Some(usage) = self.usage_near(context) {
+                    self.add_symbols(found, &self.learned_symbols(&context.path, &block.key));
+                    if let Some(usage) = self.usage_near(&context.path) {
                         let is_item = context.blocks.len() == 1;
                         let is_gui = context.path.extension().is_some_and(|ext| ext == "gui");
                         let parent = if is_item || is_gui { "" } else { &block.key };
@@ -394,7 +395,8 @@ impl Index {
                 }
             }
         }
-        if let (Some(usage), Some(block)) = (self.usage_near(context), context.blocks.last()) {
+        if let (Some(usage), Some(block)) = (self.usage_near(&context.path), context.blocks.last())
+        {
             // Some blocks have extra fields, such as `text` in a `custom_tooltip`.
             let keys = usage.keys_in(&block.key.to_ascii_lowercase()).collect::<Vec<_>>();
             let extra = keys.into_iter().filter(|key| !self.is_script(key));
@@ -424,8 +426,8 @@ impl Index {
     }
 
     /// Return the names that are used in the same kind of file.
-    fn usage_near(&self, context: &CompletionContext) -> Option<&Usage> {
-        self.usage.get(&file_kind(&context.path)?)
+    pub(super) fn usage_near(&self, path: &Path) -> Option<&Usage> {
+        self.usage.get(&file_kind(path)?)
     }
 
     fn add_symbols<'a>(&'a self, found: &mut Vec<Completion<'a>>, symbols: &[Symbol]) {
@@ -453,7 +455,7 @@ impl Index {
     }
 }
 
-fn outer_block(path: &Path) -> Surroundings {
+pub(super) fn outer_block(path: &Path) -> Surroundings {
     let folder = path.parent().and_then(Path::file_name).unwrap_or_default();
     if folder == "scripted_effects" {
         Surroundings::Script(BlockKind::Effect, Scopes::all())
@@ -470,7 +472,7 @@ fn fits(from: Scopes, scopes: Scopes, is_first: bool) -> bool {
     if from == Scopes::None { is_first } else { from.intersects(scopes) }
 }
 
-fn is_link(part: &str) -> bool {
+pub(super) fn is_link(part: &str) -> bool {
     let part = part.to_ascii_lowercase();
     matches!(part.as_str(), "root" | "prev" | "this") || scope_to_scope(&part).is_some()
 }
@@ -492,7 +494,7 @@ fn chain_scopes(chain: &str, this: Scopes) -> Scopes {
 
 /// Return the kinds of names that can come after `prefix:`. `position` is the number of arguments
 /// before this one.
-fn argument_symbols(prefix: &str, position: usize) -> Vec<Symbol> {
+pub(super) fn argument_symbols(prefix: &str, position: usize) -> Vec<Symbol> {
     let prefix = prefix.to_ascii_lowercase();
     let mut argument = scope_prefix(&prefix).map(|(_, _, argument)| argument);
     if let Some(ArgumentValue::Multiple(arguments)) = argument {

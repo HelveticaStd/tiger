@@ -1,6 +1,7 @@
 //! Remembers where items are defined and referred to, so that an editor can look them up.
 
 mod completion;
+mod highlight;
 mod usage;
 
 use std::collections::hash_map::Entry;
@@ -13,6 +14,7 @@ use serde::Serialize;
 use strum::IntoEnumIterator;
 
 pub use crate::index::completion::{Completion, CompletionContext, Completions, OpenBlock};
+pub use crate::index::highlight::{Highlight, HighlightKind, Script, ScriptBlock, ScriptWord};
 
 use crate::dead_code::Body;
 use crate::everything::Everything;

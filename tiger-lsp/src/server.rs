@@ -15,26 +15,28 @@ use lsp_types::notification::{
 };
 use lsp_types::request::{
     Completion, GotoDefinition, HoverRequest, InlayHintRefreshRequest, InlayHintRequest,
-    Request as _,
+    Request as _, SemanticTokensFullRequest, SemanticTokensRefresh,
 };
 use lsp_types::{
     CancelParams, CompletionOptions, CompletionParams, Diagnostic, DidChangeTextDocumentParams,
     DidCloseTextDocumentParams, DidOpenTextDocumentParams, DidSaveTextDocumentParams,
     GotoDefinitionParams, HoverParams, HoverProviderCapability, InitializeParams, InitializeResult,
     InlayHintParams, Location, LogMessageParams, MarkupKind, MessageType, NumberOrString, OneOf,
-    PublishDiagnosticsParams, Range, ServerCapabilities, ServerInfo, ShowMessageParams,
+    PublishDiagnosticsParams, Range, SemanticTokensFullOptions, SemanticTokensOptions,
+    SemanticTokensParams, ServerCapabilities, ServerInfo, ShowMessageParams,
     TextDocumentPositionParams, TextDocumentSyncKind, TextDocumentSyncOptions,
     TextDocumentSyncSaveOptions, Uri,
 };
 
 use crate::check::{
-    self, Completions, Definition, Event, EventKind, Place, Question, Report, ScopeHint,
+    self, Completions, Definition, Event, EventKind, Highlight, Place, Question, Report, ScopeHint,
     SymbolInfo, Worker,
 };
 use crate::completion::{Typed, completion_list, context, named_scopes};
 use crate::definition::{location, place};
 use crate::diagnostics::from_reports;
 use crate::documents::Documents;
+use crate::highlight::{Highlighting, analyze, legend};
 use crate::hints::inlay_hints;
 use crate::hover::hover;
 use crate::mods::{containing_mod, find_mods};
@@ -75,6 +77,14 @@ pub fn run(connection: &Connection, config: Config) -> Result<()> {
             inlay_hint_provider: Some(OneOf::Left(true)),
             definition_provider: Some(OneOf::Left(true)),
             hover_provider: Some(HoverProviderCapability::Simple(true)),
+            semantic_tokens_provider: Some(
+                SemanticTokensOptions {
+                    legend: legend(),
+                    full: Some(SemanticTokensFullOptions::Bool(true)),
+                    ..SemanticTokensOptions::default()
+                }
+                .into(),
+            ),
             completion_provider: Some(CompletionOptions {
                 trigger_characters: Some([".", ":", "|"].map(str::to_owned).to_vec()),
                 ..CompletionOptions::default()
@@ -109,6 +119,13 @@ pub fn run(connection: &Connection, config: Config) -> Result<()> {
         .and_then(|caps| caps.inlay_hint.as_ref())
         .and_then(|caps| caps.refresh_support)
         .unwrap_or(false);
+    let can_refresh_highlighting = params
+        .capabilities
+        .workspace
+        .as_ref()
+        .and_then(|caps| caps.semantic_tokens.as_ref())
+        .and_then(|caps| caps.refresh_support)
+        .unwrap_or(false);
     let (event_sender, event_receiver) = unbounded();
     let mut server = Server {
         connection,
@@ -116,6 +133,7 @@ pub fn run(connection: &Connection, config: Config) -> Result<()> {
         with_related,
         hover_markup,
         can_refresh_hints,
+        can_refresh_highlighting,
         folders: workspace_folders(&params),
         documents: Documents::default(),
         mods: BTreeMap::new(),
@@ -127,6 +145,7 @@ pub fn run(connection: &Connection, config: Config) -> Result<()> {
         indexed: None,
         query_requests: BTreeMap::new(),
         completing: BTreeMap::new(),
+        highlighting: BTreeMap::new(),
         queries: 0,
         syntax_worker: None,
         syntax_running: VecDeque::new(),
@@ -191,6 +210,8 @@ struct Server<'a> {
     hover_markup: MarkupKind,
     /// Whether the server can ask the editor to request the inlay hints again.
     can_refresh_hints: bool,
+    /// Whether the server can ask the editor to request the highlighting again.
+    can_refresh_highlighting: bool,
     folders: Vec<PathBuf>,
     /// This stays empty if unsaved changes are ignored.
     documents: Documents,
@@ -212,6 +233,8 @@ struct Server<'a> {
     query_requests: BTreeMap<u64, RequestId>,
     /// What was typed for the requests that are completions, by the id of the query.
     completing: BTreeMap<u64, Typed>,
+    /// The files for the requests that are for highlighting, by the id of the query.
+    highlighting: BTreeMap<u64, Highlighting>,
     queries: u64,
     /// The process that checks the syntax of open files, which doesn't have to wait for `worker`.
     syntax_worker: Option<Worker>,
@@ -220,7 +243,7 @@ struct Server<'a> {
     events: Sender<Event>,
     /// The requests for inlay hints that are waiting for a check.
     hint_requests: Vec<HintRequest>,
-    /// The number of times that the editor was asked to refresh the inlay hints.
+    /// The number of times that the editor was asked to refresh something.
     refreshes: i32,
 }
 
@@ -278,6 +301,10 @@ impl Server<'_> {
             let params: HoverParams = serde_json::from_value(request.params)?;
             let at = params.text_document_position_params;
             return self.query(request.id, &at, |place| Question::Hover(place));
+        }
+        if request.method == SemanticTokensFullRequest::METHOD {
+            let params: SemanticTokensParams = serde_json::from_value(request.params)?;
+            return self.highlight(request.id, &params.text_document.uri);
         }
         let error = format!("unsupported request {}", request.method);
         self.respond(Response::new_err(request.id, ErrorCode::MethodNotFound as i32, error))
@@ -369,6 +396,40 @@ impl Server<'_> {
         self.respond(Response::new_ok(id, completion_list(found, &typed)))
     }
 
+    fn highlight(&mut self, id: RequestId, uri: &Uri) -> Result<()> {
+        let path = uri_to_path(uri).unwrap_or_default();
+        let root = self.mod_of(&path);
+        let worker = self.worker.as_mut().filter(|worker| Some(&worker.root) == root.as_ref());
+        // If there is no index yet, then the editor is asked to refresh when there is.
+        let (Some(worker), Some(indexed)) = (worker, &self.indexed) else {
+            return self.respond(Response::new_ok(id, ()));
+        };
+        let saved;
+        let text = if let Some(text) = self.documents.text(&path) {
+            text
+        } else {
+            saved = read_saved(&path);
+            &saved
+        };
+        let checked = indexed.get(&path).map(String::as_str);
+        let Some((highlighting, script)) = analyze(&path, text, checked) else {
+            return self.respond(Response::new_ok(id, ()));
+        };
+        self.queries += 1;
+        let question = Question::Highlight(script);
+        worker.request(&check::Query { id: self.queries, question })?;
+        self.query_requests.insert(self.queries, id);
+        self.highlighting.insert(self.queries, highlighting);
+        Ok(())
+    }
+
+    fn answer_highlight(&mut self, query: u64, found: &[Highlight]) -> Result<()> {
+        let highlighting = self.highlighting.remove(&query);
+        let id = self.query_requests.remove(&query);
+        let (Some(id), Some(highlighting)) = (id, highlighting) else { return Ok(()) };
+        self.respond(Response::new_ok(id, highlighting.finish(found)))
+    }
+
     fn answer_definition(&mut self, query: u64, found: &[Definition]) -> Result<()> {
         // It's not there if the request was canceled
         let Some(id) = self.query_requests.remove(&query) else { return Ok(()) };
@@ -409,6 +470,7 @@ impl Server<'_> {
     fn forget_index(&mut self) -> Result<()> {
         self.indexing.clear();
         self.completing.clear();
+        self.highlighting.clear();
         self.indexed = None;
         for (_, id) in std::mem::take(&mut self.query_requests) {
             self.respond(Response::new_ok(id, ()))?;
@@ -679,6 +741,7 @@ impl Server<'_> {
                     Ok(Some(check::Response::Indexed { indexed })) => {
                         if indexed {
                             self.indexed = self.indexing.pop_front();
+                            self.refresh_highlighting()?;
                         }
                         return Ok(());
                     }
@@ -690,6 +753,9 @@ impl Server<'_> {
                     }
                     Ok(Some(check::Response::Completions { id, completions })) => {
                         return self.answer_completion(id, completions);
+                    }
+                    Ok(Some(check::Response::Highlights { id, highlights })) => {
+                        return self.answer_highlight(id, &highlights);
                     }
                     _ => (),
                 }
@@ -794,6 +860,16 @@ impl Server<'_> {
         if self.can_refresh_hints {
             self.refreshes += 1;
             let method = InlayHintRefreshRequest::METHOD.to_owned();
+            let request = Request::new(self.refreshes.into(), method, ());
+            self.connection.sender.send(request.into())?;
+        }
+        Ok(())
+    }
+
+    fn refresh_highlighting(&mut self) -> Result<()> {
+        if self.can_refresh_highlighting {
+            self.refreshes += 1;
+            let method = SemanticTokensRefresh::METHOD.to_owned();
             let request = Request::new(self.refreshes.into(), method, ());
             self.connection.sender.send(request.into())?;
         }

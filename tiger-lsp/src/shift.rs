@@ -70,7 +70,7 @@ pub fn advance(position: Position, text: &str) -> Position {
     Position::new(position.line.saturating_add(lines), utf16_len(&text[newline + 1..]))
 }
 
-fn utf16_len(text: &str) -> u32 {
+pub fn utf16_len(text: &str) -> u32 {
     text.chars().map(|c| if c.len_utf16() == 2 { 2 } else { 1 }).sum()
 }
 

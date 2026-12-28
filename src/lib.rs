@@ -8,7 +8,8 @@ pub use crate::filecache::set_keep_parsed_files;
 pub use crate::fileset::FileKind;
 pub use crate::helpers::{TigerHashMap, TigerHashSet};
 pub use crate::index::{
-    Completion, CompletionContext, Completions, Definition, Index, OpenBlock, SymbolInfo,
+    Completion, CompletionContext, Completions, Definition, Highlight, HighlightKind, Index,
+    OpenBlock, Script, ScriptBlock, ScriptWord, SymbolInfo,
 };
 pub use crate::item::Item;
 pub use crate::launcher_settings::get_version_from_launcher;

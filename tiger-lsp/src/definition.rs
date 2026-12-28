@@ -31,10 +31,15 @@ pub fn place<'a>(
 pub fn checked_place(path: &Path, text: &str, position: Option<Position>) -> (u32, u32) {
     position.map_or((0, 0), |position| {
         let line = text.lines().nth(position.line as usize).unwrap_or_default();
-        let bom = position.line == 0 && column_includes_bom(path);
-        let column = char_column(line, position.character) + 1 + usize::from(bom);
-        (position.line + 1, u32::try_from(column).unwrap_or(u32::MAX))
+        place_in_line(path, line, position)
     })
+}
+
+/// Like [`checked_place`], if the text of the line is already known.
+pub fn place_in_line(path: &Path, line: &str, position: Position) -> (u32, u32) {
+    let bom = position.line == 0 && column_includes_bom(path);
+    let column = char_column(line, position.character) + 1 + usize::from(bom);
+    (position.line + 1, u32::try_from(column).unwrap_or(u32::MAX))
 }
 
 /// Return the offset in bytes of `position`. It is limited to the end of the line.

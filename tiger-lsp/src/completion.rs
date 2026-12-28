@@ -10,6 +10,7 @@ use lsp_types::{
 
 use crate::check::{Completion, CompletionContext, Completions, OpenBlock};
 use crate::definition::{checked_place, offset};
+use crate::script::{Token, TokenKind, Tokens};
 use crate::shift::{Change, advance};
 
 /// The word before the cursor.
@@ -142,67 +143,33 @@ struct Cursor<'a> {
 }
 
 impl<'a> Cursor<'a> {
-    /// Return `None` if the cursor is in a comment. The script can have syntax errors, because it's
-    /// not finished.
+    /// Return `None` if the cursor is in a comment.
     fn new(before: &'a str) -> Option<Self> {
-        let is_separator = |c: char| c.is_whitespace() || "={}<>!?\"#".contains(c);
         let mut blocks = Vec::new();
         // The latest word that isn't a value, and whether there is an operator after it.
         let mut key = None;
         let mut is_value = false;
         let mut start = before.len();
-        let mut i = 0;
-        while let Some(c) = before[i..].chars().next() {
-            let rest = &before[i..];
-            let word = match c {
-                '#' => {
-                    i += rest.find('\n')?;
-                    continue;
-                }
-                '{' => {
-                    blocks.push((key.filter(|_| is_value).unwrap_or_default(), i));
+        for Token { kind, offset, text } in Tokens::new(before) {
+            let is_at_cursor = offset + text.len() == before.len();
+            match kind {
+                TokenKind::Comment if is_at_cursor => return None,
+                TokenKind::Comment => (),
+                TokenKind::Open => {
+                    blocks.push((key.filter(|_| is_value).unwrap_or_default(), offset));
                     (key, is_value) = (None, false);
-                    i += 1;
-                    continue;
                 }
-                '}' => {
+                TokenKind::Close => {
                     blocks.pop();
                     (key, is_value) = (None, false);
-                    i += 1;
-                    continue;
                 }
-                '"' => {
-                    let line = rest[1..].lines().next().unwrap_or_default();
-                    if let Some(end) = line.find('"') {
-                        i += end + 2;
-                        &line[..end]
-                    } else if line.len() + 1 == rest.len() {
-                        start = i + 1;
-                        break;
-                    } else {
-                        // The closing quote is missing
-                        i += 1;
-                        continue;
-                    }
+                TokenKind::Operator => is_value = key.is_some(),
+                TokenKind::Word | TokenKind::Unfinished if is_at_cursor => start = offset,
+                TokenKind::Word | TokenKind::Quoted | TokenKind::Unfinished => {
+                    key = if is_value { None } else { Some(text) };
+                    is_value = false;
                 }
-                c if is_separator(c) => {
-                    if !c.is_whitespace() {
-                        is_value = key.is_some();
-                    }
-                    i += c.len_utf8();
-                    continue;
-                }
-                _ => {
-                    let Some(end) = rest.find(is_separator) else {
-                        start = i;
-                        break;
-                    };
-                    i += end;
-                    &rest[..end]
-                }
-            };
-            key = if is_value { None } else { Some(word) };
-            is_value = false;
+            }
         }
         let field = key.filter(|_| is_value);
         Some(Self { blocks, field, typed: &before[start..], start })
