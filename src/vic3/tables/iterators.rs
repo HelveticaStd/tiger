@@ -32,6 +32,15 @@ pub fn iterator(name_lc: &Lowercase, name: &Token, data: &Everything) -> Option<
     ITERATOR_MAP.get(name_lc.as_str()).copied()
 }
 
+/// Like [`iterator`], for a name in lowercase, but without the iterators for geographic regions.
+pub fn find_iterator(name_lc: &str) -> Option<(Scopes, Scopes)> {
+    ITERATOR_MAP.get(name_lc).copied()
+}
+
+pub fn all_iterators() -> impl Iterator<Item = (Scopes, &'static str, Scopes)> {
+    ITERATOR.iter().copied()
+}
+
 static ITERATOR_MAP: LazyLock<TigerHashMap<&'static str, (Scopes, Scopes)>> = LazyLock::new(|| {
     let mut hash = TigerHashMap::default();
     for (from, s, to) in ITERATOR.iter().copied() {

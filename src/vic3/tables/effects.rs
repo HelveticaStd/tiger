@@ -18,6 +18,15 @@ pub fn scope_effect(name: &Token, _data: &Everything) -> Option<(Scopes, Effect)
     SCOPE_EFFECT_MAP.get(&*name_lc).copied()
 }
 
+/// Like [`scope_effect`], for a name in lowercase.
+pub fn find_effect(name_lc: &str) -> Option<(Scopes, Effect)> {
+    SCOPE_EFFECT_MAP.get(name_lc).copied()
+}
+
+pub fn all_effects() -> impl Iterator<Item = (Scopes, &'static str, Effect)> {
+    SCOPE_EFFECT.iter().copied()
+}
+
 /// A hashed version of [`SCOPE_EFFECT`], for quick lookup by effect name.
 static SCOPE_EFFECT_MAP: LazyLock<TigerHashMap<&'static str, (Scopes, Effect)>> =
     LazyLock::new(|| {

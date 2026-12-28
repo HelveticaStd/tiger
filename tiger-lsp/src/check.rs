@@ -35,6 +35,30 @@ pub enum Question<'a> {
     Definition(Place<'a>),
     /// Describe what is at this place.
     Hover(Place<'a>),
+    /// Find names that can be typed here.
+    Completion(CompletionContext<'a>),
+}
+
+/// The script before the cursor.
+#[derive(Debug, Serialize)]
+pub struct CompletionContext<'a> {
+    pub path: &'a Path,
+    /// The blocks that contain the cursor, outermost first.
+    pub blocks: Vec<OpenBlock<'a>>,
+    /// The key of the field, if the cursor is at its value.
+    pub field: Option<&'a str>,
+    /// The part of the word that is before the cursor.
+    pub typed: &'a str,
+}
+
+#[derive(Debug, Serialize)]
+pub struct OpenBlock<'a> {
+    /// It is empty if the block has no key.
+    pub key: &'a str,
+    /// The location of the opening brace in the latest complete check. Both start at 1, and the
+    /// column counts characters. The line is 0 if the block is new.
+    pub line: u32,
+    pub column: u32,
 }
 
 #[derive(Debug, Serialize)]
@@ -73,6 +97,24 @@ pub enum Response {
     Definitions { id: u64, definitions: Vec<Definition> },
     /// The answer to the [`Query`] with this id, if that was a [`Question::Hover`].
     Symbols { id: u64, symbols: Vec<SymbolInfo> },
+    /// The answer to the [`Query`] with this id, if that was a [`Question::Completion`].
+    Completions { id: u64, completions: Completions },
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Completions {
+    /// The names replace what was typed after this many characters.
+    pub start: usize,
+    pub items: Vec<Completion>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Completion {
+    pub name: String,
+    /// For example `law type` or `effect`.
+    pub kind: String,
+    /// The localization for the name.
+    pub text: Option<String>,
 }
 
 /// What is known about an item or variable.

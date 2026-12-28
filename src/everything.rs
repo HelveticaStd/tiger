@@ -39,7 +39,7 @@ use crate::dds::DdsFiles;
 use crate::dead_code::CodeGraph;
 use crate::fileset::{FileEntry, FileKind, Fileset};
 use crate::helpers::TigerHashSet;
-use crate::index::{References, Symbol};
+use crate::index::{References, ScriptBlocks, Symbol};
 use crate::item::{Item, ItemExt, ItemLoader};
 use crate::lowercase::Lowercase;
 use crate::parse::ParserMemory;
@@ -146,6 +146,8 @@ pub struct Everything {
     pub(crate) scope_hints: ScopeHints,
 
     pub(crate) references: References,
+
+    pub(crate) script_blocks: ScriptBlocks,
 }
 
 impl Everything {
@@ -230,6 +232,7 @@ impl Everything {
             variables,
             scope_hints: ScopeHints::default(),
             references: References::default(),
+            script_blocks: ScriptBlocks::default(),
         })
     }
 
@@ -473,6 +476,7 @@ impl Everything {
         self.warned_defines.write().unwrap().clear();
         self.scope_hints.clear();
         self.references.clear();
+        self.script_blocks.clear();
     }
 
     /// Validate everything that can contain script that sets variables, and determine the scope
@@ -504,9 +508,11 @@ impl Everything {
         self.scope_hints.enable();
     }
 
-    /// Collect the references to items in the mod during validation, for an [`Index`](crate::Index).
+    /// Collect the references to items and the kinds of script blocks in the mod during validation,
+    /// for an [`Index`](crate::Index).
     pub fn enable_references(&mut self) {
         self.references.enable();
+        self.script_blocks.enable();
     }
 
     /// Return the scope types that were collected, by the full path of the file.
@@ -578,8 +584,8 @@ impl Everything {
         self.check_dead_code();
     }
 
-    /// Warn about script items that can't be reached from anything the game engine uses.
-    fn check_dead_code(&self) {
+    /// Return the graph of all script, but without the localization.
+    pub(crate) fn code_graph(&self) -> CodeGraph<'_> {
         let mut graph = CodeGraph::default();
         self.triggers.add_to_graph(&mut graph);
         self.effects.add_to_graph(&mut graph);
@@ -595,6 +601,12 @@ impl Everything {
         self.defines.add_to_graph(&mut graph);
         self.gui.add_to_graph(&mut graph);
         self.data_bindings.add_to_graph(&mut graph);
+        graph
+    }
+
+    /// Warn about script items that can't be reached from anything the game engine uses.
+    fn check_dead_code(&self) {
+        let mut graph = self.code_graph();
         self.localization.add_to_graph(&mut graph);
 
         // Problems in macro expansions have already been reported during validation.

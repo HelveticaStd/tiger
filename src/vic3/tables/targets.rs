@@ -8,6 +8,15 @@ pub fn scope_to_scope(name: &str) -> Option<(Scopes, Scopes)> {
     SCOPE_TO_SCOPE_MAP.get(name).copied()
 }
 
+pub fn all_links() -> impl Iterator<Item = (Scopes, &'static str, Scopes)> {
+    SCOPE_TO_SCOPE.iter().copied()
+}
+
+/// Return the prefixes with the scope types that they can be used on.
+pub fn all_prefixes() -> impl Iterator<Item = (Scopes, &'static str)> {
+    SCOPE_PREFIX.iter().map(|&(from, name, _, _)| (from, name))
+}
+
 static SCOPE_TO_SCOPE_MAP: LazyLock<TigerHashMap<&'static str, (Scopes, Scopes)>> =
     LazyLock::new(|| {
         let mut hash = TigerHashMap::default();

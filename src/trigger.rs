@@ -15,6 +15,7 @@ use crate::desc::validate_desc;
 use crate::effect::scope_effect;
 use crate::everything::Everything;
 use crate::helpers::stringify_choices;
+use crate::index::BlockKind;
 use crate::item::Item;
 use crate::lowercase::Lowercase;
 use crate::modif::verify_modif_exists;
@@ -298,6 +299,7 @@ pub fn validate_trigger_internal(
 
     sc.forget_checks(checkpoint);
     sc.set_check(builder.finish().given(&limit_check));
+    sc.record_block(block, BlockKind::Trigger, data);
     side_effects
 }
 

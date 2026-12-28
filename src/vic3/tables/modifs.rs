@@ -830,6 +830,15 @@ const MODIF_PREFIX_TABLE: [(&str, ModifKinds); 14] = [
     ("ship_", ModifKinds::Ship),
 ];
 
+/// Return the names of the modifs that are built into the game.
+pub fn all_modifs() -> impl Iterator<Item = &'static str> {
+    MODIF_TABLE.iter().map(|&(name, _)| name)
+}
+
+pub fn is_builtin_modif(name: &str) -> bool {
+    MODIF_MAP.contains_key(&Lowercase::new(name))
+}
+
 static MODIF_MAP: LazyLock<TigerHashMap<Lowercase<'static>, ModifKinds>> = LazyLock::new(|| {
     let mut hash = TigerHashMap::default();
     for (s, kind) in MODIF_TABLE.iter().copied() {

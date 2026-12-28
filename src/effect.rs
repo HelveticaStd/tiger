@@ -5,6 +5,7 @@ use crate::context::{IfElseBranches, Reason, ScopeContext};
 use crate::data::effect_localization::validate_effect_localization;
 use crate::desc::validate_desc;
 use crate::everything::Everything;
+use crate::index::BlockKind;
 use crate::item::Item;
 use crate::lowercase::Lowercase;
 use crate::report::{ErrorKey, Severity, err, fatal, tips, warn};
@@ -132,6 +133,7 @@ pub fn validate_effect_internal(
     });
     sc.forget_checks(checkpoint);
     branches.finish(sc, data);
+    sc.record_block(block, BlockKind::Effect, data);
     has_tooltip
 }
 

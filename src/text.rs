@@ -54,6 +54,14 @@ impl Text {
         }
     }
 
+    /// Return the part of the file before this text. It's empty if that's not known.
+    pub fn preceding(&self) -> &str {
+        match &self.0 {
+            Repr::Static(_) => "",
+            Repr::Shared(s, start, _) => &s[..*start as usize],
+        }
+    }
+
     /// Return the ASCII lowercase version of this text. It's only a copy if there's a difference.
     #[must_use]
     pub fn lowercased(&self) -> Self {

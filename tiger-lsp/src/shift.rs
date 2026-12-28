@@ -61,7 +61,7 @@ impl Change {
 }
 
 /// Return the position after `text`, if it starts at `position`.
-fn advance(position: Position, text: &str) -> Position {
+pub fn advance(position: Position, text: &str) -> Position {
     let Some(newline) = text.rfind('\n') else {
         return Position::new(position.line, position.character + utf16_len(text));
     };

@@ -113,6 +113,12 @@ impl<'a> CodeGraph<'a> {
         self.root_bodies.push(body.into());
     }
 
+    /// Return all script that was added, except for localization.
+    pub fn bodies(&self) -> impl Iterator<Item = Body<'a>> {
+        let items = self.nodes.iter().flat_map(|node| node.bodies.iter().copied());
+        items.chain(self.root_bodies.iter().copied())
+    }
+
     /// Add a localization text. Only the code between `[` and `]` can refer to items.
     pub fn add_root_localization(&mut self, text: &'a str) {
         for part in text.split('[').skip(1) {

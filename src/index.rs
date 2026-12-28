@@ -1,5 +1,8 @@
 //! Remembers where items are defined and referred to, so that an editor can look them up.
 
+mod completion;
+mod usage;
+
 use std::collections::hash_map::Entry;
 use std::fmt::{Display, Formatter};
 use std::mem::take;
@@ -9,12 +12,17 @@ use std::sync::{Arc, Mutex};
 use serde::Serialize;
 use strum::IntoEnumIterator;
 
+pub use crate::index::completion::{Completion, CompletionContext, Completions, OpenBlock};
+
+use crate::dead_code::Body;
 use crate::everything::Everything;
 use crate::fileset::FileKind;
 use crate::helpers::{TigerHashMap, TigerHashSet};
+use crate::index::usage::{Usage, file_kind};
 use crate::item::Item;
 use crate::pathtable::{PathTable, PathTableIndex};
 use crate::scope_hints::describe_scopes;
+use crate::scopes::Scopes;
 use crate::text::Text;
 use crate::token::{Loc, Token};
 use crate::variables::{VarKind, VarRef};
@@ -91,6 +99,48 @@ impl References {
     }
 }
 
+/// What a script block consists of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum BlockKind {
+    Trigger,
+    Effect,
+}
+
+type BlockMap<K> = TigerHashMap<K, (BlockKind, Scopes)>;
+
+/// The kinds of the script blocks in the mod, with the scope types of `this`. They are found during
+/// validation. It is `None` if they are not needed.
+#[derive(Debug, Default)]
+pub(crate) struct ScriptBlocks(Option<Mutex<BlockMap<(PathTableIndex, u32, u32)>>>);
+
+impl ScriptBlocks {
+    pub fn enable(&mut self) {
+        self.0 = Some(Mutex::default());
+    }
+
+    /// Is the block at `loc` one to collect?
+    pub fn wants(&self, loc: Loc) -> bool {
+        self.0.is_some() && loc.kind == FileKind::Mod
+    }
+
+    /// A block can be validated more than once. The result has the scope types from all of those.
+    pub fn add(&self, loc: Loc, kind: BlockKind, scopes: Scopes) {
+        if let Some(blocks) = &self.0 {
+            let mut blocks = blocks.lock().unwrap();
+            let key = (loc.idx, loc.line, loc.column);
+            blocks.entry(key).or_insert((kind, Scopes::empty())).1 |= scopes;
+        }
+    }
+
+    pub fn clear(&self) {
+        self.take();
+    }
+
+    fn take(&self) -> BlockMap<(PathTableIndex, u32, u32)> {
+        self.0.as_ref().map(|blocks| take(&mut *blocks.lock().unwrap())).unwrap_or_default()
+    }
+}
+
 /// A place where something is defined.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Definition<'a> {
@@ -133,6 +183,12 @@ pub struct Index {
     texts: TigerHashMap<Text, Text>,
     /// The scope types of the values of variables, if they are known.
     values: TigerHashMap<(VarKind, Text), String>,
+    /// The script blocks in each file, by the line and column of the opening brace.
+    blocks: TigerHashMap<Arc<Path>, BlockMap<(u32, u32)>>,
+    /// What the values of fields with a certain key refer to, with the folders that have such fields.
+    fields: TigerHashMap<String, TigerHashSet<(Arc<Path>, Symbol)>>,
+    /// The fields and values that are used in the game and mod, by [`file_kind`].
+    usage: TigerHashMap<String, Usage>,
 }
 
 #[derive(Debug)]
@@ -182,7 +238,44 @@ impl Index {
         for references in index.references.values_mut() {
             references.sort_unstable_by_key(|reference| (reference.line, reference.column));
         }
+        for ((idx, line, column), block) in data.script_blocks.take() {
+            if let Some(file) = index.files.get(&idx) {
+                let blocks = index.blocks.entry(Arc::clone(&file.full)).or_default();
+                blocks.insert((line, column), block);
+            }
+        }
+        index.learn_fields();
+        for body in data.code_graph().bodies() {
+            if let Body::Block(block) = body
+                && let Some(file) = index.files.get(&block.loc.idx)
+                && let Some(kind) = file_kind(&file.local)
+            {
+                let is_gui = kind == "gui";
+                index.usage.entry(kind).or_default().learn("", block, is_gui);
+            }
+        }
         index
+    }
+
+    fn learn_fields(&mut self) {
+        for (path, references) in &self.references {
+            // Localization files don't have fields
+            let is_script = path.extension().is_some_and(|ext| ext != "yml");
+            let Some(folder) = path.parent().filter(|_| is_script) else { continue };
+            let folder: Arc<Path> = folder.into();
+            for Reference { symbol, name, implied, .. } in references {
+                let is_call = [Item::ScriptedEffect, Item::ScriptedTrigger]
+                    .map(Symbol::Item)
+                    .contains(symbol);
+                if !implied
+                    && !is_call
+                    && let Some(field) = field_before(name.preceding())
+                {
+                    let used = self.fields.entry(field.to_owned()).or_default();
+                    used.insert((Arc::clone(&folder), *symbol));
+                }
+            }
+        }
     }
 
     fn define(&mut self, symbol: Symbol, name: Text, loc: Loc) {
@@ -297,6 +390,20 @@ impl Index {
     }
 }
 
+/// Return the key of the field that has its value, or a list with its value, right after `script`.
+fn field_before(script: &str) -> Option<&str> {
+    let is_word = |c: char| c.is_alphanumeric() || c == '_';
+    let mut script = script.trim_end_matches('"').trim_end();
+    if !script.ends_with('=') {
+        // Skip the earlier values in the list
+        script = script.trim_end_matches(|c: char| is_word(c) || c.is_whitespace() || c == '"');
+        script = script.strip_suffix('{')?.trim_end();
+    }
+    let script = script.strip_suffix('=')?.trim_end_matches(['?', '!', '<', '>']).trim_end();
+    let field = &script[script.trim_end_matches(is_word).len()..];
+    (!field.is_empty()).then_some(field)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -346,6 +453,15 @@ mod tests {
         assert_eq!(lines(5, 2, ""), [1]);
         assert_eq!(lines(5, 3, ""), [2]);
         assert_eq!(lines(5, 6, ""), [2]);
+    }
+
+    #[test]
+    fn fields_are_found_from_their_values() {
+        assert_eq!(field_before("a = 1\nb ?= "), Some("b"));
+        assert_eq!(field_before("b = \""), Some("b"));
+        assert_eq!(field_before("b = {\n\tone two\n\t"), Some("b"));
+        assert_eq!(field_before("b = { c = d "), None);
+        assert_eq!(field_before("b = law_type:"), None);
     }
 
     #[test]

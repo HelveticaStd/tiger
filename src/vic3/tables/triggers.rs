@@ -16,6 +16,15 @@ pub fn scope_trigger(name: &Token, _data: &Everything) -> Option<(Scopes, Trigge
     TRIGGER_MAP.get(&*name_lc).copied()
 }
 
+/// Like [`scope_trigger`], for a name in lowercase.
+pub fn find_trigger(name_lc: &str) -> Option<(Scopes, Trigger)> {
+    TRIGGER_MAP.get(name_lc).copied()
+}
+
+pub fn all_triggers() -> impl Iterator<Item = (Scopes, &'static str, Trigger)> {
+    TRIGGER.iter().copied()
+}
+
 static TRIGGER_MAP: LazyLock<TigerHashMap<&'static str, (Scopes, Trigger)>> = LazyLock::new(|| {
     let mut hash = TigerHashMap::default();
     for (from, s, trigger) in TRIGGER.iter().copied() {

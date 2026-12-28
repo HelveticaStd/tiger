@@ -14,20 +14,24 @@ use lsp_types::notification::{
     LogMessage, Notification as _, PublishDiagnostics, ShowMessage,
 };
 use lsp_types::request::{
-    GotoDefinition, HoverRequest, InlayHintRefreshRequest, InlayHintRequest, Request as _,
+    Completion, GotoDefinition, HoverRequest, InlayHintRefreshRequest, InlayHintRequest,
+    Request as _,
 };
 use lsp_types::{
-    CancelParams, Diagnostic, DidChangeTextDocumentParams, DidCloseTextDocumentParams,
-    DidOpenTextDocumentParams, DidSaveTextDocumentParams, GotoDefinitionParams, HoverParams,
-    HoverProviderCapability, InitializeParams, InitializeResult, InlayHintParams, Location,
-    LogMessageParams, MarkupKind, MessageType, NumberOrString, OneOf, PublishDiagnosticsParams,
-    Range, ServerCapabilities, ServerInfo, ShowMessageParams, TextDocumentPositionParams,
-    TextDocumentSyncKind, TextDocumentSyncOptions, TextDocumentSyncSaveOptions, Uri,
+    CancelParams, CompletionOptions, CompletionParams, Diagnostic, DidChangeTextDocumentParams,
+    DidCloseTextDocumentParams, DidOpenTextDocumentParams, DidSaveTextDocumentParams,
+    GotoDefinitionParams, HoverParams, HoverProviderCapability, InitializeParams, InitializeResult,
+    InlayHintParams, Location, LogMessageParams, MarkupKind, MessageType, NumberOrString, OneOf,
+    PublishDiagnosticsParams, Range, ServerCapabilities, ServerInfo, ShowMessageParams,
+    TextDocumentPositionParams, TextDocumentSyncKind, TextDocumentSyncOptions,
+    TextDocumentSyncSaveOptions, Uri,
 };
 
 use crate::check::{
-    self, Definition, Event, EventKind, Place, Question, Report, ScopeHint, SymbolInfo, Worker,
+    self, Completions, Definition, Event, EventKind, Place, Question, Report, ScopeHint,
+    SymbolInfo, Worker,
 };
+use crate::completion::{Typed, completion_list, context, named_scopes};
 use crate::definition::{location, place};
 use crate::diagnostics::from_reports;
 use crate::documents::Documents;
@@ -71,6 +75,10 @@ pub fn run(connection: &Connection, config: Config) -> Result<()> {
             inlay_hint_provider: Some(OneOf::Left(true)),
             definition_provider: Some(OneOf::Left(true)),
             hover_provider: Some(HoverProviderCapability::Simple(true)),
+            completion_provider: Some(CompletionOptions {
+                trigger_characters: Some([".", ":", "|"].map(str::to_owned).to_vec()),
+                ..CompletionOptions::default()
+            }),
             ..ServerCapabilities::default()
         },
         server_info: Some(ServerInfo {
@@ -118,6 +126,7 @@ pub fn run(connection: &Connection, config: Config) -> Result<()> {
         indexing: VecDeque::new(),
         indexed: None,
         query_requests: BTreeMap::new(),
+        completing: BTreeMap::new(),
         queries: 0,
         syntax_worker: None,
         syntax_running: VecDeque::new(),
@@ -201,6 +210,8 @@ struct Server<'a> {
     indexed: Option<BTreeMap<PathBuf, String>>,
     /// The editor's requests that `worker` hasn't answered, by the id of the query.
     query_requests: BTreeMap<u64, RequestId>,
+    /// What was typed for the requests that are completions, by the id of the query.
+    completing: BTreeMap<u64, Typed>,
     queries: u64,
     /// The process that checks the syntax of open files, which doesn't have to wait for `worker`.
     syntax_worker: Option<Worker>,
@@ -258,6 +269,10 @@ impl Server<'_> {
             let params: GotoDefinitionParams = serde_json::from_value(request.params)?;
             let at = params.text_document_position_params;
             return self.query(request.id, &at, |place| Question::Definition(place));
+        }
+        if request.method == Completion::METHOD {
+            let params: CompletionParams = serde_json::from_value(request.params)?;
+            return self.complete(request.id, &params.text_document_position);
         }
         if request.method == HoverRequest::METHOD {
             let params: HoverParams = serde_json::from_value(request.params)?;
@@ -322,6 +337,38 @@ impl Server<'_> {
         Ok(())
     }
 
+    fn complete(&mut self, id: RequestId, at: &TextDocumentPositionParams) -> Result<()> {
+        let path = uri_to_path(&at.text_document.uri).unwrap_or_default();
+        let root = self.mod_of(&path);
+        let indexed = self.indexed.as_ref();
+        let checked = indexed.and_then(|texts| texts.get(&path)).map(String::as_str);
+        let text = self.documents.text(&path);
+        let found = text.and_then(|text| context(&path, text, checked, at.position));
+        let (Some(text), Some((typed, context))) = (text, found) else {
+            return self.respond(Response::new_ok(id, ()));
+        };
+        if let Some(found) = named_scopes(text, &typed) {
+            return self.respond(Response::new_ok(id, completion_list(found, &typed)));
+        }
+        let worker = self.worker.as_mut().filter(|worker| Some(&worker.root) == root.as_ref());
+        let Some(worker) = worker.filter(|_| indexed.is_some()) else {
+            return self.respond(Response::new_ok(id, ()));
+        };
+        self.queries += 1;
+        let question = Question::Completion(context);
+        worker.request(&check::Query { id: self.queries, question })?;
+        self.query_requests.insert(self.queries, id);
+        self.completing.insert(self.queries, typed);
+        Ok(())
+    }
+
+    fn answer_completion(&mut self, query: u64, found: Completions) -> Result<()> {
+        let typed = self.completing.remove(&query);
+        let id = self.query_requests.remove(&query);
+        let (Some(id), Some(typed)) = (id, typed) else { return Ok(()) };
+        self.respond(Response::new_ok(id, completion_list(found, &typed)))
+    }
+
     fn answer_definition(&mut self, query: u64, found: &[Definition]) -> Result<()> {
         // It's not there if the request was canceled
         let Some(id) = self.query_requests.remove(&query) else { return Ok(()) };
@@ -361,6 +408,7 @@ impl Server<'_> {
     /// Do this when `worker` has stopped.
     fn forget_index(&mut self) -> Result<()> {
         self.indexing.clear();
+        self.completing.clear();
         self.indexed = None;
         for (_, id) in std::mem::take(&mut self.query_requests) {
             self.respond(Response::new_ok(id, ()))?;
@@ -639,6 +687,9 @@ impl Server<'_> {
                     }
                     Ok(Some(check::Response::Symbols { id, symbols })) => {
                         return self.answer_hover(id, symbols);
+                    }
+                    Ok(Some(check::Response::Completions { id, completions })) => {
+                        return self.answer_completion(id, completions);
                     }
                     _ => (),
                 }

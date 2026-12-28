@@ -6,6 +6,7 @@ use std::thread::panicking;
 use crate::block::{BV, Block};
 use crate::everything::Everything;
 use crate::helpers::{ActionOrEvent, TigerHashMap, TigerHashSet, stringify_choices};
+use crate::index::BlockKind;
 use crate::macros::{MACRO_MAP, MacroMapIndex};
 use crate::report::{ErrorKey, ReportBuilderFull, err, untidy, warn};
 use crate::scopes::Scopes;
@@ -1697,6 +1698,14 @@ impl ScopeContext {
     pub fn record_hint(&self, block: &Block, data: &Everything) {
         if !self.no_warn && data.scope_hints.wants(block.loc) {
             data.scope_hints.add(block.loc, self.scopes(data));
+        }
+    }
+
+    /// Record what `block` consists of, and the scope types of `this` in it, for completion in an
+    /// editor. Do this after validating the block.
+    pub fn record_block(&self, block: &Block, kind: BlockKind, data: &Everything) {
+        if data.script_blocks.wants(block.loc) {
+            data.script_blocks.add(block.loc, kind, self.scopes(data));
         }
     }
 

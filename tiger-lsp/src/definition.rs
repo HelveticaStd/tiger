@@ -23,13 +23,30 @@ pub fn place<'a>(
         None => (text, Some(position)),
     };
     // Line 0 has no references, so then only the word is used.
-    let (line, column) = position.map_or((0, 0), |position| {
+    let (line, column) = checked_place(path, text, position);
+    Place { path, line, column, word }
+}
+
+/// Return the line and column that tiger uses for `position` in `text`. They are 0 for `None`.
+pub fn checked_place(path: &Path, text: &str, position: Option<Position>) -> (u32, u32) {
+    position.map_or((0, 0), |position| {
         let line = text.lines().nth(position.line as usize).unwrap_or_default();
         let bom = position.line == 0 && column_includes_bom(path);
         let column = char_column(line, position.character) + 1 + usize::from(bom);
         (position.line + 1, u32::try_from(column).unwrap_or(u32::MAX))
-    });
-    Place { path, line, column, word }
+    })
+}
+
+/// Return the offset in bytes of `position`. It is limited to the end of the line.
+pub fn offset(text: &str, position: Position) -> usize {
+    let mut start = 0;
+    for _ in 0..position.line {
+        let Some(newline) = text[start..].find('\n') else { return text.len() };
+        start += newline + 1;
+    }
+    let line = text[start..].lines().next().unwrap_or_default();
+    let column = char_column(line, position.character);
+    start + line.char_indices().nth(column).map_or(line.len(), |(offset, _)| offset)
 }
 
 /// `checked` is the text of the file that tiger knows, and `current` is the text that it has now.

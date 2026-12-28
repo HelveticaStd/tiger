@@ -11,10 +11,10 @@ use clap::{Parser, error::ErrorKind};
 use serde::{Deserialize, Serialize};
 use tiger_lib::ModMetadata;
 use tiger_lib::{
-    Definition, Everything, Index, SymbolInfo, VariableTypes, announce_check, check_syntax,
-    disable_ansi_colors, emit_reports, get_version_from_launcher, is_canceled, reset_for_reload,
-    set_keep_parsed_files, set_show_loaded_mods, set_show_vanilla, set_unsaved_files, start_check,
-    suppress_from_json, validate_config_file,
+    CompletionContext, Completions, Definition, Everything, Index, SymbolInfo, VariableTypes,
+    announce_check, check_syntax, disable_ansi_colors, emit_reports, get_version_from_launcher,
+    is_canceled, reset_for_reload, set_keep_parsed_files, set_show_loaded_mods, set_show_vanilla,
+    set_unsaved_files, start_check, suppress_from_json, validate_config_file,
 };
 
 use crate::gamedir::{find_game_directory_steam, find_workshop_directory_steam};
@@ -277,6 +277,8 @@ enum Question {
     Definition(Place),
     /// Describe what is at this place.
     Hover(Place),
+    /// Find names that can be typed here.
+    Completion(CompletionContext),
 }
 
 #[derive(Deserialize)]
@@ -309,6 +311,7 @@ struct Answer<'a> {
 enum Found<'a> {
     Definitions(Vec<Definition<'a>>),
     Symbols(Vec<SymbolInfo<'a>>),
+    Completions(Completions<'a>),
 }
 
 /// The index from the latest complete check.
@@ -436,6 +439,7 @@ fn answer(query: &Query, index: &Index) -> Result<()> {
         Question::Hover(Place { path, line, column, word }) => {
             Found::Symbols(index.describe(path, *line, *column, word))
         }
+        Question::Completion(context) => Found::Completions(index.complete(context)),
     };
     write_line(serde_json::to_vec(&Answer { id: query.id, result })?)
 }
