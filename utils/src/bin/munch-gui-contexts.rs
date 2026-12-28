@@ -35,9 +35,16 @@ const TESTED_ITEM_TYPES: &[(&str, &str)] = &[
     ("Building.GetShipsWithAssignments", "Ship"),
 ];
 
+/// The localization shown in other windows is evidence of what the game supplies to them, because they
+/// are made for specific objects. This one has all the panels, and vanilla has mistakes in it.
+const GENERAL_WINDOW: &str = "widget ingame_hud";
+
+/// The types that are used in each window, by the datamodels of the surrounding items.
+type Uses<'a> = BTreeMap<(&'a str, Vec<&'a str>), Types>;
+
 /// Find the types that all uses of a datamodel have in common, not counting the types that are also
 /// used outside of its items.
-fn infer_item_types(uses: &BTreeMap<(&str, Vec<&str>), Types>) -> BTreeMap<String, Types> {
+fn infer_item_types(uses: &Uses) -> BTreeMap<String, Types> {
     let mut inferred: BTreeMap<String, Types> = BTreeMap::new();
     for ((window, models), types) in uses {
         let Some((model, _)) = models.split_last() else { continue };
@@ -60,7 +67,7 @@ fn infer_item_types(uses: &BTreeMap<(&str, Vec<&str>), Types>) -> BTreeMap<Strin
 
 /// The types that are not supplied by the datamodels must be supplied by the game code.
 fn infer_window_types<'a>(
-    uses: &BTreeMap<(&'a str, Vec<&str>), Types>,
+    uses: &Uses<'a>,
     items: &BTreeMap<String, Types>,
 ) -> BTreeMap<&'a str, Types> {
     let mut windows: BTreeMap<&str, Types> = BTreeMap::new();
@@ -81,11 +88,13 @@ fn main() -> Result<()> {
     let args = Cli::parse();
     let dump = read_to_string(args.dump)?;
 
-    let mut uses: BTreeMap<(&str, Vec<&str>), Types> = BTreeMap::new();
+    let mut uses = Uses::new();
+    let mut loca_uses = Uses::new();
     for line in dump.lines() {
         let fields: Vec<_> = line.split('\t').collect();
-        if let ["CONTEXT", dtype, window, models] = fields[..] {
+        if let ["CONTEXT", place, dtype, window, models] = fields[..] {
             let models = models.split(';').filter(|m| !m.is_empty()).collect();
+            let uses = if place == "gui" { &mut uses } else { &mut loca_uses };
             uses.entry((window, models)).or_default().insert(dtype.to_owned());
         }
     }
@@ -94,6 +103,11 @@ fn main() -> Result<()> {
     for (model, dtype) in TESTED_ITEM_TYPES {
         if let Some(types) = items.get_mut(*model) {
             *types = Types::from([(*dtype).to_owned()]);
+        }
+    }
+    for (key, types) in loca_uses {
+        if key.0 != GENERAL_WINDOW {
+            uses.entry(key).or_default().extend(types);
         }
     }
     let windows = infer_window_types(&uses, &items);

@@ -190,6 +190,34 @@ impl LocaEntry {
         Self { key, value, orig, used: AtomicBool::new(false), validated: AtomicBool::new(false) }
     }
 
+    /// Like `expand_macros`, but without reporting problems or marking entries as used.
+    fn fill_macros(
+        &self,
+        vec: &mut Vec<Token>,
+        from: &TigerHashMap<Text, LocaEntry>,
+        count: &mut usize,
+        link: Option<MacroMapIndex>,
+    ) -> bool {
+        if *count > 250 {
+            return false;
+        }
+        *count += 1;
+        let LocaValue::Macro(values) = &self.value else {
+            vec.extend(self.orig.iter().map(|orig| orig.clone().linked(link)));
+            return self.orig.is_some();
+        };
+        values.iter().all(|value| match value {
+            MacroValue::Keyword(keyword) if from.contains_key(keyword.as_str()) => {
+                let link = Some(MACRO_MAP.get_or_insert_loc(keyword.loc));
+                from[keyword.as_str()].fill_macros(vec, from, count, link)
+            }
+            MacroValue::Text(token) | MacroValue::Keyword(token) => {
+                vec.push(token.clone().linked(link));
+                true
+            }
+        })
+    }
+
     // returns false to abort expansion in case of an error
     fn expand_macros(
         &self,
@@ -506,6 +534,27 @@ impl Localization {
         } else {
             Self::check_loca_code(&entry.value, data, sc, lang);
         }
+    }
+
+    /// Return the parsed text for `key` with its macros filled in, without validating anything or
+    /// marking the key as used.
+    ///
+    /// This uses only the first language that has the key, because the translations normally use the
+    /// same objects. The languages of the mod go first, but a mod without localization still shows the
+    /// vanilla texts.
+    pub fn expanded_value(&self, key: &str) -> Option<LocaValue> {
+        let (from, entry) = self
+            .iter_lang()
+            .chain(Language::iter())
+            .find_map(|lang| Some((&self.locas[lang], self.locas[lang].get(key)?)))?;
+        if !matches!(entry.value, LocaValue::Macro(_)) {
+            return Some(entry.value.clone());
+        }
+        let mut line = Vec::new();
+        entry.fill_macros(&mut line, from, &mut 0, None).then(|| {
+            let line = line.iter().collect();
+            ValueParser::new(line).parse()
+        })
     }
 
     pub fn validate_use(&self, key: &str, data: &Everything, sc: &mut ScopeContext) {
