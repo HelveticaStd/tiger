@@ -2,7 +2,7 @@ use std::sync::LazyLock;
 
 use tiger_tables::datatype::*;
 
-use crate::helpers::{BiTigerHashMap, TigerHashMap};
+use crate::helpers::{BiTigerHashMap, TigerHashMap, TigerHashSet};
 use crate::scopes::Scopes;
 
 use Datatype::Vic3;
@@ -39,6 +39,22 @@ pub static DATATYPE_AND_SCOPE_MAP: LazyLock<BiTigerHashMap<Datatype, Scopes>> =
         }
         map
     });
+
+/// See [`ITEM_TYPES_VIC3`]
+#[allow(clippy::type_complexity)]
+pub static ITEM_TYPES_MAP: LazyLock<TigerHashMap<(Datatype, &'static str), &'static [Datatype]>> =
+    LazyLock::new(|| {
+        ITEM_TYPES_VIC3.iter().map(|(name, owner, types)| ((*owner, *name), *types)).collect()
+    });
+
+/// See [`WINDOW_CONTEXTS_VIC3`]
+pub static WINDOW_CONTEXTS_MAP: LazyLock<TigerHashMap<&'static str, &'static [Datatype]>> =
+    LazyLock::new(|| WINDOW_CONTEXTS_VIC3.iter().copied().collect());
+
+/// All the types that the game code supplies to any window.
+pub static WINDOW_CONTEXT_TYPES: LazyLock<TigerHashSet<Datatype>> = LazyLock::new(|| {
+    WINDOW_CONTEXTS_VIC3.iter().flat_map(|(_, types)| types.iter().copied()).collect()
+});
 
 pub static GLOBAL_PROMOTES_MAP: LazyLock<TigerHashMap<&'static str, (Args, Datatype)>> =
     LazyLock::new(|| {

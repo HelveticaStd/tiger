@@ -625,6 +625,87 @@ pub fn validate_datatypes(
     curtype
 }
 
+/// Return the codes in `chain`, with the data binding macros substituted.
+fn substitute_bindings<'a>(chain: &'a CodeChain, data: &Everything) -> Cow<'a, [Code]> {
+    let mut codes = Cow::from(&chain.codes[..]);
+    let mut macro_count = 0;
+    let mut i = 0;
+    while i < codes.len() {
+        if macro_count < 255
+            && let Some(binding) = data.data_bindings.get(codes[i].name.as_str())
+            && let Some(replacement) = binding.replace(&codes[i])
+        {
+            macro_count += 1;
+            codes.to_mut().splice(i..=i, replacement.codes);
+        } else {
+            i += 1;
+        }
+    }
+    codes
+}
+
+/// Return the type of a series of promotes, without validating them.
+fn promotes_type(codes: &[Code], data: &Everything) -> Datatype {
+    let Some((first, rest)) = codes.split_first() else { return Datatype::Unknown };
+    let mut curtype = if let Some((_, rtype)) = lookup_global_promote(first.name.as_str()) {
+        rtype
+    } else if data.item_exists(Item::Country, first.name.as_str()) {
+        Datatype::Vic3(Vic3Datatype::Country)
+    } else {
+        return Datatype::Unknown;
+    };
+    for code in rest {
+        curtype = match lookup_promote(code.name.as_str(), curtype) {
+            LookupResult::Found(_, rtype) if curtype != Datatype::Unknown => rtype,
+            _ => return Datatype::Unknown,
+        };
+    }
+    curtype
+}
+
+/// Return the type of a chain that ends in a promote, without validating it.
+pub fn chain_type(chain: &CodeChain, data: &Everything) -> Datatype {
+    promotes_type(&substitute_bindings(chain, data), data)
+}
+
+/// Return which function the items in a `datamodel` come from, and the type it is a function of.
+/// The type is `Unknown` for global functions. Returns `None` if the type can't be determined.
+pub fn datamodel_source(chain: &CodeChain, data: &Everything) -> Option<(Datatype, Token)> {
+    let codes = substitute_bindings(chain, data);
+    let (last, rest) = codes.split_last()?;
+    // Functions like `DataModelFirst(datamodel, count)` return a part of another datamodel.
+    if last.name.starts_with("DataModel") {
+        return last.arguments.iter().find_map(|arg| match arg {
+            CodeArg::Chain(chain) => datamodel_source(chain, data),
+            CodeArg::Literal(_) => None,
+        });
+    }
+    if rest.is_empty() {
+        return Some((Datatype::Unknown, last.name.clone()));
+    }
+    let owner = promotes_type(rest, data);
+    (owner != Datatype::Unknown).then(|| (owner, last.name.clone()))
+}
+
+/// Add the types that `chain` takes from the gui context to `uses`.
+pub fn context_uses(chain: &CodeChain, data: &Everything, uses: &mut Vec<(Datatype, Token)>) {
+    use crate::vic3::tables::datafunctions::{GLOBAL_FUNCTIONS_MAP, GLOBAL_PROMOTES_MAP};
+
+    let codes = substitute_bindings(chain, data);
+    if let Some(first) = codes.first()
+        && !GLOBAL_PROMOTES_MAP.contains_key(first.name.as_str())
+        && !GLOBAL_FUNCTIONS_MAP.contains_key(first.name.as_str())
+        && let Ok(dtype) = Datatype::from_str(first.name.as_str())
+    {
+        uses.push((dtype, first.name.clone()));
+    }
+    for arg in codes.iter().flat_map(|code| &code.arguments) {
+        if let CodeArg::Chain(chain) = arg {
+            context_uses(chain, data, uses);
+        }
+    }
+}
+
 fn lookup_global_promote(lookup_name: &str) -> Option<(Args, Datatype)> {
     let global_promotes_map = &crate::vic3::tables::datafunctions::GLOBAL_PROMOTES_MAP;
 

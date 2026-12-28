@@ -90,8 +90,16 @@ pub fn validate_property(
                 }
             }
         }
-        GuiValidation::DatatypeExpr | GuiValidation::Datamodel => {
+        GuiValidation::DatatypeExpr => {
             validate_datatype_field(Datatype::Unknown, key, bv, data, dc, false);
+        }
+        GuiValidation::Datamodel => {
+            let rtype = validate_datatype_field(Datatype::Unknown, key, bv, data, dc, false);
+            // The game doesn't register names for its list types, so they are always Unknown.
+            if rtype != Datatype::Unknown {
+                let msg = format!("expected a list, but this returns a single {rtype}");
+                warn(ErrorKey::Datafunctions).weak().msg(msg).loc(bv).push();
+            }
         }
         GuiValidation::Datacontext => {
             validate_datatype_field(Datatype::Unknown, key, bv, data, dc, true);
@@ -417,7 +425,7 @@ pub fn validate_datatype_field(
     data: &Everything,
     dc: &mut DataContext,
     allow_promote: bool,
-) {
+) -> Datatype {
     if let Some(value) = bv.expect_value() {
         if value.starts_with("[") {
             let loca_value = ValueParser::new(vec![value]).parse();
@@ -435,7 +443,7 @@ pub fn validate_datatype_field(
                             dc.set_sgui_name(name.clone());
                         }
                     }
-                    validate_datatypes(
+                    return validate_datatypes(
                         &chain,
                         data,
                         &mut sc,
@@ -457,6 +465,7 @@ pub fn validate_datatype_field(
             warn(ErrorKey::Validation).msg(msg).loc(value).push();
         }
     }
+    Datatype::Unknown
 }
 
 // TODO: can this be merged with check_loca code in localization?

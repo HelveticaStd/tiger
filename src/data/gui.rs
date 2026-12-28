@@ -12,7 +12,7 @@ use crate::datacontext::DataContext;
 use crate::dead_code::CodeGraph;
 use crate::everything::Everything;
 use crate::fileset::{FileEntry, FileHandler};
-use crate::gui::{BuiltinWidget, GuiBlock, GuiBlockFrom};
+use crate::gui::{BuiltinWidget, GuiBlock, GuiBlockFrom, validate_contexts};
 use crate::helpers::{TigerHashMap, TigerHashSet, dup_error};
 use crate::item::Item;
 use crate::lowercase::Lowercase;
@@ -462,6 +462,7 @@ impl GuiWidget {
         );
         let mut dc = DataContext::new();
         guiblock.validate(data, &mut dc);
+        validate_contexts(&guiblock, &self.key, self.block.get_field_value("name"), data);
     }
 }
 

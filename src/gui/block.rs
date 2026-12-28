@@ -1,9 +1,10 @@
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use crate::block::{BV, Block, BlockItem, Comparator, Eq::Single, Field};
 use crate::data::gui::{GuiTemplate, GuiType};
 use crate::datacontext::DataContext;
 use crate::everything::Everything;
+use crate::gui::context::ContextInfo;
 use crate::gui::validate::validate_property;
 use crate::gui::{BuiltinWidget, GuiValidation, PropertyContainer, WidgetProperty};
 use crate::helpers::{TigerHashMap, TigerHashSet};
@@ -14,7 +15,7 @@ use crate::token::{Loc, Token};
 
 /// An element of a [`GuiBlock`]
 #[derive(Debug, Clone)]
-enum GuiItem {
+pub(super) enum GuiItem {
     /// A property assignment.
     Property(WidgetProperty, Token, BV),
     /// A contained widget, with the key it was declared with.
@@ -41,11 +42,11 @@ enum GuiItem {
 pub struct GuiBlock {
     /// The widget's ultimate base type or complex property type, if known.
     /// This determines which properties are valid in this block.
-    container: Option<PropertyContainer>,
+    pub(super) container: Option<PropertyContainer>,
     /// The definition of the base type of this widget type.
-    base: Option<Arc<GuiBlock>>,
+    pub(super) base: Option<Arc<GuiBlock>>,
     /// The contents of this block.
-    items: Vec<GuiItem>,
+    pub(super) items: Vec<GuiItem>,
     /// The names of all named blocks in this block, its base types, and its children.
     /// Blocks inside recursive widgets are not included. Use [`GuiBlock::has_subst`] to find those.
     substnames: TigerHashSet<String>,
@@ -57,6 +58,8 @@ pub struct GuiBlock {
     /// True if an override was applied to this block or to something inside it, so that it differs
     /// from how it was written.
     is_overridden: bool,
+    /// Calculated when needed, from the `Property` items. Overrides don't change those.
+    context_info: OnceLock<ContextInfo>,
 }
 
 /// An indication of where this [`Block`] was found, to help with determining the metadata for the
@@ -103,6 +106,7 @@ impl GuiBlock {
             substnames_incomplete: false,
             is_partial: matches!(from, GuiBlockFrom::Template | GuiBlockFrom::NoParent),
             is_overridden: false,
+            context_info: OnceLock::new(),
         };
 
         // Fill in `container` and `base` fields if known
@@ -327,7 +331,11 @@ impl GuiBlock {
     ///
     /// This can only be used after all types and templates have been processed. Before that, a type
     /// that contains itself through such a property would be reported as a cycle.
-    fn expand_recursive(prop: WidgetProperty, bv: &BV, data: &Everything) -> Option<Arc<GuiBlock>> {
+    pub(super) fn expand_recursive(
+        prop: WidgetProperty,
+        bv: &BV,
+        data: &Everything,
+    ) -> Option<Arc<GuiBlock>> {
         if GuiValidation::from_property(prop) != GuiValidation::Widget {
             return None;
         }
@@ -338,6 +346,10 @@ impl GuiBlock {
                 Some(GuiBlock::from_block(GuiBlockFrom::PropertyKey(prop), block, types, templates))
             }
         }
+    }
+
+    pub(super) fn context_info(&self, data: &Everything) -> &ContextInfo {
+        self.context_info.get_or_init(|| ContextInfo::new(&self.items, data))
     }
 
     /// Check if there is a named block `name` anywhere in this block, including inside recursive
