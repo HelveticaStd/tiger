@@ -1,6 +1,6 @@
 [package]
 name = "tiger-lsp"
-version = "26.12.2"
+version = "26.12.3"
 edition = "2024"
 license = "GPL-3.0-or-later"
 description = "Language server that shows the reports of vic3-tiger in your editor"
