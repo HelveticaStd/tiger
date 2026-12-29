@@ -125,10 +125,6 @@ impl GuiBlock {
                 let msg = format!("{builtin} inside a flowcontainer");
                 err(ErrorKey::Crash).msg(msg).loc(key).push();
             }
-            Some(BuiltinWidget::container) if is_layout => {
-                let msg = format!("{builtin} inside a container");
-                warn(ErrorKey::Gui).msg(msg).loc(key).push();
-            }
             Some(parent @ (BuiltinWidget::vbox | BuiltinWidget::hbox))
                 if is_local && !is_layout && builtin != BuiltinWidget::background =>
             {
