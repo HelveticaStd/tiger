@@ -9,7 +9,7 @@ members = [
 
 [package]
 name = "tiger-lib"
-version = "26.12.3"
+version = "26.12.4"
 edition = "2024"
 license = "GPL-3.0-or-later"
 description = "Library used by vic3-tiger. This library holds the bulk of the code for it."
@@ -46,7 +46,7 @@ murmur3 = "0.5.2"
 glob = "0.3.2"
 itertools = "0.14.0"
 
-tiger-tables = { path = "tiger-tables", version = "26.12.3" }
+tiger-tables = { path = "tiger-tables", version = "26.12.4" }
 
 [profile.bench]
 debug = true
