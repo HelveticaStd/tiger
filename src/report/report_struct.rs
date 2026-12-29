@@ -2,7 +2,7 @@ use serde::Serialize;
 use strum_macros::{Display, EnumCount, EnumIter, EnumString, IntoStaticStr};
 
 use crate::report::ErrorKey;
-use crate::token::Loc;
+use crate::token::{Loc, Token};
 
 pub type LogReport = (LogReportMetadata, LogReportPointers);
 
@@ -40,7 +40,28 @@ pub enum Fix {
     /// Add these modifiers and their totals to the `#tiger-inject` annotation of the modifier block
     /// that contains the first location of the report.
     AnnotateInject(Vec<(String, String)>),
+    /// Replace the text at the first location of the report. If there are several `new` texts, then
+    /// the user has to choose one.
+    Replace {
+        /// The text that should be there now.
+        old: String,
+        new: Vec<String>,
+    },
 }
+
+impl Fix {
+    /// `token` must be the first location of the report.
+    pub fn replace<S: Into<String>>(token: &Token, new: S) -> Self {
+        Self::Replace { old: token.to_string(), new: vec![new.into()] }
+    }
+
+    /// Put one of these prefixes, such as `REPLACE`, before `token`.
+    pub fn add_prefix(token: &Token, prefixes: &[&str]) -> Self {
+        let new = prefixes.iter().map(|prefix| format!("{prefix}:{token}")).collect();
+        Self::Replace { old: token.to_string(), new }
+    }
+}
+
 #[derive(Debug, Clone, Hash, PartialEq, Eq)]
 pub struct PointedMessage {
     /// Which file and where in the file the error occurs.

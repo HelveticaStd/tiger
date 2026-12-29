@@ -261,28 +261,29 @@ impl Block {
         self.get_key(name).is_some()
     }
 
-    pub fn has_key_recursive(&self, name: &str) -> bool {
+    /// Return the first field key called `name` in this block or the blocks inside it.
+    pub fn get_key_recursive(&self, name: &str) -> Option<&Token> {
         for item in &self.v {
             match item {
                 BlockItem::Field(Field(key, _, bv)) => {
                     if key.is(name) {
-                        return true;
+                        return Some(key);
                     }
                     if let Some(block) = bv.get_block()
-                        && block.has_key_recursive(name)
+                        && let Some(key) = block.get_key_recursive(name)
                     {
-                        return true;
+                        return Some(key);
                     }
                 }
                 BlockItem::Block(block) => {
-                    if block.has_key_recursive(name) {
-                        return true;
+                    if let Some(key) = block.get_key_recursive(name) {
+                        return Some(key);
                     }
                 }
                 BlockItem::Value(_) => (),
             }
         }
-        false
+        None
     }
 
     /// Return the number of times `name` occurs in this block as a field key.

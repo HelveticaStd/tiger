@@ -32,6 +32,7 @@ use crate::validate::{
 };
 use crate::validator::Validator;
 use crate::variables::{VarKind, VarRef};
+use crate::vic3::tables::renames::{RENAMED_TRIGGERS, rename};
 
 /// Look up a trigger token that evaluates to a trigger value.
 ///
@@ -1232,8 +1233,10 @@ fn match_trigger_bv(
                 data.verify_variable_read(*kind, token, sc.variable_owner(data));
             }
         }
-        Trigger::Removed(msg, info) => {
-            err(ErrorKey::Removed).msg(*msg).info(*info).loc(name).push();
+        Trigger::Removed(version, info) => {
+            let msg = format!("`{name}` was removed in {version}");
+            let fix = rename(RENAMED_TRIGGERS, name);
+            err(ErrorKey::Removed).msg(msg).info(*info).loc(name).opt_fix(fix).push();
         }
         Trigger::UncheckedValue => {
             bv.expect_value();
@@ -1803,6 +1806,7 @@ pub enum Trigger {
     /// trigger takes the name of a variable, list or map that should be set somewhere
     Variable(VarKind),
 
+    /// the game version that removed the trigger, and an explanation that can be empty
     Removed(&'static str, &'static str),
 
     /// this key opens another trigger block

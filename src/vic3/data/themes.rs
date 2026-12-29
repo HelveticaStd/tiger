@@ -40,8 +40,9 @@ impl DbKind for Theme {
             let loca = format!("{category}_desc");
             data.verify_exists_implied(Item::Localization, &loca, category);
 
-            vd.advice_field(
+            vd.advice_misnamed_field(
                 "map_textures",
+                "papermap_textures_file",
                 "docs say map_textures, but it's papermap_textures_file",
             );
             if category.is("papermap_theme") {
@@ -53,13 +54,17 @@ impl DbKind for Theme {
 
         vd.field_trigger_rooted("selectable", Tooltipped::No, Scopes::None);
 
-        vd.advice_field("skin", "docs say skin, but it's ui_skin");
+        vd.advice_misnamed_field("skin", "ui_skin", "docs say skin, but it's ui_skin");
         vd.field_validated_value("ui_skin", |_, mut vd| {
             vd.maybe_is("default");
             vd.item(Item::Skin);
         });
 
-        vd.advice_field("theme_object", "docs say theme_object, but it's map_object");
+        vd.advice_misnamed_field(
+            "theme_object",
+            "map_object",
+            "docs say theme_object, but it's map_object",
+        );
         vd.multi_field_validated_block("map_object", |block, data| {
             let mut vd = Validator::new(block, data);
             vd.req_field_one_of(&["pdxmesh", "entity"]);

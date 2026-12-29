@@ -52,11 +52,11 @@ impl DbKind for ModifierTypeDefinition {
             vd.field_integer("ai_value");
             vd.field_item("translate", Item::ModifierTypeDefinition);
             vd.field_list("tags");
-            vd.advice_field("type_set", "docs say type_set but it's tags");
+            vd.advice_misnamed_field("type_set", "tags", "docs say type_set but it's tags");
         });
 
         vd.field_item("prefix", Item::Localization);
-        vd.replaced_field("postfix", "suffix");
+        vd.renamed_field("postfix", "suffix");
         vd.field_item("suffix", Item::Localization);
     }
 }

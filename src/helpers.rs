@@ -7,7 +7,7 @@ use std::str::FromStr;
 
 use crate::item::Item;
 use crate::report::err;
-use crate::report::{ErrorKey, tips, untidy, warn};
+use crate::report::{ErrorKey, Fix, tips, untidy, warn};
 use crate::text::Text;
 use crate::token::Token;
 
@@ -289,7 +289,13 @@ where
     } else {
         if let Some(other) = get_other(key.as_str()) {
             let msg = format!("must have prefix such as `REPLACE:` to replace {itype}");
-            err(ErrorKey::Prefixes).msg(msg).loc(key).loc_msg(other, "original here").push();
+            let fix = Fix::add_prefix(&key, &["REPLACE"]);
+            err(ErrorKey::Prefixes)
+                .msg(msg)
+                .loc(key)
+                .loc_msg(other, "original here")
+                .fix(fix)
+                .push();
         } else {
             return Some(key);
         }
@@ -352,7 +358,13 @@ where
     } else {
         if let Some(other) = get_other(key.as_str()) {
             let msg = format!("must have prefix such as `REPLACE:` to replace {itype}");
-            err(ErrorKey::Prefixes).msg(msg).loc(key).loc_msg(other, "original here").push();
+            let fix = Fix::add_prefix(key, &["REPLACE"]);
+            err(ErrorKey::Prefixes)
+                .msg(msg)
+                .loc(key)
+                .loc_msg(other, "original here")
+                .fix(fix)
+                .push();
         } else {
             return PrefixShould::Insert(key.clone());
         }

@@ -160,7 +160,11 @@ impl DbKind for DiplomaticAction {
         sc.next_branch();
         vd.field_effect("decline_effect", Tooltipped::Yes, &mut sc);
         sc.finish_branches(false, data);
-        vd.advice_field("effect", "the docs say effect but the field is called accept_effect");
+        vd.advice_misnamed_field(
+            "effect",
+            "accept_effect",
+            "the docs say effect but the field is called accept_effect",
+        );
         vd.field_validated_block_sc("pact", &mut sc, validate_pact);
         vd.field_validated_block_sc("ai", &mut sc, validate_ai);
 
@@ -208,19 +212,16 @@ fn validate_pact(block: &Block, data: &Everything, sc: &mut ScopeContext) {
     vd.field_choice("maintenance_paid_by", &["first_country", "second_country"]); // undocumented
     vd.advice_field("recipient_pays_maintenance", "removed in 1.9.3");
 
-    vd.replaced_field(
-        "recipient_gets_income_transfer",
-        "renamed to second_country_gets_income_transfer",
-    );
+    vd.renamed_field("recipient_gets_income_transfer", "second_country_gets_income_transfer");
     vd.field_bool("second_country_gets_income_transfer");
-    vd.replaced_field(
+    vd.renamed_field(
         "income_transfer_based_on_recipient",
-        "renamed to income_transfer_based_on_second_country",
+        "income_transfer_based_on_second_country",
     );
     vd.field_bool("income_transfer_based_on_second_country");
     vd.field_validated_block("income_transfer_to_pops", |block, data| {
         let mut vd = Validator::new(block, data);
-        vd.replaced_field("allow_discriminated", "allow_non_fully_accepted");
+        vd.renamed_field("allow_discriminated", "allow_non_fully_accepted");
         vd.field_bool("allow_non_fully_accepted");
         for field in &["upper_strata_pops", "middle_strata_pops", "lower_strata_pops"] {
             vd.field_script_value(field, sc);
@@ -341,6 +342,14 @@ fn validate_ai(block: &Block, data: &Everything, sc: &mut ScopeContext) {
     ] {
         vd.field_script_value(field, sc);
     }
-    vd.advice_field("use_favor_chance", "this field is called use_obligation_chance");
-    vd.advice_field("owe_favor_chance", "this field is called owe_obligation_chance");
+    vd.advice_misnamed_field(
+        "use_favor_chance",
+        "use_obligation_chance",
+        "this field is called use_obligation_chance",
+    );
+    vd.advice_misnamed_field(
+        "owe_favor_chance",
+        "owe_obligation_chance",
+        "this field is called owe_obligation_chance",
+    );
 }

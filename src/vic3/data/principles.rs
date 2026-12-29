@@ -74,8 +74,9 @@ impl DbKind for Principle {
             validate_modifs(block, data, ModifKinds::PowerBloc, vd);
         });
 
-        vd.advice_field(
+        vd.advice_misnamed_field(
             "participant_modifier",
+            "member_modifier",
             "docs say participant_modifier but it's member_modifier",
         );
         for field in &["member_modifier", "leader_modifier", "non_leader_modifier"] {

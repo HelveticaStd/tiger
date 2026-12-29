@@ -124,7 +124,7 @@ impl DbKind for BuildingType {
         vd.multi_field_list_items("aliases", Item::BuildingType);
 
         vd.field_item("building_group", Item::BuildingGroup);
-        vd.replaced_field("texture", "icon");
+        vd.renamed_field("texture", "icon");
         vd.field_item("icon", Item::File);
 
         // undocumented

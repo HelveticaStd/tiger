@@ -7,10 +7,11 @@ use crate::everything::Everything;
 use crate::helpers::{TigerHashMap, TigerHashMapExt};
 use crate::item::Item;
 use crate::lowercase::Lowercase;
-use crate::report::{ErrorKey, Severity, report, untidy};
+use crate::report::{ErrorKey, Fix, Severity, report, untidy};
 use crate::scopes::Scopes;
 use crate::token::Token;
 use crate::vic3::modif::ModifKinds;
+use crate::vic3::tables::renames::{RENAMED_MODIFS, rename};
 
 pub fn lookup_modif(name: &Token, data: &Everything, warn: Option<Severity>) -> Option<ModifKinds> {
     let name_lc = Lowercase::new(name.as_str());
@@ -67,7 +68,8 @@ pub fn lookup_engine_modif(
     if let Some(info) = MODIF_REMOVED_MAP.get(name_lc).copied() {
         if let Some(sev) = warn {
             let msg = format!("{name} has been removed");
-            report(ErrorKey::Removed, sev).msg(msg).info(info).loc(name).push();
+            let fix = rename(RENAMED_MODIFS, name);
+            report(ErrorKey::Removed, sev).msg(msg).info(info).loc(name).opt_fix(fix).push();
         }
         return None;
     }
@@ -142,7 +144,8 @@ pub fn lookup_engine_modif(
             if let Some(sev) = warn {
                 let msg = format!("`{name}` was removed in 1.5");
                 let info = "it was replaced with `_add`";
-                report(ErrorKey::Removed, sev).msg(msg).info(info).loc(name).push();
+                let fix = Fix::replace(name, format!("building_group_{part}_throughput_add"));
+                report(ErrorKey::Removed, sev).msg(msg).info(info).loc(name).fix(fix).push();
             }
             return Some(ModifKinds::Building);
         }
@@ -154,7 +157,8 @@ pub fn lookup_engine_modif(
         if let Some(sev) = warn {
             let msg = format!("`{name}` was removed in 1.5");
             let info = "it was replaced with `_add`";
-            report(ErrorKey::Removed, sev).msg(msg).info(info).loc(name).push();
+            let fix = Fix::replace(name, format!("{part}_throughput_add"));
+            report(ErrorKey::Removed, sev).msg(msg).info(info).loc(name).fix(fix).push();
         }
         return Some(ModifKinds::Building);
     }
@@ -194,7 +198,8 @@ pub fn lookup_engine_modif(
         if let Some(sev) = warn {
             let msg = format!("`{name}` was removed in 1.5");
             let info = format!("replaced with `goods_input_{part}_add`");
-            report(ErrorKey::Removed, sev).msg(msg).info(info).loc(name).push();
+            let fix = Fix::replace(name, format!("goods_input_{part}_add"));
+            report(ErrorKey::Removed, sev).msg(msg).info(info).loc(name).fix(fix).push();
         }
         return Some(ModifKinds::Building);
     }
@@ -227,7 +232,8 @@ pub fn lookup_engine_modif(
                 if let Some(sev) = warn {
                     let msg = format!("`{name}` was removed in 1.5");
                     let info = format!("it was replaced with `goods_output_{part}{sfx}`");
-                    report(ErrorKey::Removed, sev).msg(msg).info(info).loc(name).push();
+                    let fix = Fix::replace(name, format!("goods_output_{part}{sfx}"));
+                    report(ErrorKey::Removed, sev).msg(msg).info(info).loc(name).fix(fix).push();
                 }
                 return Some(ModifKinds::Building);
             }

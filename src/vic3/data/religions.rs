@@ -34,7 +34,7 @@ impl DbKind for Religion {
         let modif = format!("{key}_standard_of_living_modifier_negative");
         data.verify_exists_implied(Item::Modifier, &modif, key);
 
-        vd.advice_field("texture", "replaced with `icon` in 1.10");
+        vd.advice_misnamed_field("texture", "icon", "replaced with `icon` in 1.10");
         vd.field_item("icon", Item::File);
         vd.field_item("heritage", Item::HeritageTrait);
         vd.advice_field("traits", "replaced with just `heritage` in 1.10");

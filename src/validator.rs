@@ -12,7 +12,7 @@ use crate::everything::Everything;
 use crate::helpers::{AllowInject, TigerHashSet, dup_assign_error};
 use crate::item::Item;
 use crate::lowercase::Lowercase;
-use crate::report::{ErrorKey, Severity, report};
+use crate::report::{ErrorKey, Fix, Severity, report};
 use crate::scopes::Scopes;
 use crate::script_value::{validate_script_value, validate_script_value_no_breakdown};
 use crate::special_tokens::SpecialTokens;
@@ -196,6 +196,18 @@ impl<'a> Validator<'a> {
         self.multi_field_check(name, |key, _| {
             let msg = format!("`{name}` has been replaced by {replaced_by}");
             report(ErrorKey::Validation, sev).msg(msg).loc(key).push();
+        });
+    }
+
+    /// Like [`Self::replaced_field`], for a field that only has a different name now. Editors offer to
+    /// rename it.
+    pub fn renamed_field(&mut self, name: &str, new_name: &str) {
+        let sev = Severity::Error.at_most(self.max_severity);
+        let can_rename = !self.block.has_key(new_name);
+        self.multi_field_check(name, |key, _| {
+            let msg = format!("`{name}` has been replaced by `{new_name}`");
+            let fix = can_rename.then(|| Fix::replace(key, new_name));
+            report(ErrorKey::Validation, sev).msg(msg).loc(key).opt_fix(fix).push();
         });
     }
 
@@ -1451,6 +1463,16 @@ impl<'a> Validator<'a> {
             self.known_fields.push(key.as_str());
             let sev = Severity::Untidy.at_most(self.max_severity);
             report(ErrorKey::Unneeded, sev).msg(msg).loc(key).push();
+        }
+    }
+
+    /// Like [`Self::advice_field`], for a field that is called `new_name`. Editors offer to rename it.
+    pub fn advice_misnamed_field(&mut self, name: &str, new_name: &str, msg: &str) {
+        if let Some(key) = self.block.get_key(name) {
+            self.known_fields.push(key.as_str());
+            let sev = Severity::Untidy.at_most(self.max_severity);
+            let fix = (!self.block.has_key(new_name)).then(|| Fix::replace(key, new_name));
+            report(ErrorKey::Unneeded, sev).msg(msg).loc(key).opt_fix(fix).push();
         }
     }
 

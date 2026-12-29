@@ -13,6 +13,15 @@ use crate::shift::advance;
 
 const INJECT: &str = "tiger-inject";
 
+/// One way to solve a problem.
+#[derive(Debug, PartialEq, Eq)]
+struct Solution {
+    title: String,
+    edit: TextEdit,
+    /// Is this the only solution? If not, the user has to choose.
+    is_only: bool,
+}
+
 /// Return the fixes for the diagnostics that touch `range`. `text` is the contents of the file.
 pub fn quick_fixes(
     uri: &Uri,
@@ -21,32 +30,64 @@ pub fn quick_fixes(
     range: Range,
 ) -> Vec<CodeAction> {
     let text = text.trim_start_matches('\u{feff}');
-    let mut fixes: Vec<(TextEdit, Vec<Diagnostic>)> = Vec::new();
+    let mut fixes: Vec<(Solution, Vec<Diagnostic>)> = Vec::new();
     for diagnostic in diagnostics {
         if diagnostic.range.start > range.end || diagnostic.range.end < range.start {
             continue;
         }
         let fix = diagnostic.data.clone().and_then(|data| serde_json::from_value(data).ok());
-        let Some(Fix::AnnotateInject(totals)) = fix else { continue };
-        let Some(edit) = annotate_inject(text, diagnostic.range.start, &totals) else { continue };
-        // The problems in one modifier block have the same fix.
-        if let Some((_, solved)) = fixes.iter_mut().find(|(other, _)| *other == edit) {
-            solved.push(diagnostic);
-        } else {
-            fixes.push((edit, vec![diagnostic]));
+        let Some(fix) = fix else { continue };
+        for solution in solutions(text, diagnostic.range.start, &fix) {
+            // The problems in one modifier block have the same fix.
+            if let Some((_, solved)) = fixes.iter_mut().find(|(other, _)| *other == solution) {
+                solved.push(diagnostic.clone());
+            } else {
+                fixes.push((solution, vec![diagnostic.clone()]));
+            }
         }
     }
     fixes
         .into_iter()
-        .map(|(edit, solved)| CodeAction {
-            title: format!("Add the current totals to a `#{INJECT}` annotation"),
+        .map(|(Solution { title, edit, is_only }, solved)| CodeAction {
+            title,
             kind: Some(CodeActionKind::QUICKFIX),
             diagnostics: Some(solved),
             edit: Some(WorkspaceEdit::new(HashMap::from([(uri.clone(), vec![edit])]))),
-            is_preferred: Some(true),
+            is_preferred: Some(is_only),
             ..CodeAction::default()
         })
         .collect()
+}
+
+/// Return the ways to apply `fix` to the problem at `position`.
+fn solutions(text: &str, position: Position, fix: &Fix) -> Vec<Solution> {
+    match fix {
+        Fix::AnnotateInject(totals) => {
+            let title = format!("Add the current totals to a `#{INJECT}` annotation");
+            let edit = annotate_inject(text, position, totals);
+            edit.map(|edit| Solution { title, edit, is_only: true }).into_iter().collect()
+        }
+        Fix::Replace { old, new } => {
+            let Some(range) = find_word(text, position, old) else { return Vec::new() };
+            let alone = new.len() == 1;
+            let solution = |new: &String| Solution {
+                title: format!("Replace with `{new}`"),
+                edit: TextEdit::new(range, new.clone()),
+                is_only: alone,
+            };
+            new.iter().map(solution).collect()
+        }
+    }
+}
+
+/// Return the range of `word`, if that is the text at `position`. It can be the last part of a longer
+/// name, because iterators are reported without their `any_`.
+fn find_word(text: &str, position: Position, word: &str) -> Option<Range> {
+    let after = text[offset(text, position)..].strip_prefix(word)?;
+    if after.starts_with(|c: char| c.is_alphanumeric() || c == '_') {
+        return None;
+    }
+    Some(Range::new(position, advance(position, word)))
 }
 
 /// Annotate the modifier block that contains the modifier at `position`. Return `None` if the text
@@ -195,5 +236,26 @@ mod tests {
     fn no_fix_for_changed_text() {
         assert_eq!(fixed("INJECT:x = {\n\tfood = 1\n}"), None);
         assert_eq!(fixed("#tiger-inject(foo = 3, bar = 1)\nINJECT:x = {\n\tfoo = 1\n}"), None);
+    }
+
+    #[test]
+    fn word_is_replaced() {
+        let text = "a = {\n\tany_heir = { is_heir = yes }\n}";
+        let fix = |new: &[&str]| Fix::Replace {
+            old: "is_heir".to_owned(),
+            new: new.iter().map(|&new| new.to_owned()).collect(),
+        };
+        let at = Position::new(1, 14);
+        let found = solutions(text, at, &fix(&["is_heir_of_own_country"]));
+        let range = Range::new(at, Position::new(1, 21));
+        let edit = TextEdit::new(range, "is_heir_of_own_country".to_owned());
+        let title = "Replace with `is_heir_of_own_country`".to_owned();
+        assert_eq!(found, [Solution { title, edit, is_only: true }]);
+
+        let found = solutions(text, at, &fix(&["x", "y"]));
+        assert!(found.len() == 2 && found.iter().all(|solution| !solution.is_only));
+        // The text was changed
+        assert_eq!(solutions(&text.replace("is_heir", "is_heir_x"), at, &fix(&["x"])), []);
+        assert_eq!(solutions(text, Position::new(1, 13), &fix(&["x"])), []);
     }
 }

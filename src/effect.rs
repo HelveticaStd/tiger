@@ -24,6 +24,7 @@ use crate::validate::{
 };
 use crate::validator::{Validator, ValueValidator};
 use crate::variables::VarKind;
+use crate::vic3::tables::renames::{RENAMED_EFFECTS, rename};
 
 /// Look up an effect name token in the effects table.
 /// `name` is the token. `data` is used in special cases to verify the name dynamically.
@@ -356,7 +357,8 @@ pub fn validate_effect_field(
             }
             Effect::Removed(version, explanation) => {
                 let msg = format!("`{key}` was removed in {version}");
-                warn(ErrorKey::Removed).msg(msg).info(explanation).loc(key).push();
+                let fix = rename(RENAMED_EFFECTS, key);
+                warn(ErrorKey::Removed).msg(msg).info(explanation).loc(key).opt_fix(fix).push();
             }
             Effect::Unchecked | Effect::UncheckedTodo => (),
         }

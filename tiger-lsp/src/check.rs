@@ -247,7 +247,15 @@ pub enum Fix {
     /// Add these modifiers and their totals to the `#tiger-inject` annotation of the modifier block
     /// that contains the first location of the report.
     AnnotateInject(Vec<(String, String)>),
+    /// Replace the text at the first location of the report. If there are several `new` texts, then
+    /// the user has to choose one.
+    Replace {
+        /// The text that should be there now.
+        old: String,
+        new: Vec<String>,
+    },
 }
+
 #[derive(Clone, Copy, Debug, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Severity {
@@ -258,7 +266,7 @@ pub enum Severity {
     Fatal,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 pub struct Location {
     /// Which part of the loaded files this is in. It is "MOD" for the mod being checked.
     pub from: String,

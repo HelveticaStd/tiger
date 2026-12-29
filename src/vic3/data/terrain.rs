@@ -92,7 +92,7 @@ impl DbKind for TerrainLabel {
         // TerrainLabel might have to be renamed if there are more options here
         vd.field_choice("type", &["terrain"]);
         vd.field_choice("modifier_key", TERRAIN_KEYS);
-        vd.replaced_field("modifiers", "modifier");
+        vd.renamed_field("modifiers", "modifier");
         vd.multi_field_validated_block("modifier", |block, data| {
             let vd = Validator::new(block, data);
             validate_modifs(block, data, ModifKinds::UnitCombat, vd);

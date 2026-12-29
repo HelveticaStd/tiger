@@ -7,20 +7,26 @@ use std::path::Path;
 use std::str::FromStr;
 
 use lsp_types::{
-    CodeDescription, Diagnostic, DiagnosticRelatedInformation, DiagnosticSeverity,
+    CodeDescription, Diagnostic, DiagnosticRelatedInformation, DiagnosticSeverity, DiagnosticTag,
     Location as LspLocation, NumberOrString, Position, Range, Uri,
 };
 
 use crate::check::{Location, Report, Severity};
 use crate::uri::path_to_uri;
 
+/// The optional parts of diagnostics that the editor supports.
+#[derive(Clone, Copy, Debug)]
+pub struct Support {
+    pub related: bool,
+    pub tags: bool,
+}
+
 /// Convert the reports to diagnostics, grouped by file.
-/// `with_related` is whether the editor supports related locations.
-pub fn from_reports(reports: &[Report], with_related: bool) -> BTreeMap<Uri, Vec<Diagnostic>> {
+pub fn from_reports(reports: &[Report], support: Support) -> BTreeMap<Uri, Vec<Diagnostic>> {
     let mut files: BTreeMap<Uri, Vec<Diagnostic>> = BTreeMap::new();
     let mut add = |report: &Report, primary: &Location, others: &[&Location]| {
         if let Some(uri) = path_to_uri(&primary.fullpath) {
-            let diagnostic = diagnostic(report, primary, others, with_related);
+            let diagnostic = diagnostic(report, primary, others, support);
             files.entry(uri).or_default().push(diagnostic);
         }
     };
@@ -52,7 +58,7 @@ fn diagnostic(
     report: &Report,
     primary: &Location,
     others: &[&Location],
-    with_related: bool,
+    support: Support,
 ) -> Diagnostic {
     let mut message = report.message.clone();
     for extra in [&primary.tag, &report.info].into_iter().flatten() {
@@ -70,9 +76,12 @@ fn diagnostic(
         })
         .collect();
 
-    // The fix is for the first location, which is not always the primary one.
+    // An abbreviated report is about all of its locations. Otherwise the fix and the tag are for the
+    // first location, which is not always the primary one.
+    let is_abbreviated = primary.length.is_none();
     let is_first = report.locations.first().is_some_and(|first| std::ptr::eq(first, primary));
     let fix = report.fix.as_ref().filter(|_| is_first);
+    let tag = tag(&report.key).filter(|_| support.tags && (is_first || is_abbreviated));
     Diagnostic {
         range: range(primary),
         severity: Some(match report.severity {
@@ -89,9 +98,18 @@ fn diagnostic(
             .map(|href| CodeDescription { href }),
         source: Some("tiger".to_owned()),
         message,
-        related_information: (with_related && !related.is_empty()).then_some(related),
-        tags: None,
+        related_information: (support.related && !related.is_empty()).then_some(related),
+        tags: tag.map(|tag| vec![tag]),
         data: fix.and_then(|fix| serde_json::to_value(fix).ok()),
+    }
+}
+
+/// Editors usually gray out what is unnecessary, and strike through what is deprecated.
+fn tag(key: &str) -> Option<DiagnosticTag> {
+    match key {
+        "unused-item" | "unused-localization" => Some(DiagnosticTag::UNNECESSARY),
+        "removed" => Some(DiagnosticTag::DEPRECATED),
+        _ => None,
     }
 }
 
@@ -103,9 +121,11 @@ fn range(loc: &Location) -> Range {
     if linenr == 1 && column_includes_bom(&loc.fullpath) {
         start = start.saturating_sub(1);
     }
-    let end = start + loc.length.unwrap_or(0);
-
     let text = loc.line.as_deref().unwrap_or_default();
+    // Abbreviated reports about a localization key don't have its length.
+    let key_length = || text.chars().skip(start).take_while(|&c| c != ':').count();
+    let end = start + loc.length.unwrap_or_else(key_length);
+
     let line = linenr.saturating_sub(1);
     Range::new(
         Position::new(line, utf16_column(text, start)),
@@ -147,6 +167,8 @@ mod tests {
         }
     }
 
+    const SUPPORT: Support = Support { related: true, tags: true };
+
     fn report(locations: Vec<Location>) -> Report {
         Report {
             severity: Severity::Warning,
@@ -182,7 +204,7 @@ mod tests {
     fn mod_location_is_preferred() {
         let locations =
             vec![location("Vic3", "vanilla.txt", Some(3)), location("MOD", "mod.txt", Some(3))];
-        let files = from_reports(&[report(locations)], true);
+        let files = from_reports(&[report(locations)], SUPPORT);
         assert_eq!(files.len(), 1);
         let related = files[&uri("mod.txt")][0].related_information.as_ref().unwrap();
         assert_eq!(related.len(), 1);
@@ -192,7 +214,37 @@ mod tests {
     #[test]
     fn abbreviated_report_is_split_by_file() {
         let locations = vec![location("MOD", "a.txt", None), location("MOD", "b.txt", None)];
-        let files = from_reports(&[report(locations)], true);
+        let files = from_reports(&[report(locations)], SUPPORT);
         assert_eq!(files.into_keys().collect::<Vec<_>>(), [uri("a.txt"), uri("b.txt")]);
+    }
+
+    #[test]
+    fn removed_name_is_deprecated() {
+        let tags = |locations: Vec<Location>, tags: bool| {
+            let report = Report { key: "removed".to_owned(), ..report(locations) };
+            let files = from_reports(&[report], Support { tags, ..SUPPORT });
+            files[&uri("mod.txt")][0].tags.clone()
+        };
+        let in_mod = || location("MOD", "mod.txt", Some(3));
+        assert_eq!(tags(vec![in_mod()], true), Some(vec![DiagnosticTag::DEPRECATED]));
+        assert_eq!(tags(vec![in_mod()], false), None);
+        // The name is in the vanilla file
+        assert_eq!(tags(vec![location("Vic3", "a.txt", Some(3)), in_mod()], true), None);
+    }
+
+    #[test]
+    fn whole_unused_localization_key_is_unnecessary() {
+        let locations = ["a.yml", "b.yml"].map(|file| Location {
+            line: Some(" key:0 \"text\"".to_owned()),
+            column: Some(2),
+            ..location("MOD", file, None)
+        });
+        let report = Report { key: "unused-localization".to_owned(), ..report(locations.to_vec()) };
+        let files = from_reports(&[report], SUPPORT);
+        assert_eq!(files.len(), 2);
+        for diagnostic in files.values().flatten() {
+            assert_eq!(diagnostic.range, Range::new(Position::new(2, 1), Position::new(2, 4)));
+            assert_eq!(diagnostic.tags, Some(vec![DiagnosticTag::UNNECESSARY]));
+        }
     }
 }

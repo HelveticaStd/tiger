@@ -188,7 +188,11 @@ pub fn validate_add_war_goal(
     vd.field_item("type", Item::WarGoalType);
     vd.field_target("state", sc, Scopes::State);
     // TODO: verify this; there's only one example in vanilla
-    vd.advice_field("country", "docs say `country` but it's `target_country`");
+    vd.advice_misnamed_field(
+        "country",
+        "target_country",
+        "docs say `country` but it's `target_country`",
+    );
     vd.field_target("target_country", sc, Scopes::Country);
     vd.field_target("target_state", sc, Scopes::State);
     vd.field_target("region", sc, Scopes::StateRegion);
@@ -279,7 +283,11 @@ pub fn validate_diplomatic_pact(
 ) {
     vd.req_field("country");
     vd.req_field("type");
-    vd.advice_field("tcountry", "documentation says tcountry but it's just country");
+    vd.advice_misnamed_field(
+        "tcountry",
+        "country",
+        "documentation says tcountry but it's just country",
+    );
     vd.field_item_or_target("country", sc, Item::Country, Scopes::Country);
     vd.field_item_or_target("first_state", sc, Item::StateRegion, Scopes::State);
     vd.field_item_or_target("second_state", sc, Item::StateRegion, Scopes::State);
@@ -295,7 +303,11 @@ pub fn validate_country_value(
     _tooltipped: Tooltipped,
 ) {
     vd.req_field("country");
-    vd.advice_field("tcountry", "documentation says tcountry but it's just country");
+    vd.advice_misnamed_field(
+        "tcountry",
+        "country",
+        "documentation says tcountry but it's just country",
+    );
     vd.req_field("value");
     vd.field_item_or_target("country", sc, Item::Country, Scopes::Country);
     vd.field_script_value("value", sc);
@@ -554,8 +566,9 @@ pub fn validate_create_diplomatic_play(
     vd.field_bool("war");
     vd.field_item_or_target_ok_this("initiator", sc, Item::Country, Scopes::Country);
     vd.field_item("type", Item::DiplomaticPlay);
-    vd.advice_field(
+    vd.advice_misnamed_field(
         "handle_annexation_as_civil_war",
+        "annex_as_civil_war",
         "docs say `handle_annexation_as_civil_war` but it's `annex_as_civil_war`",
     );
     vd.field_bool("annex_as_civil_war");
@@ -580,11 +593,19 @@ fn validate_war_goal(block: &Block, data: &Everything, sc: &mut ScopeContext) {
     vd.set_case_sensitive(false);
     vd.field_item_or_target_ok_this("holder", sc, Item::Country, Scopes::Country);
     vd.field_item("type", Item::WarGoalType);
-    vd.advice_field("state", "docs say `state` but it's `target_state`");
+    vd.advice_misnamed_field("state", "target_state", "docs say `state` but it's `target_state`");
     vd.field_target("target_state", sc, Scopes::State);
-    vd.advice_field("country", "docs say `country` but it's `target_country`");
+    vd.advice_misnamed_field(
+        "country",
+        "target_country",
+        "docs say `country` but it's `target_country`",
+    );
     vd.field_target("target_country", sc, Scopes::Country);
-    vd.advice_field("region", "docs say `region` but it's `target_region`");
+    vd.advice_misnamed_field(
+        "region",
+        "target_region",
+        "docs say `region` but it's `target_region`",
+    );
     vd.field_target("target_region", sc, Scopes::StrategicRegion);
     vd.field_bool("primary_demand");
     if let Some(goal_type) = block.get_field_value("type")
@@ -803,7 +824,11 @@ pub fn validate_set_secret_goal(
     _tooltipped: Tooltipped,
 ) {
     vd.req_field("country");
-    vd.advice_field("tcountry", "documentation says tcountry but it's just country");
+    vd.advice_misnamed_field(
+        "tcountry",
+        "country",
+        "documentation says tcountry but it's just country",
+    );
     vd.req_field("secret_goal");
     vd.field_item_or_target("country", sc, Item::Country, Scopes::Country);
     vd.field_item("secret_goal", Item::SecretGoal);
@@ -859,7 +884,11 @@ pub fn validate_create_truce(
 ) {
     vd.req_field("country");
     vd.req_field("months");
-    vd.advice_field("tcountry", "documentation says tcountry but it's just country");
+    vd.advice_misnamed_field(
+        "tcountry",
+        "country",
+        "documentation says tcountry but it's just country",
+    );
     vd.field_target("country", sc, Scopes::Country);
     // TODO: docs say integer, but check if script value is allowed
     vd.field_integer("months");
@@ -916,7 +945,7 @@ pub fn validate_create_movement(
 ) {
     vd.req_field("type");
     vd.field_item("type", Item::PoliticalMovement);
-    vd.advice_field("movement_type", "docs say movement_type but it's just type");
+    vd.advice_misnamed_field("movement_type", "type", "docs say movement_type but it's just type");
     vd.field_target("religion", sc, Scopes::Religion);
     vd.field_target("culture", sc, Scopes::Culture);
 }

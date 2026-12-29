@@ -11,6 +11,7 @@ use crate::item::Item;
 use crate::lowercase::Lowercase;
 use crate::report::{ErrorKey, err};
 use crate::token::Token;
+use crate::vic3::tables::renames::{RENAMED_ITERATORS, RENAMED_TARGETS, rename};
 
 /// vic3 needs more than 64 bits.
 type ScopesBits = u128;
@@ -292,7 +293,8 @@ pub fn scope_to_scope(name: &Token, inscopes: Scopes) -> Option<(Scopes, Scopes)
         scopes
     } else if let Some((version, explanation)) = scope_to_scope_removed(&name_lc) {
         let msg = format!("`{name}` was removed in {version}");
-        err(ErrorKey::Removed).strong().msg(msg).info(explanation).loc(name).push();
+        let fix = rename(RENAMED_TARGETS, name);
+        err(ErrorKey::Removed).strong().msg(msg).info(explanation).loc(name).opt_fix(fix).push();
         Some((Scopes::all(), Scopes::all_but_none()))
     } else {
         None
@@ -348,7 +350,8 @@ pub fn scope_iterator(
     }
     if let Some((version, explanation)) = scope_iterator_removed(name_lc.as_str()) {
         let msg = format!("`{name}` iterators were removed in {version}");
-        err(ErrorKey::Removed).strong().msg(msg).info(explanation).loc(name).push();
+        let fix = rename(RENAMED_ITERATORS, name);
+        err(ErrorKey::Removed).strong().msg(msg).info(explanation).loc(name).opt_fix(fix).push();
         return Some((Scopes::all(), Scopes::all()));
     }
     if data.scripted_lists.exists(name.as_str()) {

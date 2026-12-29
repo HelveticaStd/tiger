@@ -46,14 +46,14 @@ impl DbKind for CommanderOrder {
             &["advance", "defend", "intercept", "blockade", "raid_convoys", "escort_convoys"],
         );
         // undocumented
-        vd.advice_field("ai_usage", "renamed to `behavior` in 1.9");
+        vd.advice_misnamed_field("ai_usage", "behavior", "renamed to `behavior` in 1.9");
         vd.field_bool("is_basic_order_type");
 
         vd.field_validated_key_block("possible", |key, block, data| {
-            if block.has_key_recursive("error_check") {
+            if let Some(error_check) = block.get_key_recursive("error_check") {
                 let msg = "error_check is no longer used to control visibility";
                 let info = "there is now a separate `visible` trigger";
-                warn(ErrorKey::Removed).msg(msg).info(info).loc(key).push();
+                warn(ErrorKey::Removed).msg(msg).info(info).loc(error_check).push();
             }
             // TODO: `NOT = { has_trait = foo }` in this trigger will be misrepresented in the UI
             let mut sc = ScopeContext::new(Scopes::Character, key);

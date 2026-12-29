@@ -52,6 +52,7 @@ The `fix` of a report is an object with one field:
 | Field | Meaning |
 | --- | --- |
 | `annotate_inject` | An array of modifier names and totals, for example `[["country_prestige_add","15"]]`. Add those that are missing to the `#tiger-inject` annotation of the modifier block that contains the first location. |
+| `replace` | An object with the text `old` and the array of texts `new`, for example `{"old":"is_heir","new":["is_heir_of_own_country"]}`. Replace `old` at the first location with one of the `new` texts. If there is more than one, let the user choose. Don't change anything if the text there is not `old`. |
 
 Each entry in `scopes` has the `line` and `column` of a block's opening brace, and the scope types of `this` in the block as text in `scopes`. Blocks are left out if they could have more than three scope types.
 

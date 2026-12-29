@@ -36,7 +36,7 @@ use crate::check::{
 };
 use crate::completion::{Typed, completion_list, context, named_scopes};
 use crate::definition::{location, place};
-use crate::diagnostics::from_reports;
+use crate::diagnostics::{Support, from_reports};
 use crate::documents::Documents;
 use crate::highlight::{Highlighting, analyze, legend};
 use crate::hints::inlay_hints;
@@ -108,13 +108,15 @@ pub fn run(connection: &Connection, config: Config) -> Result<()> {
     };
     connection.initialize_finish(id, serde_json::to_value(result)?)?;
 
-    let with_related = params
+    let diagnostic_caps = params
         .capabilities
         .text_document
         .as_ref()
-        .and_then(|caps| caps.publish_diagnostics.as_ref())
-        .and_then(|caps| caps.related_information)
-        .unwrap_or(false);
+        .and_then(|caps| caps.publish_diagnostics.as_ref());
+    let diagnostic_support = Support {
+        related: diagnostic_caps.and_then(|caps| caps.related_information).unwrap_or(false),
+        tags: diagnostic_caps.is_some_and(|caps| caps.tag_support.is_some()),
+    };
     // The formats are in order of preference
     let hover_markup = params
         .capabilities
@@ -140,7 +142,7 @@ pub fn run(connection: &Connection, config: Config) -> Result<()> {
     let mut server = Server {
         connection,
         config,
-        with_related,
+        diagnostic_support,
         hover_markup,
         can_refresh_hints,
         can_refresh_highlighting,
@@ -214,8 +216,7 @@ struct SyntaxCheck {
 struct Server<'a> {
     connection: &'a Connection,
     config: Config,
-    /// Whether the editor supports related locations in diagnostics.
-    with_related: bool,
+    diagnostic_support: Support,
     /// The format that the editor prefers for hover texts.
     hover_markup: MarkupKind,
     /// Whether the server can ask the editor to request the inlay hints again.
@@ -744,7 +745,7 @@ impl Server<'_> {
                     && let Ok(reports) = serde_json::from_slice::<Vec<Report>>(&response)
                     && let Some(uri) = path_to_uri(&path)
                 {
-                    let mut files = from_reports(&reports, self.with_related);
+                    let mut files = from_reports(&reports, self.diagnostic_support);
                     let syntax = files.remove(&uri).unwrap_or_default();
                     if let Some(diagnostics) = self.documents.set_syntax(&path, syntax) {
                         self.mods.entry(root).or_default().published.insert(uri.clone());
@@ -803,7 +804,7 @@ impl Server<'_> {
                     match response {
                         Ok(Some(check::Response::Complete { reports, scopes })) => {
                             self.incomplete_since = (!self.running.is_empty()).then(Instant::now);
-                            let files = from_reports(&reports, self.with_related);
+                            let files = from_reports(&reports, self.diagnostic_support);
                             self.publish(&running, files)?;
                             self.update_scopes(&running.root, scopes)?;
                             self.indexing.push_back(running.texts);
@@ -839,7 +840,8 @@ impl Server<'_> {
             && let Some(checked) = texts.get(path)
             && let Some(uri) = path_to_uri(path)
         {
-            let found = from_reports(reports, self.with_related).remove(&uri).unwrap_or_default();
+            let found =
+                from_reports(reports, self.diagnostic_support).remove(&uri).unwrap_or_default();
             if let Some(diagnostics) = self.documents.add_preview(path, checked, found) {
                 self.mods.entry(root.clone()).or_default().published.insert(uri.clone());
                 let params = PublishDiagnosticsParams::new(uri, diagnostics, Some(version));

@@ -951,7 +951,7 @@ const TRIGGER: &[(Scopes, &str, Trigger)] = &[
     (
         Scopes::Country,
         "is_adjacent",
-        Removed("removed in 1.5", "replaced with is_adjacent_to_country and is_adjacent_to_state"),
+        Removed("1.5", "replaced with is_adjacent_to_country and is_adjacent_to_state"),
     ),
     (Scopes::Country, "is_adjacent_to_country", Scope(Scopes::Country)),
     (Scopes::Market, "is_adjacent_to_market", Scope(Scopes::Market)),

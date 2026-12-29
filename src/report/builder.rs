@@ -184,6 +184,13 @@ impl ReportBuilderFull {
         self.fix = Some(fix);
         self
     }
+
+    /// Optional step. Adds a fix if the `fix` parameter is `Some`.
+    pub fn opt_fix(mut self, fix: Option<Fix>) -> Self {
+        self.fix = fix;
+        self
+    }
+
     /// Build the report and return it.
     pub fn build(self) -> (LogReportMetadata, LogReportPointers) {
         (

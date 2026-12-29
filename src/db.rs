@@ -142,8 +142,9 @@ impl Db {
                     let msg = format!("must have a prefix such as `REPLACE:` to replace {item}");
                     err(ErrorKey::Prefixes)
                         .msg(msg)
-                        .loc(key)
+                        .loc(&key)
                         .loc_msg(&other.key, "original here")
+                        .fix(Fix::add_prefix(&key, &["REPLACE", "INJECT"]))
                         .push();
                 } else {
                     self.add_inner2(item, key, block, kind);
