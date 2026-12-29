@@ -12,4 +12,5 @@ mod builtins;
 mod categories;
 mod context;
 mod properties;
+mod structure;
 mod validate;

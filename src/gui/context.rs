@@ -260,10 +260,10 @@ impl Checker<'_> {
                     let site = if is_local { key } else { site };
                     self.widget(gui, contexts.clone(), site, is_local);
                 }
-                GuiItem::ComplexProperty(gui) => {
+                GuiItem::ComplexProperty(_, gui) => {
                     self.widget(gui, contexts.clone(), site, is_local);
                 }
-                GuiItem::WidgetProperty(gui) => {
+                GuiItem::WidgetProperty(_, gui) => {
                     self.widget_property(gui, contexts, model, site, is_local);
                 }
             }

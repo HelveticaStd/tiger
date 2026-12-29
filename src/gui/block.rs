@@ -22,11 +22,11 @@ pub(super) enum GuiItem {
     Widget(Token, Arc<GuiBlock>),
     /// A set of specific properties for action tooltips.
     /// A property which contains other properties. It can have `Subst` blocks too.
-    ComplexProperty(Arc<GuiBlock>),
+    ComplexProperty(Token, Arc<GuiBlock>),
     /// A property which contains a widget. It can have Subst blocks too.
     /// Recursive widgets (ones that have `recursive = yes`) are stored as normal `Property` items
     /// instead, and expanded during validation. See [`GuiBlock::expand_recursive`].
-    WidgetProperty(Arc<GuiBlock>),
+    WidgetProperty(Token, Arc<GuiBlock>),
     /// A named block whose contents can be substituted. Will be inlined later.
     Subst(String, Arc<GuiBlock>),
     /// A named block whose contents will be inserted into any Subst of the same name.
@@ -51,7 +51,7 @@ pub struct GuiBlock {
     /// Blocks inside recursive widgets are not included. Use [`GuiBlock::has_subst`] to find those.
     substnames: TigerHashSet<String>,
     /// True if the base type or a used template does not exist, so that `substnames` is incomplete.
-    substnames_incomplete: bool,
+    pub(super) substnames_incomplete: bool,
     /// True if this block will become part of another block, so that its overrides may be meant for
     /// named blocks that are not in here.
     is_partial: bool,
@@ -184,7 +184,7 @@ impl GuiBlock {
                                         templates,
                                     );
                                     gui.substnames.extend(guiblock.substnames.iter().cloned());
-                                    gui.items.push(GuiItem::ComplexProperty(guiblock));
+                                    gui.items.push(GuiItem::ComplexProperty(key.clone(), guiblock));
                                 }
                             } else if validation == GuiValidation::Widget {
                                 // If the bv is a Value (should be a template name) or if it is a
@@ -203,7 +203,8 @@ impl GuiBlock {
                                             templates,
                                         );
                                         gui.substnames.extend(guiblock.substnames.iter().cloned());
-                                        gui.items.push(GuiItem::WidgetProperty(guiblock));
+                                        gui.items
+                                            .push(GuiItem::WidgetProperty(key.clone(), guiblock));
                                     }
                                     _ => {
                                         gui.items.push(GuiItem::Property(
@@ -310,8 +311,8 @@ impl GuiBlock {
                 }
                 GuiItem::Subst(_, gui)
                 | GuiItem::Widget(_, gui)
-                | GuiItem::ComplexProperty(gui)
-                | GuiItem::WidgetProperty(gui)
+                | GuiItem::ComplexProperty(_, gui)
+                | GuiItem::WidgetProperty(_, gui)
                 | GuiItem::Template(gui) => {
                     Self::apply_override_arc(gui, name, overrideblock);
                 }
@@ -374,8 +375,8 @@ impl GuiBlock {
                 substname == name || gui.has_subst(name, data, visited)
             }
             GuiItem::Widget(_, gui)
-            | GuiItem::ComplexProperty(gui)
-            | GuiItem::WidgetProperty(gui)
+            | GuiItem::ComplexProperty(_, gui)
+            | GuiItem::WidgetProperty(_, gui)
             | GuiItem::Override(_, gui)
             | GuiItem::Template(gui) => gui.has_subst(name, data, visited),
         })
@@ -429,7 +430,7 @@ impl GuiBlock {
                 GuiItem::Subst(_, gui) | GuiItem::Template(gui) => {
                     gui.collect_states(in_state, names, links);
                 }
-                GuiItem::ComplexProperty(gui)
+                GuiItem::ComplexProperty(_, gui)
                     if gui.container
                         == Some(PropertyContainer::ComplexProperty(WidgetProperty::state)) =>
                 {
@@ -470,6 +471,7 @@ impl GuiBlock {
         if let Some(base) = &self.base {
             base.validate_inner(container, data, dc, false);
         }
+        self.validate_structure(container, is_local);
 
         for item in &self.items {
             match item {
@@ -481,6 +483,7 @@ impl GuiBlock {
                         && GuiValidation::from_property(*prop) == GuiValidation::Widget
                         && let Some(gui_block) = Self::expand_recursive(*prop, bv, data)
                     {
+                        gui_block.validate_one_widget(key);
                         gui_block.validate_inner(None, data, &mut dc.clone(), true);
                     }
                 }
@@ -490,19 +493,13 @@ impl GuiBlock {
                 GuiItem::Template(gui_block) => {
                     gui_block.validate_inner(container, data, dc, false);
                 }
-                GuiItem::Widget(key, gui_block) => {
-                    if container
-                        == Some(PropertyContainer::BuiltinWidget(BuiltinWidget::flowcontainer))
-                        && let Some(PropertyContainer::BuiltinWidget(
-                            inner @ (BuiltinWidget::vbox | BuiltinWidget::hbox),
-                        )) = gui_block.container
-                    {
-                        let msg = format!("{inner} inside a flowcontainer");
-                        err(ErrorKey::Crash).msg(msg).loc(key).push();
+                GuiItem::WidgetProperty(key, gui_block) => {
+                    if is_local {
+                        gui_block.validate_one_widget(key);
                     }
                     gui_block.validate_contained(data, dc, is_local);
                 }
-                GuiItem::ComplexProperty(gui_block) | GuiItem::WidgetProperty(gui_block) => {
+                GuiItem::Widget(_, gui_block) | GuiItem::ComplexProperty(_, gui_block) => {
                     gui_block.validate_contained(data, dc, is_local);
                 }
                 GuiItem::Override(_, _) if !is_local => (),
