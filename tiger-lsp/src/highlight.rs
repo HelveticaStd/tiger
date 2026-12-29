@@ -72,6 +72,9 @@ pub fn analyze<'a>(
     checked: Option<&str>,
 ) -> Option<(Highlighting, Script<'a>)> {
     let is_gui = path.extension().is_some_and(|ext| ext == "gui");
+    if path.extension().is_some_and(|ext| ext == "yml") {
+        return Some(analyze_localization(path, text));
+    }
     if !is_gui && path.extension().is_none_or(|ext| ext != "txt") {
         return None;
     }
@@ -129,6 +132,11 @@ pub fn analyze<'a>(
                     && GUI_KEYWORDS.contains(&word)
                 {
                     result.paint(position, word, SemanticTokenType::KEYWORD);
+                } else if is_gui && word.contains('[') {
+                    let block = open.last().copied();
+                    script.words.push(ScriptWord { block, field: key, text: word });
+                    let text = word.to_owned();
+                    result.words.push(Word { start: position, text, is_quoted });
                 } else if !result.paint_simple(position, word)
                     && !word.is_empty()
                     && !word.contains(|c: char| c.is_whitespace() || c == '[')
@@ -146,6 +154,36 @@ pub fn analyze<'a>(
         }
     }
     Some((result, script))
+}
+
+/// Only the datafunction expressions in localization are highlighted.
+fn analyze_localization<'a>(path: &'a Path, text: &'a str) -> (Highlighting, Script<'a>) {
+    let mut result = Highlighting::default();
+    let mut script = Script { path, blocks: Vec::new(), words: Vec::new() };
+    for (number, line) in (0..).zip(text.lines()) {
+        if line.trim_start().starts_with('#') {
+            continue;
+        }
+        for (start, expression) in expressions(line) {
+            let start = Position::new(number, utf16_len(&line[..start]));
+            script.words.push(ScriptWord { block: None, field: None, text: expression });
+            let text = expression.to_owned();
+            result.words.push(Word { start, text, is_quoted: false });
+        }
+    }
+    (result, script)
+}
+
+/// Return the parts of `text` between `[` and `]`, including those, with their offsets.
+fn expressions(text: &str) -> Vec<(usize, &str)> {
+    let mut found = Vec::new();
+    let mut offset = 0;
+    while let Some(start) = text[offset..].find('[').map(|i| offset + i) {
+        let end = text[start..].find(']').map_or(text.len(), |i| start + i + 1);
+        found.push((start, &text[start..end]));
+        offset = end;
+    }
+    found
 }
 
 impl Highlighting {
@@ -191,7 +229,17 @@ impl Highlighting {
             }
         }
         for (word, is_found) in words.iter().zip(is_found) {
-            if word.is_quoted && !is_found {
+            if word.is_quoted && word.text.contains('[') {
+                // Paint the text around the expressions.
+                let mut offset = 0;
+                let end = (word.text.len(), "");
+                for (start, expression) in expressions(&word.text).into_iter().chain([end]) {
+                    let position = advance(word.start, &word.text[..offset]);
+                    let text = &word.text[offset..start];
+                    self.paint(position, text, SemanticTokenType::STRING);
+                    offset = start + expression.len();
+                }
+            } else if word.is_quoted && !is_found {
                 self.paint(word.start, &word.text, SemanticTokenType::STRING);
             }
         }
@@ -231,7 +279,7 @@ fn token_type(kind: HighlightKind) -> SemanticTokenType {
         HighlightKind::Variable => SemanticTokenType::VARIABLE,
         HighlightKind::NamedScope => SemanticTokenType::PARAMETER,
         HighlightKind::Choice => SemanticTokenType::ENUM_MEMBER,
-        HighlightKind::Localization => SemanticTokenType::STRING,
+        HighlightKind::Localization | HighlightKind::Text => SemanticTokenType::STRING,
     }
 }
 
@@ -267,6 +315,22 @@ mod tests {
         let blocks: Vec<_> =
             script.blocks.iter().map(|b| (b.parent, b.block.line, b.block.column)).collect();
         assert_eq!(blocks, [(None, 1, 5), (Some(0), 2, 6)]);
+    }
+
+    #[test]
+    fn expressions_are_words() {
+        let find = |path, text| {
+            let (highlighting, script) = analyze(Path::new(path), text, None).unwrap();
+            let words: Vec<_> = script.words.iter().map(|word| word.text.to_owned()).collect();
+            let tokens = highlighting.finish(&[]).data;
+            (words, tokens.iter().map(|t| (t.delta_start, t.length)).collect::<Vec<_>>())
+        };
+        let (words, tokens) = find("/a.gui", "text = \"a [B.C('d e')] f\"");
+        assert_eq!(words, ["text", "a [B.C('d e')] f"]);
+        assert_eq!(tokens, [(8, 2), (14, 2)]);
+        let (words, tokens) = find("/a.yml", "# [X]\n k: \"a [B|v] [C\"");
+        assert_eq!(words, ["[B|v]", "[C\""]);
+        assert_eq!(tokens, Vec::new());
     }
 
     #[test]

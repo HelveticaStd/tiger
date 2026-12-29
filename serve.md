@@ -101,6 +101,7 @@ Both ask about one place in a file:
 | `path` | The full path of the file. |
 | `line`, `column` | The place in the file. |
 | `word` | The word at that place. It's looked up by name if tiger doesn't know what the place refers to. |
+| `expression` | Optional, and only used by `hover`. If the word is in a datafunction expression such as `[GetPlayer.GetName]`, this is the text from the `[` to the end of the word. |
 
 The answer to `definition` has an array `definitions`:
 
@@ -120,6 +121,7 @@ The answer to `hover` has an array `symbols`:
 | `name` | The name of the item or variable. |
 | `text` | The localization for the name, or `null`. |
 | `value` | The scope types of a variable's value, or `null`. |
+| `signature` | The arguments and return type of a datafunction, or `null`. |
 | `definitions` | The same as in the answer to `definition`. |
 
 ### `completion`
@@ -128,7 +130,7 @@ This asks for names that fit at the cursor:
 
 ```
 >> {"id":4,"completion":{"path":"/mod/common/scripted_effects/test.txt","blocks":[{"key":"test_effect","line":1,"column":15}],"field":"activate_law","typed":"law_type:law_mon"}}
-<< {"id":4,"completions":{"start":9,"items":[{"name":"law_monarchy","kind":"law type","text":null}, ...]}}
+<< {"id":4,"completions":{"start":9,"items":[{"name":"law_monarchy","kind":"law type","text":null,"signature":null}, ...]}}
 ```
 
 | Field | Meaning |
@@ -136,7 +138,7 @@ This asks for names that fit at the cursor:
 | `path` | The full path of the file. |
 | `blocks` | The blocks that contain the cursor, outermost first. |
 | `field` | The key of the field if the cursor is at its value, otherwise `null`. |
-| `typed` | The part of the word that is before the cursor. |
+| `typed` | The part of the word that is before the cursor. In a datafunction expression, it's the text from the `[` to the cursor, and then `blocks` and `field` are not used. |
 
 Each block has these fields:
 
@@ -145,7 +147,7 @@ Each block has these fields:
 | `key` | The key of the block, or an empty string if it has none. |
 | `line`, `column` | The place of the opening brace. Use 0 for the line if the block is new since the check. |
 
-In the answer, the names replace what was typed after the first `start` characters. The list can have names that don't match what was typed, so filter it in the client. It has at most 500 names. `text` is the localization for the name, or `null`.
+In the answer, the names replace what was typed after the first `start` characters. The list can have names that don't match what was typed, so filter it in the client. It has at most 500 names. `text` is the localization for the name, or `null`. `signature` has the arguments and return type of a datafunction, or is `null`.
 
 ### `highlight`
 
@@ -164,7 +166,7 @@ This asks what the words of a script are, for syntax highlighting:
 | --- | --- |
 | `block` | The index of the block that contains the field, or `null` if it's not in a block. |
 | `field` | The key of the field if the word is its value or is in a list that is its value. It's `null` if the word is itself a key. |
-| `text` | The word. |
+| `text` | The word. In gui and localization files it can be text with datafunction expressions. Only the parts of the expressions are described then. |
 
 The answer has an array `highlights`. A word can have several entries, one for each part of a scope chain. Unknown names have none.
 
@@ -187,6 +189,9 @@ The answer has an array `highlights`. A word can have several entries, one for e
 | `named_scope` | A name made with `save_scope_as` |
 | `choice` | One of a fixed list of values, such as `yes` |
 | `localization` | A localization key |
+| `text` | Text in a datafunction expression that is not a known name |
+
+In datafunction expressions, `scope` is a function that has another one after it, `builtin` is the last function, `item` is a datatype, and `control` is the formatting code.
 
 ## Lines and columns
 

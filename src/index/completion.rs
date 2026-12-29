@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::effect::Effect;
+use crate::index::expression::has_expressions;
 use crate::index::usage::{Usage, file_kind};
 use crate::index::{BlockKind, Index, Symbol};
 use crate::item::Item;
@@ -63,6 +64,8 @@ pub struct Completion<'a> {
     pub kind: Cow<'static, str>,
     /// The localization for the name.
     pub text: Option<&'a str>,
+    /// The arguments and return type of a datafunction.
+    pub signature: Option<String>,
 }
 
 /// What can be used as a value.
@@ -162,6 +165,11 @@ impl Surroundings {
 impl Index {
     /// Return the names that fit at the cursor.
     pub fn complete(&self, context: &CompletionContext) -> Completions<'_> {
+        if has_expressions(&context.path)
+            && let Some(found) = self.complete_expression(&context.typed)
+        {
+            return found;
+        }
         let place = self.surroundings(context);
         let accepts =
             context.field.as_deref().map(|field| self.accepted(&place, &context.path, field));
@@ -391,7 +399,8 @@ impl Index {
             if fits(from, scopes, true) {
                 for prefix in prefixes {
                     let name = Cow::Owned(format!("{prefix}{name}"));
-                    found.push(Completion { name, kind: "iterator".into(), text: None });
+                    let kind = "iterator".into();
+                    found.push(Completion { name, kind, text: None, signature: None });
                 }
             }
         }
@@ -430,7 +439,7 @@ impl Index {
         self.usage.get(&file_kind(path)?)
     }
 
-    fn add_symbols<'a>(&'a self, found: &mut Vec<Completion<'a>>, symbols: &[Symbol]) {
+    pub(super) fn add_symbols<'a>(&'a self, found: &mut Vec<Completion<'a>>, symbols: &[Symbol]) {
         if !symbols.is_empty() {
             let names = self.definitions.keys().filter(|(symbol, _)| symbols.contains(symbol));
             found.extend(names.map(|(symbol, name)| self.completion(*symbol, name)));
@@ -451,7 +460,8 @@ impl Index {
 
     fn completion<'a>(&'a self, symbol: Symbol, name: &'a Text) -> Completion<'a> {
         let text = self.texts.get(name).map(Text::as_str);
-        Completion { name: name.as_str().into(), kind: symbol.to_string().into(), text }
+        let kind = symbol.to_string().into();
+        Completion { name: name.as_str().into(), kind, text, signature: None }
     }
 }
 
@@ -514,7 +524,7 @@ pub(super) fn argument_symbols(prefix: &str, position: usize) -> Vec<Symbol> {
 }
 
 fn builtin(name: &'static str, kind: &'static str) -> Completion<'static> {
-    Completion { name: name.into(), kind: kind.into(), text: None }
+    Completion { name: name.into(), kind: kind.into(), text: None, signature: None }
 }
 
 fn add_words(found: &mut Vec<Completion>, words: &[&'static str], kind: &'static str) {
@@ -525,7 +535,12 @@ fn add_learned<'a, I>(found: &mut Vec<Completion<'a>>, names: I, kind: &'static 
 where
     I: Iterator<Item = &'a str>,
 {
-    found.extend(names.map(|name| Completion { name: name.into(), kind: kind.into(), text: None }));
+    found.extend(names.map(|name| Completion {
+        name: name.into(),
+        kind: kind.into(),
+        text: None,
+        signature: None,
+    }));
 }
 
 /// Add the parts of a scope chain that can be used on `scopes`.
@@ -541,13 +556,17 @@ fn add_targets(found: &mut Vec<Completion>, scopes: Scopes, is_first: bool) {
     for (from, name) in all_prefixes() {
         if fits(from, scopes, is_first) {
             let name = Cow::Owned(format!("{name}:"));
-            found.push(Completion { name, kind: "scope".into(), text: None });
+            found.push(Completion { name, kind: "scope".into(), text: None, signature: None });
         }
     }
 }
 
 /// Sort the names. If there are too many, then keep the ones that are most like `typed`.
-fn limit<'a>(mut items: Vec<Completion<'a>>, start: usize, typed: &str) -> Completions<'a> {
+pub(super) fn limit<'a>(
+    mut items: Vec<Completion<'a>>,
+    start: usize,
+    typed: &str,
+) -> Completions<'a> {
     items.sort_unstable_by(|a, b| (&a.name, &a.kind).cmp(&(&b.name, &b.kind)));
     // Some names are both a scope and a trigger.
     items.dedup_by(|a, b| a.name == b.name);

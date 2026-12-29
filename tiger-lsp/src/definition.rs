@@ -17,14 +17,14 @@ pub fn place<'a>(
     checked: Option<&str>,
     position: Position,
 ) -> Place<'a> {
-    let word = word_at(text, position);
+    let (word, expression) = word_at(path, text, position);
     let (text, position) = match checked {
         Some(checked) => (checked, Change::between(text, checked).map(position)),
         None => (text, Some(position)),
     };
     // Line 0 has no references, so then only the word is used.
     let (line, column) = checked_place(path, text, position);
-    Place { path, line, column, word }
+    Place { path, line, column, word, expression }
 }
 
 /// Return the line and column that tiger uses for `position` in `text`. They are 0 for `None`.
@@ -83,8 +83,9 @@ fn char_column(line: &str, character: u32) -> usize {
         .count()
 }
 
-/// Return the word that contains the position or ends there.
-fn word_at(text: &str, position: Position) -> &str {
+/// Return the word that contains the position or ends there. If it's in a datafunction expression,
+/// also return the text from the `[` to the end of the word.
+fn word_at<'a>(path: &Path, text: &'a str, position: Position) -> (&'a str, Option<&'a str>) {
     let is_word = |c: char| c.is_alphanumeric() || c == '_' || c == '-';
     let line = text.lines().nth(position.line as usize).unwrap_or_default();
     let column = char_column(line, position.character);
@@ -92,7 +93,18 @@ fn word_at(text: &str, position: Position) -> &str {
     let (before, after) = line.split_at(offset);
     let start = before.trim_end_matches(is_word).len();
     let end = line.len() - after.trim_start_matches(is_word).len();
-    &line[start..end]
+    let expression = has_expressions(path).then(|| open_expression(&line[..end])).flatten();
+    (&line[start..end], expression)
+}
+
+/// Can this file have datafunction expressions such as `[GetPlayer.GetName]`?
+pub fn has_expressions(path: &Path) -> bool {
+    path.extension().is_some_and(|ext| ext == "gui" || ext == "yml")
+}
+
+/// If `before` ends inside a datafunction expression, return the expression from its `[`.
+pub fn open_expression(before: &str) -> Option<&str> {
+    before.rfind('[').map(|start| &before[start..]).filter(|text| !text.contains(']'))
 }
 
 #[cfg(test)]
@@ -102,12 +114,22 @@ mod tests {
     #[test]
     fn word_contains_the_position() {
         let text = "\na = 😀c:law_x.y\n";
-        let word = |character| word_at(text, Position::new(1, character));
+        let path = Path::new("/file.txt");
+        let word = |character| word_at(path, text, Position::new(1, character)).0;
         assert_eq!(word(8), "law_x");
         assert_eq!(word(13), "law_x");
         assert_eq!(word(14), "y");
         assert_eq!(word(99), "y");
-        assert_eq!(word_at(text, Position::new(9, 0)), "");
+        assert_eq!(word_at(path, text, Position::new(9, 0)).0, "");
+    }
+
+    #[test]
+    fn expressions_end_at_the_word() {
+        let text = "k: \"[A.B] [C.Def(E)] f\"";
+        let find = |path, character| word_at(Path::new(path), text, Position::new(0, character)).1;
+        assert_eq!(find("/a.yml", 14), Some("[C.Def"));
+        assert_eq!(find("/a.yml", 21), None);
+        assert_eq!(find("/a.txt", 14), None);
     }
 
     #[test]

@@ -86,7 +86,9 @@ pub fn run(connection: &Connection, config: Config) -> Result<()> {
                 .into(),
             ),
             completion_provider: Some(CompletionOptions {
-                trigger_characters: Some([".", ":", "|"].map(str::to_owned).to_vec()),
+                trigger_characters: Some(
+                    [".", ":", "|", "[", "(", "'"].map(str::to_owned).to_vec(),
+                ),
                 ..CompletionOptions::default()
             }),
             ..ServerCapabilities::default()

@@ -293,6 +293,9 @@ struct Place {
     column: u32,
     /// The word at this place. It's used if tiger doesn't know what the place refers to.
     word: String,
+    /// If the word is in a datafunction expression, this is the text from the `[` to the end of the
+    /// word.
+    expression: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -439,11 +442,16 @@ fn serve(args: &Cli) -> Result<()> {
 
 fn answer(query: &Query, index: &Index) -> Result<()> {
     let result = match &query.question {
-        Question::Definition(Place { path, line, column, word }) => {
+        Question::Definition(Place { path, line, column, word, .. }) => {
             Found::Definitions(index.find_definitions(path, *line, *column, word))
         }
-        Question::Hover(Place { path, line, column, word }) => {
-            Found::Symbols(index.describe(path, *line, *column, word))
+        Question::Hover(Place { path, line, column, word, expression }) => {
+            let mut found =
+                expression.as_ref().map_or_else(Vec::new, |text| index.describe_expression(text));
+            if found.is_empty() {
+                found = index.describe(path, *line, *column, word);
+            }
+            Found::Symbols(found)
         }
         Question::Completion(context) => Found::Completions(index.complete(context)),
         Question::Highlight(script) => Found::Highlights(index.highlight(script)),

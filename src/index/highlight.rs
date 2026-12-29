@@ -8,6 +8,7 @@ use crate::effect::Effect;
 use crate::index::completion::{
     ITERATOR_PREFIXES, OpenBlock, Surroundings, argument_symbols, is_link, outer_block,
 };
+use crate::index::expression::has_expressions;
 use crate::index::{BlockKind, Index, Symbol};
 use crate::item::Item;
 use crate::text::Text;
@@ -65,6 +66,8 @@ pub enum HighlightKind {
     /// One of a fixed list of values
     Choice,
     Localization,
+    /// Text in a datafunction expression that is not a known name
+    Text,
 }
 
 /// What a word or a part of it is.
@@ -81,7 +84,7 @@ pub struct Highlight {
 }
 
 /// The parts of one word, with their start and length.
-type Parts = Vec<(usize, usize, HighlightKind)>;
+pub(super) type Parts = Vec<(usize, usize, HighlightKind)>;
 
 impl Index {
     /// Describe the words of a script. Unknown names are left out.
@@ -104,7 +107,9 @@ impl Index {
         for (index, ScriptWord { block, field, text }) in script.words.iter().enumerate() {
             let place = block.and_then(|block| places.get(block)).unwrap_or(&unknown);
             let mut definition = false;
-            let parts = if let Some(field) = field {
+            let parts = if text.contains('[') && has_expressions(&script.path) {
+                self.highlight_expressions(text)
+            } else if let Some(field) = field {
                 let block = block.and_then(|block| script.blocks.get(block));
                 let block_key = block.map_or("", |block| &block.block.key);
                 self.value_parts(place, &script.path, block_key, field, text)
@@ -123,7 +128,7 @@ impl Index {
         found
     }
 
-    fn is_defined(&self, symbol: Symbol, name: &str) -> bool {
+    pub(super) fn is_defined(&self, symbol: Symbol, name: &str) -> bool {
         self.definitions.contains_key(&(symbol, Text::from(name.to_owned())))
     }
 
@@ -317,7 +322,7 @@ fn first_part(text: &str) -> &str {
     text.split('.').next().unwrap_or_default()
 }
 
-fn symbol_kind(symbol: Symbol) -> HighlightKind {
+pub(super) fn symbol_kind(symbol: Symbol) -> HighlightKind {
     match symbol {
         Symbol::Variable(_) => HighlightKind::Variable,
         Symbol::Item(Item::Localization) => HighlightKind::Localization,

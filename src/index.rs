@@ -1,6 +1,7 @@
 //! Remembers where items are defined and referred to, so that an editor can look them up.
 
 mod completion;
+mod expression;
 mod highlight;
 mod usage;
 
@@ -169,6 +170,8 @@ pub struct SymbolInfo<'a> {
     pub text: Option<&'a str>,
     /// The scope types of a variable's value.
     pub value: Option<&'a str>,
+    /// The arguments and return type of a datafunction.
+    pub signature: Option<String>,
     pub definitions: Vec<Definition<'a>>,
 }
 
@@ -327,6 +330,7 @@ impl Index {
                     }
                     Symbol::Item(_) => None,
                 },
+                signature: None,
                 definitions: self.definitions_of([(symbol, name)]),
             })
             .collect()

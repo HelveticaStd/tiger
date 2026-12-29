@@ -9,7 +9,7 @@ use lsp_types::{
 };
 
 use crate::check::{Completion, CompletionContext, Completions, OpenBlock};
-use crate::definition::{checked_place, offset};
+use crate::definition::{checked_place, has_expressions, offset, open_expression};
 use crate::script::{Token, TokenKind, Tokens};
 use crate::shift::{Change, advance};
 
@@ -28,11 +28,20 @@ pub fn context<'a>(
     checked: Option<&str>,
     position: Position,
 ) -> Option<(Typed, CompletionContext<'a>)> {
+    let before = &text[..offset(text, position)];
+    if has_expressions(path) {
+        let line = before.rsplit('\n').next().unwrap_or_default();
+        if let Some(typed) = open_expression(line).filter(|_| !line.trim_start().starts_with('#')) {
+            let start = advance(Position::default(), &before[..before.len() - typed.len()]);
+            let context = CompletionContext { path, blocks: Vec::new(), field: None, typed };
+            return Some((Typed { start, text: typed.to_owned() }, context));
+        }
+    }
     // The format of localization files is different.
     if !path.extension().is_some_and(|ext| ext == "txt" || ext == "gui") {
         return None;
     }
-    let cursor = Cursor::new(&text[..offset(text, position)])?;
+    let cursor = Cursor::new(before)?;
     let change = checked.map(|checked| Change::between(text, checked));
     let blocks = cursor
         .blocks
@@ -76,6 +85,7 @@ pub fn named_scopes(text: &str, typed: &Typed) -> Option<Completions> {
         name: name.to_owned(),
         kind: "named scope".to_owned(),
         text: None,
+        signature: None,
     };
     let start = typed.text[..start].chars().count();
     Some(Completions { start, items: names.into_iter().map(item).collect() })
@@ -84,9 +94,18 @@ pub fn named_scopes(text: &str, typed: &Typed) -> Option<Completions> {
 /// The items replace the whole word, because editors differ in whether a word can contain `:` and `.`.
 /// Some editors only show the items that match the whole word.
 pub fn completion_list(found: Completions, typed: &Typed) -> CompletionList {
-    let kept: String = typed.text.chars().take(found.start).collect();
-    let range = Range::new(typed.start, advance(typed.start, &typed.text));
+    let mut kept: String = typed.text.chars().take(found.start).collect();
+    let end = advance(typed.start, &typed.text);
+    let mut start = typed.start;
     let part = typed.text[kept.len()..].to_lowercase();
+    if typed.text.starts_with('[') {
+        // Only replace the last chain of names in the expression.
+        let is_word = |c: char| c.is_alphanumeric() || c == '_' || c == '.';
+        let chain = kept.trim_end_matches(is_word).len();
+        start = advance(start, &kept[..chain]);
+        kept.drain(..chain);
+    }
+    let range = Range::new(start, end);
     let items =
         found.items.into_iter().map(|item| completion_item(item, &kept, &part, range)).collect();
     // The order depends on what was typed, so the editor should ask again when that changes.
@@ -96,7 +115,7 @@ pub fn completion_list(found: Completions, typed: &Typed) -> CompletionList {
 /// `kept` is the part of the word before the name, and `part` is what was typed of the name, in
 /// lowercase.
 fn completion_item(item: Completion, kept: &str, part: &str, range: Range) -> CompletionItem {
-    let Completion { name, kind, text } = item;
+    let Completion { name, kind, text, signature } = item;
     let word = format!("{kept}{name}");
     // Editors can match the typed letters anywhere in the name, so put the closest matches first.
     let rank = match name.to_lowercase().find(part) {
@@ -105,9 +124,9 @@ fn completion_item(item: Completion, kept: &str, part: &str, range: Range) -> Co
         None => 2,
     };
     let icon = match kind.as_str() {
-        "effect" | "trigger" | "iterator" | "scripted effect" | "scripted trigger" => {
-            CompletionItemKind::FUNCTION
-        }
+        "effect" | "trigger" | "iterator" | "scripted effect" | "scripted trigger" | "promote"
+        | "function" => CompletionItemKind::FUNCTION,
+        "datatype" => CompletionItemKind::CLASS,
         "field" => CompletionItemKind::FIELD,
         "value" => CompletionItemKind::KEYWORD,
         "scope" | "named scope" => CompletionItemKind::REFERENCE,
@@ -115,13 +134,17 @@ fn completion_item(item: Completion, kept: &str, part: &str, range: Range) -> Co
         kind if kind.contains("variable") => CompletionItemKind::VARIABLE,
         _ => CompletionItemKind::VALUE,
     };
+    // The detail is shown on one line, so notes after the signature go in the documentation.
+    let signature = signature.unwrap_or(kind);
+    let (detail, note) = signature.split_once('\n').unwrap_or((&signature, ""));
+    let text = text.or_else(|| (!note.is_empty()).then(|| note.to_owned()));
     CompletionItem {
         // Some editors insert the label instead of applying the edit, so it has to be the whole word.
         // An editor can show this instead of the label, if it's configured to.
         data: Some(name.clone().into()),
         label: word.clone(),
         kind: Some(icon),
-        detail: Some(kind),
+        detail: Some(detail.to_owned()),
         documentation: text.map(|text| Documentation::String(text.replace("\\n", "\n"))),
         sort_text: Some(format!("{rank}{name}")),
         filter_text: Some(word.clone()),
@@ -207,11 +230,30 @@ mod tests {
     #[test]
     fn close_matches_come_first() {
         let rank = |name: &str| {
-            let item = Completion { name: name.to_owned(), kind: String::new(), text: None };
+            let (name, kind) = (name.to_owned(), String::new());
+            let item = Completion { name, kind, text: None, signature: None };
             completion_item(item, "root.", "cap", Range::default()).sort_text.unwrap()
         };
         assert!(rank("capital") < rank("a_capital"));
         assert!(rank("a_capital") < rank("a_c_a_p"));
+    }
+
+    #[test]
+    fn the_last_chain_of_an_expression_is_replaced() {
+        let text = "l_english:\n k: \"[A] [Not(GetPlayer.Is";
+        let at = Position::new(1, 26);
+        let (typed, context) = context(Path::new("/a.yml"), text, None, at).unwrap();
+        assert_eq!(context.typed, "[Not(GetPlayer.Is");
+        let (name, kind) = ("IsAtWar".to_owned(), "function".to_owned());
+        let signature = Some("Country.IsAtWar: bool\nNote".to_owned());
+        let items = vec![Completion { name, kind, text: None, signature }];
+        let list = completion_list(Completions { start: 15, items }, &typed);
+        let range = Range::new(Position::new(1, 14), at);
+        let edit = TextEdit::new(range, "GetPlayer.IsAtWar".to_owned());
+        assert_eq!(list.items[0].text_edit, Some(CompletionTextEdit::Edit(edit)));
+        assert_eq!(list.items[0].detail.as_deref(), Some("Country.IsAtWar: bool"));
+        let note = Documentation::String("Note".to_owned());
+        assert_eq!(list.items[0].documentation, Some(note));
     }
 
     #[test]

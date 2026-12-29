@@ -98,6 +98,9 @@ pub struct Place<'a> {
     pub column: u32,
     /// The word at this place. It's used if tiger doesn't know what the place refers to.
     pub word: &'a str,
+    /// If the word is in a datafunction expression, this is the text from the `[` to the end of the
+    /// word.
+    pub expression: Option<&'a str>,
 }
 
 /// A request to `vic3-tiger --serve-syntax`. The response is a list of reports.
@@ -146,6 +149,8 @@ pub struct Completion {
     pub kind: String,
     /// The localization for the name.
     pub text: Option<String>,
+    /// The arguments and return type of a datafunction.
+    pub signature: Option<String>,
 }
 
 /// What a word or a part of it is.
@@ -180,6 +185,8 @@ pub enum HighlightKind {
     /// One of a fixed list of values
     Choice,
     Localization,
+    /// Text in a datafunction expression that is not a known name
+    Text,
 }
 
 /// What is known about an item or variable.
@@ -192,6 +199,8 @@ pub struct SymbolInfo {
     pub text: Option<String>,
     /// The scope types of a variable's value.
     pub value: Option<String>,
+    /// The arguments and return type of a datafunction.
+    pub signature: Option<String>,
     pub definitions: Vec<Definition>,
 }
 

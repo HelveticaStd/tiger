@@ -24,6 +24,10 @@ pub fn hover(symbols: &[SymbolInfo], markup: &MarkupKind) -> Option<Hover> {
 fn describe(symbol: &SymbolInfo, markdown: bool) -> String {
     let code = |s: &str| if markdown { format!("`{s}`") } else { s.to_owned() };
     let mut paragraphs = vec![format!("{} {}", symbol.kind, code(&symbol.name))];
+    if let Some(signature) = &symbol.signature {
+        let block = format!("```text\n{signature}\n```");
+        paragraphs.push(if markdown { block } else { signature.clone() });
+    }
     if let Some(text) = &symbol.text {
         let mut shown: String = text.chars().take(MAX_TEXT).collect();
         if shown.len() < text.len() {
@@ -76,6 +80,7 @@ mod tests {
             name: "x".to_owned(),
             text: Some("One\\nTwo".to_owned()),
             value: Some("country".to_owned()),
+            signature: None,
             definitions: (1..=places).map(definition).collect(),
         }
     }

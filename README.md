@@ -93,7 +93,7 @@ vim.lsp.enable("tiger")
 
 It uses the `vic3-tiger` in its own directory, or else the one in `PATH`. Use `--tiger <PATH>` to choose another. Put options for `vic3-tiger` after `--`, for example `tiger-lsp -- --game <GAME>`.
 
-Go-to-definition finds items, variables and localization keys, both in the mod and in the game files. Hovering over a name shows what it is, its localized text, the scope types of a variable's value, and where it's defined. Completion suggests triggers, effects, scopes, items and variables that fit at the cursor. Script is highlighted by what the names are, and names that don't exist are left plain. These work after the first check is done.
+Go-to-definition finds items, variables and localization keys, both in the mod and in the game files. Hovering over a name shows what it is, its localized text, the scope types of a variable's value, and where it's defined. Completion suggests triggers, effects, scopes, items and variables that fit at the cursor. Script is highlighted by what the names are, and names that don't exist are left plain. All three also work for datafunction expressions such as `[GetPlayer.GetName]` in gui and localization files, where they show the arguments and return types. These work after the first check is done.
 
 It also shows the scope type of script blocks as inlay hints, for example `state` after `every_scope_state = {`. Blocks have no hint if tiger can't narrow the type down to three or fewer. In Neovim, turn the hints on with `vim.lsp.inlay_hint.enable()`.
 
