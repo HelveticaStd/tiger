@@ -4,12 +4,13 @@ use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
+use strum::IntoEnumIterator;
 
 use crate::effect::Effect;
 use crate::index::expression::has_expressions;
 use crate::index::usage::{Usage, file_kind};
 use crate::index::{BlockKind, Index, Symbol};
-use crate::item::Item;
+use crate::item::{Item, ItemExt};
 use crate::scopes::{ArgumentValue, Scopes};
 use crate::text::Text;
 use crate::trigger::Trigger;
@@ -174,6 +175,15 @@ impl Index {
         let accepts =
             context.field.as_deref().map(|field| self.accepted(&place, &context.path, field));
         let typed = context.typed.as_str();
+        if context.blocks.is_empty()
+            && context.field.is_none()
+            && let Some((prefix, name)) = typed.split_once(':')
+            && let Some(symbols) = prefixed_symbols(&context.path, prefix)
+        {
+            let mut found = Vec::new();
+            self.add_symbols(&mut found, &symbols);
+            return limit(found, prefix.len() + 1, name);
+        }
 
         let mut separator = typed.rfind(['.', ':', '|']);
         // Some names have a dot in them, for example those of events.
@@ -476,6 +486,24 @@ pub(super) fn outer_block(path: &Path) -> Surroundings {
     }
 }
 
+/// Return the kinds of items that can come after a prefix such as `INJECT:` at the top level of this
+/// file. Return `None` if it's not such a prefix.
+fn prefixed_symbols(path: &Path, prefix: &str) -> Option<Vec<Symbol>> {
+    let is_inject = match prefix {
+        "INJECT" | "TRY_INJECT" | "INJECT_OR_CREATE" => true,
+        "REPLACE" | "TRY_REPLACE" | "REPLACE_OR_CREATE" => false,
+        _ => return None,
+    };
+    let fits = |itype: Item| {
+        let can_inject =
+            !matches!(itype, Item::ScriptedEffect | Item::ScriptedModifier | Item::ScriptedTrigger);
+        itype.injectable() && (can_inject || !is_inject)
+    };
+    let folder = path.parent()?;
+    let items = Item::iter().filter(|&itype| fits(itype) && folder.ends_with(itype.path()));
+    Some(items.map(Symbol::Item).collect())
+}
+
 /// Can something that needs one of the scope types in `from` be used on one of those in `scopes`?
 /// `is_first` is whether it's at the start of a scope chain.
 fn fits(from: Scopes, scopes: Scopes, is_first: bool) -> bool {
@@ -653,6 +681,23 @@ mod tests {
         let (start, names) = complete(&[], Some("activate_law"), "la");
         assert_eq!(start, 0);
         assert!(has(&names, "law_type:") && !has(&names, "law_test"));
+    }
+
+    #[test]
+    fn injected_items_fit_the_file() {
+        let index = index();
+        let names = |path: &str, typed: &str| {
+            let (blocks, typed) = (Vec::new(), typed.to_owned());
+            let context = CompletionContext { path: path.into(), blocks, field: None, typed };
+            let found = index.complete(&context);
+            let names = found.items.into_iter().map(|item| item.name.into_owned());
+            (found.start, names.collect::<Vec<_>>())
+        };
+        assert_eq!(names(PATH, "INJECT:"), (7, vec!["law_test".to_owned()]));
+        assert_eq!(names(PATH, "REPLACE_OR_CREATE:law"), (18, vec!["law_test".to_owned()]));
+        let effects = "/mod/common/scripted_effects/test.txt";
+        assert_eq!(names(effects, "REPLACE:"), (8, vec!["test_effect".to_owned()]));
+        assert_eq!(names(effects, "INJECT:"), (7, vec![]));
     }
 
     #[test]
