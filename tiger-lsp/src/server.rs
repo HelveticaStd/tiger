@@ -14,20 +14,22 @@ use lsp_types::notification::{
     LogMessage, Notification as _, PublishDiagnostics, ShowMessage,
 };
 use lsp_types::request::{
-    Completion, GotoDefinition, HoverRequest, InlayHintRefreshRequest, InlayHintRequest,
-    Request as _, SemanticTokensFullRequest, SemanticTokensRefresh,
+    CodeActionRequest, Completion, GotoDefinition, HoverRequest, InlayHintRefreshRequest,
+    InlayHintRequest, Request as _, SemanticTokensFullRequest, SemanticTokensRefresh,
 };
 use lsp_types::{
-    CancelParams, CompletionOptions, CompletionParams, Diagnostic, DidChangeTextDocumentParams,
-    DidCloseTextDocumentParams, DidOpenTextDocumentParams, DidSaveTextDocumentParams,
-    GotoDefinitionParams, HoverParams, HoverProviderCapability, InitializeParams, InitializeResult,
-    InlayHintParams, Location, LogMessageParams, MarkupKind, MessageType, NumberOrString, OneOf,
-    PublishDiagnosticsParams, Range, SemanticTokensFullOptions, SemanticTokensOptions,
-    SemanticTokensParams, ServerCapabilities, ServerInfo, ShowMessageParams,
+    CancelParams, CodeActionKind, CodeActionOptions, CodeActionParams,
+    CodeActionProviderCapability, CompletionOptions, CompletionParams, Diagnostic,
+    DidChangeTextDocumentParams, DidCloseTextDocumentParams, DidOpenTextDocumentParams,
+    DidSaveTextDocumentParams, GotoDefinitionParams, HoverParams, HoverProviderCapability,
+    InitializeParams, InitializeResult, InlayHintParams, Location, LogMessageParams, MarkupKind,
+    MessageType, NumberOrString, OneOf, PublishDiagnosticsParams, Range, SemanticTokensFullOptions,
+    SemanticTokensOptions, SemanticTokensParams, ServerCapabilities, ServerInfo, ShowMessageParams,
     TextDocumentPositionParams, TextDocumentSyncKind, TextDocumentSyncOptions,
     TextDocumentSyncSaveOptions, Uri,
 };
 
+use crate::actions::quick_fixes;
 use crate::check::{
     self, Completions, Definition, Event, EventKind, Highlight, Place, Question, Report, ScopeHint,
     SymbolInfo, Worker,
@@ -79,6 +81,10 @@ pub fn run(connection: &Connection, config: Config) -> Result<()> {
             inlay_hint_provider: Some(OneOf::Left(true)),
             definition_provider: Some(OneOf::Left(true)),
             hover_provider: Some(HoverProviderCapability::Simple(true)),
+            code_action_provider: Some(CodeActionProviderCapability::Options(CodeActionOptions {
+                code_action_kinds: Some(vec![CodeActionKind::QUICKFIX]),
+                ..CodeActionOptions::default()
+            })),
             semantic_tokens_provider: Some(
                 SemanticTokensOptions {
                     legend: legend(),
@@ -311,6 +317,10 @@ impl Server<'_> {
             let params: SemanticTokensParams = serde_json::from_value(request.params)?;
             return self.highlight(request.id, &params.text_document.uri);
         }
+        if request.method == CodeActionRequest::METHOD {
+            let params: CodeActionParams = serde_json::from_value(request.params)?;
+            return self.answer_code_action(request.id, params);
+        }
         let error = format!("unsupported request {}", request.method);
         self.respond(Response::new_err(request.id, ErrorCode::MethodNotFound as i32, error))
     }
@@ -341,6 +351,26 @@ impl Server<'_> {
         Ok(())
     }
 
+    fn answer_code_action(&self, id: RequestId, params: CodeActionParams) -> Result<()> {
+        let wants_fixes = params.context.only.is_none_or(|kinds| {
+            kinds.contains(&CodeActionKind::QUICKFIX) || kinds.contains(&CodeActionKind::EMPTY)
+        });
+        if !wants_fixes {
+            return self.respond(Response::new_ok(id, ()));
+        }
+        let uri = params.text_document.uri;
+        let path = uri_to_path(&uri).unwrap_or_default();
+        // The editor may not have moved its diagnostics along with the text, so prefer the ones here.
+        let diagnostics = self.documents.diagnostics(&path).unwrap_or(params.context.diagnostics);
+        let saved;
+        let text = if let Some(text) = self.documents.text(&path) {
+            text
+        } else {
+            saved = read_saved(&path);
+            &saved
+        };
+        self.respond(Response::new_ok(id, quick_fixes(&uri, text, diagnostics, params.range)))
+    }
     /// Ask `worker` about what is at a position.
     fn query(
         &mut self,

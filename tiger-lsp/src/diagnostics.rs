@@ -70,6 +70,9 @@ fn diagnostic(
         })
         .collect();
 
+    // The fix is for the first location, which is not always the primary one.
+    let is_first = report.locations.first().is_some_and(|first| std::ptr::eq(first, primary));
+    let fix = report.fix.as_ref().filter(|_| is_first);
     Diagnostic {
         range: range(primary),
         severity: Some(match report.severity {
@@ -88,7 +91,7 @@ fn diagnostic(
         message,
         related_information: (with_related && !related.is_empty()).then_some(related),
         tags: None,
-        data: None,
+        data: fix.and_then(|fix| serde_json::to_value(fix).ok()),
     }
 }
 
@@ -151,6 +154,7 @@ mod tests {
             message: "message".to_owned(),
             info: None,
             wiki: None,
+            fix: None,
             locations,
         }
     }

@@ -236,9 +236,18 @@ pub struct Report {
     pub message: String,
     pub info: Option<String>,
     pub wiki: Option<String>,
+    pub fix: Option<Fix>,
     pub locations: Vec<Location>,
 }
 
+/// A change to the script that solves the reported problem.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Fix {
+    /// Add these modifiers and their totals to the `#tiger-inject` annotation of the modifier block
+    /// that contains the first location of the report.
+    AnnotateInject(Vec<(String, String)>),
+}
 #[derive(Clone, Copy, Debug, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Severity {

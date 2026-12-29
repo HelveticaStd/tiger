@@ -44,8 +44,14 @@ Every check has exactly one final response, and these are in the order of the re
 
 | Field | Meaning |
 | --- | --- |
-| `reports` | The array of reports, in the same format as with `--json`. |
+| `reports` | The array of reports, in the same format as with `--json`. Reports that tiger can fix also have a `fix`. |
 | `scopes` | The scope types of script blocks, by the full path of the file. |
+
+The `fix` of a report is an object with one field:
+
+| Field | Meaning |
+| --- | --- |
+| `annotate_inject` | An array of modifier names and totals, for example `[["country_prestige_add","15"]]`. Add those that are missing to the `#tiger-inject` annotation of the modifier block that contains the first location. |
 
 Each entry in `scopes` has the `line` and `column` of a block's opening brace, and the scope types of `this` in the block as text in `scopes`. Blocks are left out if they could have more than three scope types.
 

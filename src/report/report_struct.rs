@@ -27,10 +27,20 @@ pub struct LogReportMetadata {
     pub info: Option<String>,
     /// Optional wiki link to be printed at the end.
     pub wiki: Option<String>,
+    /// Optional way to solve the problem, for editors to offer.
+    pub fix: Option<Fix>,
     // /// Output style for this report
     pub style: LogReportStyle,
 }
 
+/// A change to the script that solves the reported problem.
+#[derive(Debug, Clone, Hash, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Fix {
+    /// Add these modifiers and their totals to the `#tiger-inject` annotation of the modifier block
+    /// that contains the first location of the report.
+    AnnotateInject(Vec<(String, String)>),
+}
 #[derive(Debug, Clone, Hash, PartialEq, Eq)]
 pub struct PointedMessage {
     /// Which file and where in the file the error occurs.

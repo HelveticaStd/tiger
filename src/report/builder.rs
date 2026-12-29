@@ -5,7 +5,7 @@
 //!   without pointers, which would lead to panics.
 
 use crate::report::{
-    Confidence, ErrorKey, ErrorLoc, LogReportMetadata, LogReportPointers, LogReportStyle,
+    Confidence, ErrorKey, ErrorLoc, Fix, LogReportMetadata, LogReportPointers, LogReportStyle,
     PointedMessage, Severity, log,
 };
 
@@ -112,6 +112,7 @@ impl ReportBuilderStage2 {
             msg: self.msg,
             info: self.info,
             wiki: self.wiki,
+            fix: None,
             pointers: vec![PointedMessage { loc: eloc.into_loc(), length, msg: None }],
         }
     }
@@ -123,6 +124,7 @@ impl ReportBuilderStage2 {
             msg: self.msg,
             info: self.info,
             wiki: self.wiki,
+            fix: None,
             pointers: vec![PointedMessage { loc: eloc.into_loc(), length, msg: Some(msg.into()) }],
         }
     }
@@ -133,6 +135,7 @@ impl ReportBuilderStage2 {
             msg: self.msg,
             info: self.info,
             wiki: self.wiki,
+            fix: None,
             pointers,
         }
     }
@@ -155,6 +158,7 @@ pub struct ReportBuilderFull {
     msg: String,
     info: Option<String>,
     wiki: Option<String>,
+    fix: Option<Fix>,
     pointers: LogReportPointers,
 }
 
@@ -175,6 +179,11 @@ impl ReportBuilderFull {
         }
         self
     }
+    /// Optional step. Adds a fix that editors can offer to the user.
+    pub fn fix(mut self, fix: Fix) -> Self {
+        self.fix = Some(fix);
+        self
+    }
     /// Build the report and return it.
     pub fn build(self) -> (LogReportMetadata, LogReportPointers) {
         (
@@ -185,6 +194,7 @@ impl ReportBuilderFull {
                 msg: self.msg,
                 info: self.info,
                 wiki: self.wiki,
+                fix: self.fix,
                 style: LogReportStyle::Full,
             },
             self.pointers,
@@ -217,6 +227,7 @@ impl ReportBuilderAbbreviated {
                 msg: self.msg,
                 info: self.info,
                 wiki: self.wiki,
+                fix: None,
                 style: LogReportStyle::Abbreviated,
             },
             self.pointers,

@@ -18,7 +18,7 @@ pub use crate::last_check::LastCheck;
 pub use crate::launcher_settings::get_version_from_launcher;
 pub use crate::mod_metadata::ModMetadata;
 pub use crate::report::{
-    Confidence, LogReportMetadata, LogReportPointers, PointedMessage, Severity,
+    Confidence, Fix, LogReportMetadata, LogReportPointers, PointedMessage, Severity,
     add_loaded_mod_root, disable_ansi_colors, emit_reports, log, reset_for_reload,
     set_output_style, set_show_loaded_mods, set_show_vanilla, suppress_from_json, take_reports,
 };

@@ -30,7 +30,7 @@ pub fn log_report_json<O: Write + Send>(
             })
         })
         .collect();
-    let report = json!({
+    let mut json = json!({
         "severity": report.severity,
         "confidence": report.confidence,
         "key": report.key,
@@ -39,8 +39,11 @@ pub fn log_report_json<O: Write + Send>(
         "wiki": &report.wiki,
         "locations": pointers,
     });
+    if let Some(fix) = &report.fix {
+        json["fix"] = json!(fix);
+    }
 
-    if let Err(e) = serde_json::to_writer_pretty(output, &report) {
+    if let Err(e) = serde_json::to_writer_pretty(output, &json) {
         eprintln!("JSON error: {e:#}");
     }
 }

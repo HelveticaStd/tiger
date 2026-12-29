@@ -1,11 +1,13 @@
 //! A language server that runs `vic3-tiger` on the mod being edited and publishes its reports as
-//! diagnostics. It also shows the scope types of script blocks as inlay hints.
+//! diagnostics. It also shows the scope types of script blocks as inlay hints, and offers
+//! quick fixes.
 //!
 //! Tiger runs as a separate process, because it keeps global state. The process is reused until a
 //! different mod is checked.
 
 // `Uri` has a cell inside, but it is compared and hashed by its string.
 #![allow(clippy::mutable_key_type)]
+mod actions;
 mod check;
 mod completion;
 mod definition;

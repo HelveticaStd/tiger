@@ -27,7 +27,11 @@ impl Document {
     /// Return the diagnostics to send to the editor.
     fn all(&mut self) -> Vec<Diagnostic> {
         self.has_dropped = false;
-        self.syntax.iter().chain(&self.other).chain(&self.preview).cloned().collect()
+        self.diagnostics().cloned().collect()
+    }
+
+    fn diagnostics(&self) -> impl Iterator<Item = &Diagnostic> {
+        self.syntax.iter().chain(&self.other).chain(&self.preview)
     }
 }
 
@@ -82,8 +86,13 @@ impl Documents {
         let document = self.0.get_mut(path)?;
         Change::between(checked, &document.text).apply(&mut diagnostics);
         diagnostics.retain(|diagnostic| {
-            let mut known = document.syntax.iter().chain(&document.other);
-            !known.any(|other| is_same_problem(other, diagnostic))
+            let mut known = document.syntax.iter_mut().chain(&mut document.other);
+            let Some(known) = known.find(|other| is_same_problem(other, diagnostic)) else {
+                return true;
+            };
+            // The fix can depend on text that was edited
+            known.data.clone_from(&diagnostic.data);
+            false
         });
         if document.preview == diagnostics && !document.has_dropped {
             return None;
@@ -106,6 +115,10 @@ impl Documents {
         Some(document.all())
     }
 
+    /// Return the diagnostics for the current version of the file, if it's open.
+    pub fn diagnostics(&self, path: &Path) -> Option<Vec<Diagnostic>> {
+        self.0.get(path).map(|document| document.diagnostics().cloned().collect())
+    }
     pub fn close(&mut self, path: &Path) {
         self.0.remove(path);
     }
