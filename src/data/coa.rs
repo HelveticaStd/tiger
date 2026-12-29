@@ -19,7 +19,6 @@ use crate::tooltipped::Tooltipped;
 use crate::trigger::validate_trigger_max_sev;
 use crate::validate::{validate_color, validate_possibly_named_color};
 use crate::validator::Validator;
-use crate::variables::Variables;
 
 #[derive(Clone, Debug, Default)]
 pub struct Coas {
@@ -62,15 +61,15 @@ impl Coas {
         }
     }
 
-    pub fn scan_variables(&self, registry: &mut Variables) {
+    pub fn add_script_blocks<'a>(&'a self, blocks: &mut Vec<&'a Block>) {
         for item in self.coas.values() {
-            if let Some(block) = &item.bv.get_block() {
-                registry.scan(block);
+            if let Some(block) = item.bv.get_block() {
+                blocks.push(block);
             }
         }
         for item in self.templates.values() {
-            if let Some(block) = &item.bv.get_block() {
-                registry.scan(block);
+            if let Some(block) = item.bv.get_block() {
+                blocks.push(block);
             }
         }
     }

@@ -21,7 +21,6 @@ use crate::token::Token;
 use crate::tooltipped::Tooltipped;
 use crate::validate::{validate_modifiers, validate_scripted_modifier_calls};
 use crate::validator::Validator;
-use crate::variables::Variables;
 
 #[derive(Debug, Default)]
 pub struct ScriptedModifiers {
@@ -52,9 +51,9 @@ impl ScriptedModifiers {
         }
     }
 
-    pub fn scan_variables(&self, registry: &mut Variables) {
+    pub fn add_script_blocks<'a>(&'a self, blocks: &mut Vec<&'a Block>) {
         for item in self.scripted_modifiers.values() {
-            registry.scan(&item.block);
+            blocks.push(&item.block);
         }
     }
 

@@ -5,6 +5,9 @@
 //! so a failure can be reproduced.
 //!
 //! This process gets the edits as unsaved changes, while the new process reads them from disk.
+//! It also checks that a preview based on the previous check has the same reports about the edited file
+//! as a preview after loading the whole mod.
+//!
 //! With `--saved`, both read them from disk, and some of the edits delete a whole file.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -15,14 +18,15 @@ use std::io::{Write, stdout};
 use std::mem::take;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio, id};
+use std::sync::Arc;
 use std::time::Instant;
 
 use anyhow::{Context, Result, bail, ensure};
 use clap::Parser;
 use serde_json::Value;
 use tiger_lib::{
-    Everything, ModMetadata, VariableTypes, emit_reports, reset_for_reload, set_keep_parsed_files,
-    set_show_loaded_mods, set_show_vanilla, set_unsaved_files,
+    Everything, LastCheck, ModMetadata, VariableTypes, emit_reports, reset_for_reload,
+    set_keep_parsed_files, set_show_loaded_mods, set_show_vanilla, set_unsaved_files,
 };
 
 /// How many fresh runs to compare with before deciding that a difference is real.
@@ -59,7 +63,7 @@ type Reports = BTreeMap<String, usize>;
 fn main() -> Result<()> {
     let cli = Cli::parse();
     if cli.fresh {
-        let (reports, _) = validate(&cli, &cli.modpath, &mut VariableTypes::default(), None)?;
+        let (reports, _, _) = validate(&cli, &cli.modpath, &mut VariableTypes::default(), None)?;
         stdout().write_all(&reports)?;
         return Ok(());
     }
@@ -81,17 +85,27 @@ fn replay(cli: &Cli, root: &Path) -> Result<usize> {
     let mut failures = 0;
     let mut reloaded = Reports::new();
     let mut variable_types = VariableTypes::default();
+    let mut last_check: Option<LastCheck> = None;
     for i in 0..=cli.edits {
         let description = if i == 0 { "no edits".to_owned() } else { editor.edit(&reloaded)? };
         let edited = if cli.saved { Vec::new() } else { editor.undo_on_disk()? };
         // Editors don't include the byte order mark
-        set_unsaved_files(edited.iter().map(|(path, contents)| {
-            (path.clone(), contents.trim_start_matches('\u{feff}').to_owned())
-        }));
-        let start = Instant::now();
+        let unsaved: BTreeMap<PathBuf, String> = edited
+            .iter()
+            .map(|(path, contents)| {
+                (path.clone(), contents.trim_start_matches('\u{feff}').to_owned())
+            })
+            .collect();
+        set_unsaved_files(unsaved.clone());
         let latest = editor.latest.as_deref();
-        let (reports, preview) = validate(cli, root, &mut variable_types, latest)?;
+        let start = Instant::now();
+        let quick_preview =
+            last_check.as_mut().zip(latest).and_then(|(last, path)| last.preview(&unsaved, path));
+        let quick_elapsed = start.elapsed().as_millis();
+        let start = Instant::now();
+        let (reports, preview, everything) = validate(cli, root, &mut variable_types, latest)?;
         let elapsed = start.elapsed().as_millis();
+        last_check = Some(LastCheck::new(Arc::new(everything), unsaved));
         reloaded = parse_reports(&reports)?;
         for (path, contents) in edited {
             fs::write(path, contents)?;
@@ -100,6 +114,18 @@ fn replay(cli: &Cli, root: &Path) -> Result<usize> {
         println!("{i}: {description}: {count} reports in {elapsed} ms");
         if let Some(preview) = preview {
             let preview = parse_reports(&preview)?;
+            if let (Some(quick), Some(path)) = (quick_preview, latest) {
+                let quick = reports_about(path, &parse_reports(&quick)?)?;
+                let expected = reports_about(path, &preview)?;
+                println!("   quick preview: {} reports in {quick_elapsed} ms", quick.len());
+                if quick != expected {
+                    println!("   WRONG: the quick preview is different");
+                    for report in quick.symmetric_difference(&expected).take(MAX_SHOWN) {
+                        println!("   {report}");
+                    }
+                    failures += 1;
+                }
+            }
             let extra: Vec<_> = preview.keys().filter(|key| !reloaded.contains_key(*key)).collect();
             println!("   preview: {} reports that are not in the full check", extra.len());
             for report in extra.iter().take(MAX_SHOWN) {
@@ -116,12 +142,13 @@ fn replay(cli: &Cli, root: &Path) -> Result<usize> {
 /// Load and validate the mod in this process, and return the reports as JSON.
 /// Start with `variable_types`, and replace them with the ones that were inferred.
 /// Also return the reports from a preview of the file `latest`. It must not affect the others.
+/// The loaded mod is returned too.
 fn validate(
     cli: &Cli,
     root: &Path,
     variable_types: &mut VariableTypes,
     latest: Option<&Path>,
-) -> Result<(Vec<u8>, Option<Vec<u8>>)> {
+) -> Result<(Vec<u8>, Option<Vec<u8>>, Everything)> {
     reset_for_reload();
     let replace_paths = ModMetadata::read(root)?.replace_paths();
     let workshop = cli.workshop.as_deref();
@@ -139,7 +166,7 @@ fn validate(
     everything.check_rivers();
     let mut output = Vec::new();
     emit_reports(&mut output, true, false, false);
-    Ok((output, preview))
+    Ok((output, preview, everything))
 }
 
 /// Validate the mod in a new process.
@@ -219,6 +246,19 @@ fn copy_dir(from: &Path, to: &Path) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// Return the reports with a location in this file.
+fn reports_about(path: &Path, reports: &Reports) -> Result<BTreeSet<String>> {
+    let mut found = BTreeSet::new();
+    for report in reports.keys() {
+        let value: Value = serde_json::from_str(report)?;
+        let mut locations = value["locations"].as_array().into_iter().flatten();
+        if locations.any(|loc| loc["fullpath"].as_str().map(Path::new) == Some(path)) {
+            found.insert(report.clone());
+        }
+    }
+    Ok(found)
 }
 
 /// Return the places in the mod that have reports, as paths and 0-based line numbers.
@@ -316,6 +356,7 @@ impl Editor {
                 if !self.originals.iter().any(|(p, _)| *p == path) {
                     self.originals.push((path, contents));
                 }
+                self.latest = None;
                 return Ok(description);
             }
             let mut lines: Vec<String> = contents.lines().map(str::to_owned).collect();

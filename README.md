@@ -72,7 +72,7 @@ cargo run --release -p vic3-tiger -- --no-color path/to/your/mod
 
 ### Editor integration
 
-`tiger-lsp` is a language server that shows tiger's reports in your editor. It checks the mod when you open it, when you pause while typing, and each time you save a file. Syntax errors in the open file are shown right away, without waiting for the rest of the mod. Its other problems come next, before those in other files. It's in the release package, next to `vic3-tiger`. To build both yourself:
+`tiger-lsp` is a language server that shows tiger's reports in your editor. It checks the mod when you open it, while you type, and each time you save a file. Syntax errors in the open file are shown right away, without waiting for the rest of the mod. Its other problems come next, before those in other files. It's in the release package, next to `vic3-tiger`. To build both yourself:
 
 ```
 cargo build --release -p vic3-tiger -p tiger-lsp
@@ -92,6 +92,8 @@ vim.lsp.enable("tiger")
 ```
 
 It uses the `vic3-tiger` in its own directory, or else the one in `PATH`. Use `--tiger <PATH>` to choose another. Put options for `vic3-tiger` after `--`, for example `tiger-lsp -- --game <GAME>`.
+
+It keeps a second copy of the loaded mod in memory, to show problems in script files sooner while you type. Use `--low-memory` to turn that off.
 
 Go-to-definition finds items, variables and localization keys, both in the mod and in the game files. Hovering over a name shows what it is, its localized text, the scope types of a variable's value, and where it's defined. Completion suggests triggers, effects, scopes, items and variables that fit at the cursor. Script is highlighted by what the names are, and names that don't exist are left plain. All three also work for datafunction expressions such as `[GetPlayer.GetName]` in gui and localization files, where they show the arguments and return types. These work after the first check is done.
 
@@ -157,6 +159,7 @@ The various path options are only needed if Tiger can't find the paths on its ow
       --no-color             Omit color from the output. False by default. Can also be configured in the config file
       --suppress <SUPPRESS>  Load a JSON file of reports to remove from the output
       --serve                Keep running, and check the mod each time a request is read from stdin. Used by tiger-lsp
+      --low-memory           With --serve, use about a third less memory. This makes previews slower
       --serve-syntax         Keep running, and check the syntax of one file each time a request is read from stdin. Used by tiger-lsp
   -h, --help                 Print help
   -V, --version              Print version

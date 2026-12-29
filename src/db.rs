@@ -25,7 +25,6 @@ use crate::report::{ErrorKey, err, untidy, warn};
 use crate::selection::Selection;
 use crate::text::Text;
 use crate::token::Token;
-use crate::variables::Variables;
 use crate::vic3::item::modifier_block_paths;
 
 pub type FlagValidator = fn(&Token, &Everything);
@@ -186,10 +185,10 @@ impl Db {
         }
     }
 
-    pub fn scan_variables(&self, registry: &mut Variables) {
+    pub fn add_script_blocks<'a>(&'a self, blocks: &mut Vec<&'a Block>) {
         for map in &self.database {
             for entry in map.values() {
-                registry.scan(&entry.block);
+                blocks.push(&entry.block);
             }
         }
     }

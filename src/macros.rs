@@ -1,6 +1,7 @@
 //! [`MacroCache`] to cache macro expansions, and [`MacroMap`] to track [`Loc`] use across macro expansions.
 
 use std::hash::Hash;
+use std::mem::swap;
 use std::num::NonZeroU32;
 use std::sync::{LazyLock, RwLock};
 use std::thread::{self, ThreadId};
@@ -197,6 +198,11 @@ impl MacroMap {
             // We need a write lock.
             self.insert_or_get_loc(loc)
         }
+    }
+
+    /// Exchange all entries with those of `other`.
+    pub(crate) fn swap(&self, other: &Self) {
+        swap(&mut *self.0.write().unwrap(), &mut *other.0.write().unwrap());
     }
 
     /// Clear all entries. This will break all existing `MacroMapIndex` values!

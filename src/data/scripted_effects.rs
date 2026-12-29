@@ -25,7 +25,7 @@ use crate::token::Token;
 use crate::tooltipped::Tooltipped;
 use crate::validate::ListType;
 use crate::validator::Validator;
-use crate::variables::Variables;
+use crate::variables::MacroEffects;
 
 #[derive(Debug, Default)]
 pub struct Effects {
@@ -57,9 +57,9 @@ impl Effects {
         }
     }
 
-    pub fn scan_variables(&self, registry: &mut Variables) {
+    pub fn add_script_blocks<'a>(&'a self, blocks: &mut Vec<&'a Block>) {
         for item in self.items.values() {
-            registry.scan(&item.block);
+            blocks.push(&item.block);
         }
     }
 
@@ -69,12 +69,9 @@ impl Effects {
         }
     }
 
-    /// Tell the variables registry which scripted effects take macro parameters, so that it can
-    /// expand their calls.
-    pub fn add_macro_effects(&self, registry: &mut Variables) {
-        for (name, item) in &self.items {
-            registry.add_macro_effect(name.clone(), &item.block);
-        }
+    /// Return the scripted effects that take macro parameters.
+    pub fn macro_effects(&self) -> MacroEffects<'_> {
+        self.items.values().map(|item| (item.key.as_str(), &item.block)).collect()
     }
 
     pub fn exists(&self, key: &str) -> bool {

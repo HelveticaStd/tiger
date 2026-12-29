@@ -43,10 +43,10 @@ use crate::mods::{containing_mod, find_mods};
 use crate::uri::{path_to_uri, uri_to_path};
 
 /// How long to wait for more changes before starting a check.
-const CHANGE_DELAY: Duration = Duration::from_millis(150);
-/// Let a check finish after canceling this many in a row, so that there are still new results for
-/// other files while the user keeps typing.
-const MAX_CANCELED: usize = 4;
+const CHANGE_DELAY: Duration = Duration::from_millis(30);
+/// Stop canceling checks if there was no complete one for this long, so that there are still new
+/// results for other files while the user keeps typing.
+const MAX_INCOMPLETE: Duration = Duration::from_secs(2);
 
 #[derive(Debug)]
 pub struct Config {
@@ -55,6 +55,8 @@ pub struct Config {
     pub tiger_args: Vec<OsString>,
     /// Only check when a file is saved, and ignore unsaved changes.
     pub save_only: bool,
+    /// Don't let tiger keep data in memory to show the problems in the open file sooner.
+    pub low_memory: bool,
 }
 
 /// Serve one editor until it disconnects or asks to shut down.
@@ -142,7 +144,7 @@ pub fn run(connection: &Connection, config: Config) -> Result<()> {
         worker: None,
         workers_started: 0,
         running: VecDeque::new(),
-        canceled: 0,
+        incomplete_since: None,
         indexing: VecDeque::new(),
         indexed: None,
         query_requests: BTreeMap::new(),
@@ -224,8 +226,9 @@ struct Server<'a> {
     workers_started: u64,
     /// The checks that the worker hasn't responded to, oldest first. Each one cancels those before it.
     running: VecDeque<Running>,
-    /// The number of checks that were canceled since the latest results.
-    canceled: usize,
+    /// When the latest complete check was done, or when the first check after it started if there
+    /// were none in progress. It is `None` if `running` is empty.
+    incomplete_since: Option<Instant>,
     /// The contents of the open files in complete checks that `worker` can't answer queries about
     /// yet, oldest first.
     indexing: VecDeque<BTreeMap<PathBuf, String>>,
@@ -611,9 +614,10 @@ impl Server<'_> {
     /// Return the time and the mod of the next check that can be started. A check of the same mod can
     /// be canceled for it, but a check of another mod can't.
     fn next_check(&self) -> Option<(Instant, &PathBuf)> {
+        let can_cancel = self.incomplete_since.is_none_or(|since| since.elapsed() < MAX_INCOMPLETE);
         let can_start = |root: &PathBuf| match self.running.back() {
             None => true,
-            Some(running) => running.root == *root && self.canceled < MAX_CANCELED,
+            Some(running) => running.root == *root && can_cancel,
         };
         self.mods
             .iter()
@@ -644,11 +648,15 @@ impl Server<'_> {
                 drop(old);
                 self.forget_index()?;
                 self.workers_started += 1;
+                let mut args = self.config.tiger_args.clone();
+                if self.config.low_memory {
+                    args.push("--low-memory".into());
+                }
                 Worker::start(
                     self.workers_started,
                     "--serve",
                     &self.config.tiger,
-                    &self.config.tiger_args,
+                    &args,
                     root.clone(),
                     self.events.clone(),
                 )?
@@ -659,8 +667,8 @@ impl Server<'_> {
         let unsaved = self.documents.unsaved();
         worker.request(&check::Request { unsaved, first: first.as_deref() })?;
         self.worker = Some(worker);
-        if !self.running.is_empty() {
-            self.canceled += 1;
+        if self.running.is_empty() {
+            self.incomplete_since = Some(Instant::now());
         }
         let (versions, texts) = (self.documents.versions(), self.documents.texts());
         self.running.push_back(Running { root, first, versions, texts });
@@ -764,7 +772,7 @@ impl Server<'_> {
                 if let Some(running) = self.running.pop_front() {
                     match response {
                         Ok(Some(check::Response::Complete { reports, scopes })) => {
-                            self.canceled = 0;
+                            self.incomplete_since = (!self.running.is_empty()).then(Instant::now);
                             let files = from_reports(&reports, self.with_related);
                             self.publish(&running, files)?;
                             self.update_scopes(&running.root, scopes)?;
@@ -782,7 +790,7 @@ impl Server<'_> {
             }
             EventKind::Exited(stderr) => {
                 let worker = self.worker.take();
-                self.canceled = 0;
+                self.incomplete_since = None;
                 self.forget_index()?;
                 if let Some(running) = std::mem::take(&mut self.running).pop_front()
                     && let Some(worker) = worker
@@ -794,15 +802,15 @@ impl Server<'_> {
         Ok(())
     }
 
-    /// Add the diagnostics for the first file of the oldest check, unless the file changed since then.
+    /// Update the diagnostics for the first file of the oldest check.
     fn publish_preview(&mut self, reports: &[Report]) -> Result<()> {
-        if let Some(Running { root, first: Some(path), versions, .. }) = self.running.front()
+        if let Some(Running { root, first: Some(path), texts, .. }) = self.running.front()
             && let Some(version) = self.documents.version(path)
-            && versions.get(path) == Some(&version)
+            && let Some(checked) = texts.get(path)
             && let Some(uri) = path_to_uri(path)
         {
             let found = from_reports(reports, self.with_related).remove(&uri).unwrap_or_default();
-            if let Some(diagnostics) = self.documents.add_preview(path, found) {
+            if let Some(diagnostics) = self.documents.add_preview(path, checked, found) {
                 self.mods.entry(root.clone()).or_default().published.insert(uri.clone());
                 let params = PublishDiagnosticsParams::new(uri, diagnostics, Some(version));
                 self.notify::<PublishDiagnostics>(params)?;

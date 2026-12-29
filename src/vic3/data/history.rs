@@ -15,7 +15,6 @@ use crate::selection::Selection;
 use crate::text::Text;
 use crate::token::Token;
 use crate::tooltipped::Tooltipped;
-use crate::variables::Variables;
 
 /// The history files in Vic3 are fairly simple. Files under `common/history/` have `keyword = { effect... }` as top-level blocks,
 /// where the effects from the same keywords are all added together. The keywords seem to be arbitrary, except for GLOBAL which
@@ -35,9 +34,9 @@ impl History {
         }
     }
 
-    pub fn scan_variables(&self, registry: &mut Variables) {
+    pub fn add_script_blocks<'a>(&'a self, blocks: &mut Vec<&'a Block>) {
         for item in self.history.values() {
-            registry.scan(&item.block);
+            blocks.push(&item.block);
         }
     }
 

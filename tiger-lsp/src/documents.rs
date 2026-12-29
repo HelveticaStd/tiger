@@ -17,11 +17,17 @@ struct Document {
     syntax: Vec<Diagnostic>,
     /// The diagnostics from the latest check of the mod that are not in `syntax`.
     other: Vec<Diagnostic>,
+    /// The diagnostics from the latest preview that are not in `syntax` or `other`.
+    preview: Vec<Diagnostic>,
+    /// Were diagnostics dropped that the editor still has?
+    has_dropped: bool,
 }
 
 impl Document {
-    fn all(&self) -> Vec<Diagnostic> {
-        self.syntax.iter().chain(&self.other).cloned().collect()
+    /// Return the diagnostics to send to the editor.
+    fn all(&mut self) -> Vec<Diagnostic> {
+        self.has_dropped = false;
+        self.syntax.iter().chain(&self.other).chain(&self.preview).cloned().collect()
     }
 }
 
@@ -33,13 +39,23 @@ impl Documents {
     pub fn set(&mut self, path: PathBuf, version: i32, text: String) {
         if let Some(document) = self.0.get_mut(&path) {
             let change = Change::between(&document.text, &text);
-            change.apply(&mut document.syntax);
-            change.apply(&mut document.other);
+            for diagnostics in [&mut document.syntax, &mut document.other, &mut document.preview] {
+                let old_len = diagnostics.len();
+                change.apply(diagnostics);
+                document.has_dropped |= diagnostics.len() < old_len;
+            }
             document.version = version;
             document.text = text;
         } else {
-            let (syntax, other) = (Vec::new(), Vec::new());
-            self.0.insert(path, Document { version, text, syntax, other });
+            let document = Document {
+                version,
+                text,
+                syntax: Vec::new(),
+                other: Vec::new(),
+                preview: Vec::new(),
+                has_dropped: false,
+            };
+            self.0.insert(path, document);
         }
     }
 
@@ -48,26 +64,32 @@ impl Documents {
         if let Some(document) = self.0.get_mut(path) {
             let is_other = |diagnostic: &&Diagnostic| !document.syntax.contains(diagnostic);
             document.other = diagnostics.iter().filter(is_other).cloned().collect();
+            document.preview.clear();
+            document.has_dropped = false;
         }
     }
 
-    /// Add the diagnostics from checking only the current version of this file. The older ones are
-    /// kept, because that check can't find all of them. If there are new ones, then return all
-    /// diagnostics for the file.
+    /// Store the diagnostics from checking only this file, when its contents were `checked`. They
+    /// replace the ones from the previous preview. The ones from the latest check of the mod are
+    /// kept, because a preview can't find all of them. If the editor doesn't have the same ones
+    /// already, then return all diagnostics for the file.
     pub fn add_preview(
         &mut self,
         path: &Path,
-        diagnostics: Vec<Diagnostic>,
+        checked: &str,
+        mut diagnostics: Vec<Diagnostic>,
     ) -> Option<Vec<Diagnostic>> {
         let document = self.0.get_mut(path)?;
-        let old_len = document.other.len();
-        for diagnostic in diagnostics {
+        Change::between(checked, &document.text).apply(&mut diagnostics);
+        diagnostics.retain(|diagnostic| {
             let mut known = document.syntax.iter().chain(&document.other);
-            if !known.any(|other| is_same_problem(other, &diagnostic)) {
-                document.other.push(diagnostic);
-            }
+            !known.any(|other| is_same_problem(other, diagnostic))
+        });
+        if document.preview == diagnostics && !document.has_dropped {
+            return None;
         }
-        (document.other.len() > old_len).then(|| document.all())
+        document.preview = diagnostics;
+        Some(document.all())
     }
 
     /// Store the diagnostics from parsing the current version of the file. If they are not the ones
@@ -76,6 +98,7 @@ impl Documents {
         let document = self.0.get_mut(path)?;
         // The check of the mod can be done first
         document.other.retain(|diagnostic| !syntax.contains(diagnostic));
+        document.preview.retain(|diagnostic| !syntax.contains(diagnostic));
         if document.syntax == syntax {
             return None;
         }
@@ -145,13 +168,47 @@ mod tests {
         let (syntax, old, new) =
             (diagnostic(0, "syntax"), diagnostic(1, "old"), diagnostic(2, "new"));
         let mut documents = Documents::default();
-        documents.set(path.to_owned(), 1, "a\nb\nc\n".to_owned());
+        let text = "a\nb\nc\n";
+        documents.set(path.to_owned(), 1, text.to_owned());
         documents.set_syntax(path, vec![syntax.clone()]);
         documents.set_checked(path, &[syntax.clone(), old.clone()]);
 
         let preview = vec![syntax.clone(), new.clone()];
-        let all = documents.add_preview(path, preview.clone());
+        let all = documents.add_preview(path, text, preview.clone());
         assert_eq!(all, Some(vec![syntax, old, new]));
-        assert_eq!(documents.add_preview(path, preview), None);
+        assert_eq!(documents.add_preview(path, text, preview), None);
+    }
+
+    #[test]
+    fn preview_replaces_the_previous_one() {
+        let path = Path::new("file");
+        let (first, second) = (diagnostic(0, "first"), diagnostic(1, "second"));
+        let mut documents = Documents::default();
+        documents.set(path.to_owned(), 1, "a\nb\n".to_owned());
+        documents.add_preview(path, "a\nb\n", vec![first]);
+        let all = documents.add_preview(path, "a\nb\n", vec![second.clone()]);
+        assert_eq!(all, Some(vec![second]));
+        assert_eq!(documents.add_preview(path, "a\nb\n", vec![]), Some(vec![]));
+    }
+
+    #[test]
+    fn preview_of_older_text_is_moved() {
+        let path = Path::new("file");
+        let mut documents = Documents::default();
+        documents.set(path.to_owned(), 1, "a\nb\nc\n".to_owned());
+        documents.set(path.to_owned(), 2, "x\ny\nb\nc\n".to_owned());
+        let preview = vec![diagnostic(0, "edited"), diagnostic(2, "moved")];
+        let all = documents.add_preview(path, "a\nb\nc\n", preview);
+        assert_eq!(all, Some(vec![diagnostic(3, "moved")]));
+    }
+
+    #[test]
+    fn preview_removes_diagnostics_on_edited_text() {
+        let path = Path::new("file");
+        let mut documents = Documents::default();
+        documents.set(path.to_owned(), 1, "a\nb\n".to_owned());
+        documents.set_checked(path, &[diagnostic(0, "old")]);
+        documents.set(path.to_owned(), 2, "x\nb\n".to_owned());
+        assert_eq!(documents.add_preview(path, "x\nb\n", vec![]), Some(vec![]));
     }
 }

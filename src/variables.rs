@@ -18,6 +18,8 @@
 use std::fmt::{Display, Formatter};
 use std::sync::{Mutex, RwLock};
 
+use rayon::iter::{IntoParallelRefIterator, ParallelIterator};
+
 use crate::block::{BV, Block, Comparator, Eq::Single, Field};
 use crate::cancel::is_canceled;
 use crate::helpers::{TigerHashMap, TigerHashSet};
@@ -247,19 +249,6 @@ pub struct Variables {
     uses: Mutex<TigerHashMap<VarKey, Vec<Place<Token>>>>,
     /// The scope types that variables were read from, as found during the current validation pass.
     read_from: Mutex<Vec<(VarKind, Token, Scopes)>>,
-
-    /// Effect names to look for, mapped to the namespace they create a variable in and the way
-    /// to find the variable's name.
-    creators: TigerHashMap<&'static str, (VarKind, Extract)>,
-
-    /// Scripted effects that take macro parameters, with their parameter names.
-    /// Variable names built from parameters can only be known at the call sites, so calls to
-    /// these are expanded and scanned too.
-    macro_effects: TigerHashMap<Text, (Block, Vec<Text>)>,
-    /// Calls to `macro_effects` found while scanning, waiting to be expanded.
-    pending_calls: Vec<(Token, Vec<(Text, Token)>)>,
-    /// Calls that were already expanded, by effect name and argument values.
-    seen_calls: TigerHashSet<(Text, Vec<Text>)>,
 }
 
 impl Variables {
@@ -271,20 +260,13 @@ impl Variables {
             sets: Mutex::default(),
             uses: Mutex::default(),
             read_from: Mutex::default(),
-            creators: CREATORS.iter().map(|&(effect, kind, ex)| (effect, (kind, ex))).collect(),
-            macro_effects: TigerHashMap::default(),
-            pending_calls: Vec::new(),
-            seen_calls: TigerHashSet::default(),
         }
     }
 
-    /// Tell the registry about a scripted effect that takes macro parameters.
-    /// This must be done before scanning.
-    pub fn add_macro_effect(&mut self, name: Text, block: &Block) {
-        let parms = block.macro_parms();
-        if !parms.is_empty() {
-            self.macro_effects.insert(name, (block.clone(), parms));
-        }
+    /// Return a registry with the same knowledge about types, but without any registered names.
+    pub fn without_names(&self) -> Self {
+        let known = RwLock::new(self.known.read().unwrap().clone());
+        Self { overrides: self.overrides.clone(), known, ..Self::new() }
     }
 
     /// Set the type of a variable's value from the config file.
@@ -305,54 +287,39 @@ impl Variables {
         })
     }
 
-    /// Recursively scan a block for effects that set a variable.
+    /// Scan blocks of script for effects that set a variable, and register its name.
     ///
     /// Inside the bodies of macro effects, names built from `$PARAM$` are not parsed whole, so
     /// what gets registered there is junk; that's harmless. The real names come from expanding
-    /// the calls, in [`Self::scan_macro_calls`].
-    pub fn scan(&mut self, block: &Block) {
-        for Field(key, cmp, bv) in block.iter_fields() {
-            if let Some(&(kind, extract)) = self.creators.get(key.as_str()) {
-                if matches!(cmp, Comparator::Equals(Single))
-                    && let Some(name) = extract.extract(bv)
+    /// the calls, including the calls found inside those expansions.
+    pub fn scan(
+        &mut self,
+        blocks: &[&Block],
+        macro_effects: &MacroEffects,
+        memory: &PdxfileMemory,
+    ) {
+        let scanner = Scanner::new(macro_effects);
+        // Calls that were already expanded, by effect name and argument values.
+        let mut seen_calls = TigerHashSet::default();
+        let mut found = Scanner::scan_all(blocks, |block, found| scanner.scan(block, found));
+        loop {
+            for (kind, name) in &found.names {
+                self.register(*kind, name);
+            }
+            found.calls.retain(|(key, args)| {
+                let values: Vec<Text> = args.iter().map(|(_, arg)| arg.text().clone()).collect();
+                seen_calls.insert((key.text().clone(), values))
+            });
+            if found.calls.is_empty() || is_canceled() {
+                break;
+            }
+            found = Scanner::scan_all(&found.calls, |(key, args), found| {
+                if let Some((block, _)) = scanner.macro_effects.get(key.as_str())
+                    && let Some(expanded) = block.expand_macro(args, key.loc, memory)
                 {
-                    self.register(kind, name);
+                    scanner.scan(&expanded, found);
                 }
-            } else if let Some(block) = bv.get_block() {
-                if let Some((_, parms)) = self.macro_effects.get(key.as_str()) {
-                    // Collect the arguments the same way the effect validator does.
-                    let args: Option<Vec<_>> = parms
-                        .iter()
-                        .map(|parm| {
-                            block.get_field_value(parm).map(|arg| (parm.clone(), arg.clone()))
-                        })
-                        .collect();
-                    if let Some(args) = args {
-                        self.pending_calls.push((key.clone(), args));
-                    }
-                }
-                // Scope openers can use `?=` as well as `=`, so don't check the comparator here.
-                self.scan(block);
-            }
-        }
-    }
-
-    /// Expand and scan the calls to macro effects that were found by [`Self::scan`], including
-    /// the calls found inside those expansions.
-    pub fn scan_macro_calls(&mut self, memory: &PdxfileMemory) {
-        while let Some((key, args)) = self.pending_calls.pop()
-            && !is_canceled()
-        {
-            let values = args.iter().map(|(_, arg)| arg.text().clone()).collect();
-            let signature = (key.text().clone(), values);
-            if !self.seen_calls.insert(signature) {
-                continue;
-            }
-            if let Some((block, _)) = self.macro_effects.get(key.as_str())
-                && let Some(expanded) = block.expand_macro(&args, key.loc, memory)
-            {
-                self.scan(&expanded);
-            }
+            });
         }
     }
 
@@ -699,6 +666,88 @@ impl Variables {
     }
 }
 
+/// The blocks of scripted effects, by name.
+pub type MacroEffects<'a> = TigerHashMap<&'a str, &'a Block>;
+
+/// What was found in some blocks of script.
+#[derive(Debug, Default)]
+struct Found {
+    /// The names of variables that are set.
+    names: Vec<(VarKind, Token)>,
+    /// Calls to scripted effects that take macro parameters, with the arguments.
+    calls: Vec<(Token, Vec<(Text, Token)>)>,
+}
+
+impl Found {
+    fn merge(mut self, mut other: Self) -> Self {
+        self.names.append(&mut other.names);
+        self.calls.append(&mut other.calls);
+        self
+    }
+}
+
+/// Looks for effects that set a variable.
+#[derive(Debug)]
+struct Scanner<'a> {
+    /// Effect names to look for, mapped to the namespace they create a variable in and the way
+    /// to find the variable's name.
+    creators: TigerHashMap<&'static str, (VarKind, Extract)>,
+    /// Scripted effects that take macro parameters, with their parameter names.
+    /// Variable names built from parameters can only be known at the call sites, so calls to
+    /// these are expanded and scanned too.
+    macro_effects: TigerHashMap<&'a str, (&'a Block, Vec<Text>)>,
+}
+
+impl<'a> Scanner<'a> {
+    fn new(effects: &MacroEffects<'a>) -> Self {
+        Self {
+            creators: CREATORS.iter().map(|&(effect, kind, ex)| (effect, (kind, ex))).collect(),
+            macro_effects: effects
+                .iter()
+                .map(|(&name, &block)| (name, (block, block.macro_parms())))
+                .filter(|(_, (_, parms))| !parms.is_empty())
+                .collect(),
+        }
+    }
+
+    /// Call `scan` for all items in parallel, and combine what it found.
+    fn scan_all<T: Sync, F: Fn(&T, &mut Found) + Sync>(items: &[T], scan: F) -> Found {
+        let add = |mut found, item| {
+            scan(item, &mut found);
+            found
+        };
+        items.par_iter().fold(Found::default, add).reduce(Found::default, Found::merge)
+    }
+
+    /// Recursively scan a block.
+    fn scan(&self, block: &Block, found: &mut Found) {
+        for Field(key, cmp, bv) in block.iter_fields() {
+            if let Some(&(kind, extract)) = self.creators.get(key.as_str()) {
+                if matches!(cmp, Comparator::Equals(Single))
+                    && let Some(name) = extract.extract(bv)
+                {
+                    found.names.push((kind, name.clone()));
+                }
+            } else if let Some(block) = bv.get_block() {
+                if let Some((_, parms)) = self.macro_effects.get(key.as_str()) {
+                    // Collect the arguments the same way the effect validator does.
+                    let args: Option<Vec<_>> = parms
+                        .iter()
+                        .map(|parm| {
+                            block.get_field_value(parm).map(|arg| (parm.clone(), arg.clone()))
+                        })
+                        .collect();
+                    if let Some(args) = args {
+                        found.calls.push((key.clone(), args));
+                    }
+                }
+                // Scope openers can use `?=` as well as `=`, so don't check the comparator here.
+                self.scan(block, found);
+            }
+        }
+    }
+}
+
 /// Do these scope types say nothing about what a value could be?
 fn is_unknown(scopes: Scopes) -> bool {
     scopes.contains(Scopes::all_but_none())
@@ -753,18 +802,16 @@ mod tests {
     use super::*;
     use crate::fileset::FileKind;
 
-    /// Scan a script snippet the way `Everything` does: register its macro effects, scan every
-    /// top-level item, then expand the macro calls.
+    /// Scan a script snippet the way `Everything` does. Every top-level item is a scripted effect.
     fn scanned(src: &'static str) -> Variables {
         let block = crate::parse::pdxfile::parse_pdx_internal(src, "test");
         let mut v = Variables::new();
-        for Field(key, _, bv) in block.iter_fields() {
-            v.add_macro_effect(key.text().clone(), bv.get_block().unwrap());
-        }
-        for Field(_, _, bv) in block.iter_fields() {
-            v.scan(bv.get_block().unwrap());
-        }
-        v.scan_macro_calls(&PdxfileMemory::default());
+        let effects: MacroEffects = block
+            .iter_fields()
+            .map(|Field(key, _, bv)| (key.as_str(), bv.get_block().unwrap()))
+            .collect();
+        let blocks: Vec<&Block> = effects.values().copied().collect();
+        v.scan(&blocks, &effects, &PdxfileMemory::default());
         v
     }
 

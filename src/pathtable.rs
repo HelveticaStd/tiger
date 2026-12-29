@@ -61,6 +61,8 @@ pub struct PathTable {
     strays: Vec<Paths>,
     /// Tiger's own data.
     internal: Vec<Paths>,
+    /// The number of times that `files` got new indexes.
+    renumbered: u32,
 }
 
 impl PathTable {
@@ -95,6 +97,11 @@ impl PathTable {
         PATHTABLE.write().unwrap().merge(files)
     }
 
+    /// If this has changed, then the indexes from before that are invalid.
+    pub fn renumbered() -> u32 {
+        PATHTABLE.read().unwrap().renumbered
+    }
+
     fn merge<'a, I>(&mut self, files: I) -> Vec<PathTableIndex>
     where
         I: IntoIterator<Item = (FileKind, &'a Path, &'a Path)>,
@@ -123,6 +130,7 @@ impl PathTable {
 
         if !assign_indexes(&mut merged) {
             // Start over with only the current files.
+            self.renumbered += 1;
             merged = positions.iter().map(|&i| (None, merged[i].1.clone())).collect();
             positions = (0..merged.len()).collect();
             assert!(assign_indexes(&mut merged), "internal error: too many paths");
@@ -231,5 +239,6 @@ mod tests {
             last = store(&mut table, &files);
         }
         assert_ne!(first[1], last[last.len() - 1]);
+        assert!(table.renumbered > 0);
     }
 }

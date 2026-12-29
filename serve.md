@@ -51,7 +51,7 @@ Each entry in `scopes` has the `line` and `column` of a block's opening brace, a
 
 ### Canceling
 
-A new check cancels the ones before it that aren't done. There is no other way to cancel a check. The canceled ones still get their response:
+A new check cancels the ones before it that aren't done. If one of those is working on a [preview](#previews), it's canceled after that. There is no other way to cancel a check. The canceled ones still get their response:
 
 ```
 >> {"unsaved":{}}
@@ -72,13 +72,15 @@ If a check has a `first` file, there can be an extra response before the final o
 << {"reports":[...],"scopes":{...}}
 ```
 
-A preview includes the reports from loading the mod, such as syntax errors in all files. Problems that depend on how other files use the items are missing from it. The final response has all reports, so it replaces the preview.
+A preview can also include reports about other files, but those are incomplete, so ignore them. Problems that depend on how other files use the items are missing from it. The final response has all reports, so it replaces the preview.
+
+The data from the latest complete check is kept in memory, so that most script files can be previewed without loading the rest of the mod again. Changes to other files after that check make this impossible until the next complete check. Previews of localization, gui and model files always wait for the mod to be loaded. Use `--low-memory` to not keep the data. Then all previews wait for that.
 
 There is no preview:
 
 - until a check has been completed, because it needs the variable types from an earlier check
 - if the file isn't one of the loaded files
-- if the check is canceled before the preview is ready
+- if there is already a newer check when this one starts
 
 A check can also be canceled after its preview. Then its final response is `null`.
 

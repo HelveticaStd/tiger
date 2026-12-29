@@ -3,9 +3,10 @@
 use std::borrow::Cow;
 use std::cell::RefCell;
 use std::cmp::{Ordering, min_by};
+use std::fmt::{Debug, Formatter};
 use std::io::Write;
 use std::iter::{empty, once};
-use std::mem::take;
+use std::mem::{swap, take};
 use std::ops::{Bound, RangeBounds};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{self, AtomicBool};
@@ -15,8 +16,9 @@ use encoding_rs::{UTF_8, WINDOWS_1252};
 use rayon::iter::{IntoParallelIterator, ParallelIterator};
 
 use crate::filecache::{SideEffect, record};
+use crate::fileset::FileEntry;
 use crate::helpers::{TigerHashMap, TigerHashSet};
-use crate::macros::MACRO_MAP;
+use crate::macros::{MACRO_MAP, MacroMap};
 use crate::parse::ignore::IgnoreFilter;
 use crate::parse::inject::clear_inject_annotations;
 use crate::parse::no_ideology::clear_no_ideology_annotations;
@@ -459,6 +461,42 @@ pub fn reset_for_reload() {
     clear_inject_annotations();
     clear_no_ideology_annotations();
     MACRO_MAP.clear();
+}
+
+/// The global state that belongs to an [`Everything`](crate::Everything) that isn't the current one.
+#[derive(Default)]
+pub(crate) struct SavedState {
+    errors: Errors<'static>,
+    macros: MacroMap,
+}
+
+impl SavedState {
+    /// Exchange this with the current global state, except for what [`reset_for_reload`] keeps.
+    pub fn swap(&mut self) {
+        let mut errors = Errors::get_mut();
+        swap(&mut *errors, &mut self.errors);
+        swap(&mut errors.styles, &mut self.errors.styles);
+        swap(&mut errors.suppress, &mut self.errors.suppress);
+        MACRO_MAP.swap(&self.macros);
+    }
+}
+
+impl Debug for SavedState {
+    fn fmt(&self, f: &mut Formatter) -> std::fmt::Result {
+        f.debug_struct("SavedState").finish_non_exhaustive()
+    }
+}
+
+/// Forget the contents of these files and their ignore comments, because they will be loaded again.
+pub(crate) fn forget_files<'a, I: IntoIterator<Item = &'a FileEntry>>(files: I) {
+    let mut errors = Errors::get_mut();
+    for entry in files {
+        if let Some(idx) = entry.path_idx() {
+            errors.ignore.remove(&idx);
+        }
+        errors.cache.filecache.get_mut().remove(entry.fullpath());
+        errors.cache.linecache.get_mut().remove(entry.fullpath());
+    }
 }
 
 /// Put back reports that were extracted with [`take_reports`], next to any newer ones.

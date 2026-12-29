@@ -20,7 +20,6 @@ use crate::script_value::{validate_non_dynamic_script_value, validate_script_val
 use crate::selection::Selection;
 use crate::text::Text;
 use crate::token::{Loc, Token};
-use crate::variables::Variables;
 
 #[derive(Debug, Default)]
 pub struct ScriptValues {
@@ -87,10 +86,10 @@ impl ScriptValues {
         }
     }
 
-    pub fn scan_variables(&self, registry: &mut Variables) {
+    pub fn add_script_blocks<'a>(&'a self, blocks: &mut Vec<&'a Block>) {
         for item in self.items.values() {
-            if let Some(block) = &item.bv.get_block() {
-                registry.scan(block);
+            if let Some(block) = item.bv.get_block() {
+                blocks.push(block);
             }
         }
     }

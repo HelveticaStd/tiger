@@ -23,7 +23,6 @@ use crate::tooltipped::Tooltipped;
 use crate::trigger::validate_trigger_internal;
 use crate::validate::ListType;
 use crate::validator::Validator;
-use crate::variables::Variables;
 
 #[derive(Debug, Default)]
 pub struct Triggers {
@@ -59,9 +58,9 @@ impl Triggers {
         }
     }
 
-    pub fn scan_variables(&self, registry: &mut Variables) {
+    pub fn add_script_blocks<'a>(&'a self, blocks: &mut Vec<&'a Block>) {
         for item in self.items.values() {
-            registry.scan(&item.block);
+            blocks.push(&item.block);
         }
     }
 

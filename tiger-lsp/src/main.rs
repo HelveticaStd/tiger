@@ -38,6 +38,9 @@ struct Cli {
     /// Only check when a file is saved, instead of also while typing
     #[clap(long)]
     save_only: bool,
+    /// Use about a third less memory, but take longer to show problems while typing
+    #[clap(long)]
+    low_memory: bool,
     /// Accepted because many editors pass it. Stdio is always used.
     #[clap(long, hide = true)]
     stdio: bool,
@@ -61,6 +64,7 @@ fn main() -> Result<()> {
         tiger: cli.tiger.unwrap_or_else(default_tiger),
         tiger_args: cli.tiger_args,
         save_only: cli.save_only,
+        low_memory: cli.low_memory,
     };
 
     let (connection, io_threads) = Connection::stdio();

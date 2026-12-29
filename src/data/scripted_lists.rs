@@ -18,7 +18,6 @@ use crate::token::{Loc, Token};
 use crate::tooltipped::Tooltipped;
 use crate::trigger::validate_trigger;
 use crate::validator::Validator;
-use crate::variables::Variables;
 
 #[derive(Debug, Default)]
 pub struct ScriptedLists {
@@ -35,9 +34,9 @@ impl ScriptedLists {
         self.lists.insert(key.text().clone(), List::new(key, block));
     }
 
-    pub fn scan_variables(&self, registry: &mut Variables) {
+    pub fn add_script_blocks<'a>(&'a self, blocks: &mut Vec<&'a Block>) {
         for item in self.lists.values() {
-            registry.scan(&item.block);
+            blocks.push(&item.block);
         }
     }
 

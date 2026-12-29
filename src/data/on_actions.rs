@@ -22,7 +22,6 @@ use crate::trigger::validate_trigger;
 use crate::validate::validate_duration;
 use crate::validate::validate_modifiers_with_base;
 use crate::validator::Validator;
-use crate::variables::Variables;
 
 #[derive(Clone, Debug, Default)]
 pub struct OnActions {
@@ -38,10 +37,10 @@ impl OnActions {
         }
     }
 
-    pub fn scan_variables(&self, registry: &mut Variables) {
+    pub fn add_script_blocks<'a>(&'a self, blocks: &mut Vec<&'a Block>) {
         for item in self.on_actions.values() {
             for (_, block) in &item.actions {
-                registry.scan(block);
+                blocks.push(block);
             }
         }
     }

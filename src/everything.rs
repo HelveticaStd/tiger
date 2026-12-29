@@ -37,27 +37,30 @@ use crate::data::{
 use crate::db::{Db, DbKind};
 use crate::dds::DdsFiles;
 use crate::dead_code::CodeGraph;
-use crate::fileset::{FileEntry, FileKind, Fileset};
+use crate::fileset::{FileEntry, FileHandler, FileKind, Fileset};
 use crate::helpers::TigerHashSet;
 use crate::index::{References, ScriptBlocks, Symbol};
 use crate::item::{Item, ItemExt, ItemLoader};
 use crate::lowercase::Lowercase;
 use crate::parse::ParserMemory;
-use crate::parse::inject::report_unused_inject_annotations;
+use crate::parse::inject::{clear_inject_annotations, report_unused_inject_annotations};
 use crate::parse::json::parse_json_file;
-use crate::parse::no_ideology::report_unused_no_ideology_annotations;
+use crate::parse::no_ideology::{
+    clear_no_ideology_annotations, report_unused_no_ideology_annotations,
+};
 use crate::pdxfile::{self, PdxFile};
 use crate::report::err;
 use crate::report::warn;
 use crate::report::{
-    ErrorKey, OutputStyle, Severity, emit_reports, report, restore_reports, set_muted,
-    set_output_style, take_reports,
+    ErrorKey, OutputStyle, Severity, emit_reports, forget_files, report, restore_reports,
+    set_muted, set_output_style, take_reports,
 };
 use crate::rivers::Rivers;
 use crate::scope_hints::{ScopeHint, ScopeHints};
 use crate::scopes::Scopes;
 use crate::selection::Selection;
 use crate::shaders::Shaders;
+use crate::shared::Shared;
 use crate::token::{Loc, Token};
 use crate::variables::{VarKind, VariableTypes, Variables};
 use crate::vic3::data::{
@@ -69,6 +72,26 @@ use crate::vic3::tables::misc::*;
 /// The limit on how often the script is validated in order to infer the scope types of variables.
 /// It only matters if the inferred types keep changing.
 const MAX_INFERENCE_PASSES: usize = 8;
+
+/// Register the names of the script variables in all script of an [`Everything`]. It's a macro, so that
+/// other fields can be loaded at the same time.
+macro_rules! scan_variables {
+    ($data:expr) => {{
+        let mut blocks = Vec::new();
+        $data.triggers.add_script_blocks(&mut blocks);
+        $data.effects.add_script_blocks(&mut blocks);
+        $data.on_actions.add_script_blocks(&mut blocks);
+        $data.events.add_script_blocks(&mut blocks);
+        $data.history.add_script_blocks(&mut blocks);
+        $data.coas.add_script_blocks(&mut blocks);
+        $data.scripted_lists.add_script_blocks(&mut blocks);
+        $data.scripted_modifiers.add_script_blocks(&mut blocks);
+        $data.script_values.add_script_blocks(&mut blocks);
+        $data.music.add_script_blocks(&mut blocks);
+        $data.database.add_script_blocks(&mut blocks);
+        $data.variables.scan(&blocks, &$data.effects.macro_effects(), &$data.parser.pdxfile);
+    }};
+}
 
 #[derive(Debug, Error)]
 #[allow(clippy::enum_variant_names)]
@@ -105,45 +128,45 @@ pub struct Everything {
     warned_defines: RwLock<TigerHashSet<String>>,
 
     /// Tracks all the files (vanilla and mods) that are relevant to the current validation.
-    pub(crate) fileset: Fileset,
+    pub(crate) fileset: Shared<Fileset>,
 
     /// Tracks specifically the .dds files, and their formats and sizes.
-    pub(crate) dds: DdsFiles,
+    pub(crate) dds: Shared<DdsFiles>,
 
     /// Tracks the effects defined in the .shader files.
-    pub(crate) shaders: Shaders,
+    pub(crate) shaders: Shared<Shaders>,
 
     /// A general database of item types. Most items go here. The ones that need special handling
     /// go in the separate databases listed below.
-    pub(crate) database: Db,
+    pub(crate) database: Shared<Db>,
 
-    pub(crate) localization: Localization,
+    pub(crate) localization: Shared<Localization>,
 
-    pub(crate) scripted_lists: ScriptedLists,
+    pub(crate) scripted_lists: Shared<ScriptedLists>,
 
-    pub(crate) defines: Defines,
+    pub(crate) defines: Shared<Defines>,
 
-    pub(crate) events: Events,
+    pub(crate) events: Shared<Events>,
 
-    pub(crate) scripted_modifiers: ScriptedModifiers,
-    pub(crate) on_actions: OnActions,
+    pub(crate) scripted_modifiers: Shared<ScriptedModifiers>,
+    pub(crate) on_actions: Shared<OnActions>,
 
-    pub(crate) provinces: Vic3Provinces,
+    pub(crate) provinces: Shared<Vic3Provinces>,
 
-    pub(crate) script_values: ScriptValues,
+    pub(crate) script_values: Shared<ScriptValues>,
 
-    pub(crate) triggers: Triggers,
-    pub(crate) effects: Effects,
+    pub(crate) triggers: Shared<Triggers>,
+    pub(crate) effects: Shared<Effects>,
 
-    pub(crate) gui: Gui,
-    pub(crate) data_bindings: DataBindings,
+    pub(crate) gui: Shared<Gui>,
+    pub(crate) data_bindings: Shared<DataBindings>,
 
-    pub(crate) assets: Assets,
-    pub(crate) music: Musics,
+    pub(crate) assets: Shared<Assets>,
+    pub(crate) music: Shared<Musics>,
 
-    pub(crate) coas: Coas,
+    pub(crate) coas: Shared<Coas>,
 
-    pub(crate) history: History,
+    pub(crate) history: Shared<History>,
 
     pub(crate) variables: Variables,
 
@@ -212,28 +235,28 @@ impl Everything {
 
         Ok(Everything {
             parser: ParserMemory::default(),
-            fileset,
-            dds: DdsFiles::default(),
-            shaders: Shaders::default(),
+            fileset: Shared::new(fileset),
+            dds: Shared::default(),
+            shaders: Shared::default(),
             config,
             warned_defines: RwLock::new(TigerHashSet::default()),
-            database: Db::default(),
-            localization: Localization::default(),
-            scripted_lists: ScriptedLists::default(),
-            defines: Defines::default(),
-            events: Events::default(),
-            scripted_modifiers: ScriptedModifiers::default(),
-            on_actions: OnActions::default(),
-            provinces: Vic3Provinces::default(),
-            script_values: ScriptValues::default(),
-            triggers: Triggers::default(),
-            effects: Effects::default(),
-            gui: Gui::default(),
-            data_bindings: DataBindings::default(),
-            assets: Assets::default(),
-            music: Musics::default(),
-            coas: Coas::default(),
-            history: History::default(),
+            database: Shared::default(),
+            localization: Shared::default(),
+            scripted_lists: Shared::default(),
+            defines: Shared::default(),
+            events: Shared::default(),
+            scripted_modifiers: Shared::default(),
+            on_actions: Shared::default(),
+            provinces: Shared::default(),
+            script_values: Shared::default(),
+            triggers: Shared::default(),
+            effects: Shared::default(),
+            gui: Shared::default(),
+            data_bindings: Shared::default(),
+            assets: Shared::default(),
+            music: Shared::default(),
+            coas: Shared::default(),
+            history: Shared::default(),
             variables,
             scope_hints: ScopeHints::default(),
             references: References::default(),
@@ -343,7 +366,8 @@ impl Everything {
         items
     }
 
-    fn load_all_normal_pdx_files(&mut self) {
+    /// Load the items that have an [`ItemLoader`].
+    fn load_all_normal_pdx_files(&self) -> Db {
         // Most loaders only have a few files, so parse the files for all of them in parallel
         // instead of one loader at a time. The items are then added to the database in the
         // same order as before: loader by loader, file by file.
@@ -354,39 +378,149 @@ impl Everything {
             .par_iter()
             .map(|loader| Self::read_pdx_items(fileset, parser, loader))
             .collect();
+        let mut database = Db::default();
         for (loader, items) in loaders.into_iter().zip(loaded) {
             for (key, block) in items {
-                (loader.adder())(&mut self.database, key, block);
+                (loader.adder())(&mut database, key, block);
             }
         }
-        self.database.apply_prefixed();
+        database.apply_prefixed();
+        database
+    }
+
+    /// Return a copy where the file at `fullpath` and the items it can affect are loaded again. The
+    /// rest of the data is shared, and the results of earlier validation are forgotten in both.
+    /// Returns `None` if the file is not one that this is possible for.
+    ///
+    /// Other changed files are only noticed if they have the same kind of items.
+    pub(crate) fn with_changed_file(&self, fullpath: &Path) -> Option<Self> {
+        let entry = self.fileset.find_entry(fullpath)?;
+        let path = entry.path();
+        // These take too long to load
+        let slow = [self.assets.subpath(), self.gui.subpath(), self.localization.subpath()];
+        if !self.fileset.has_valid_indexes() || slow.iter().any(|dir| path.starts_with(dir)) {
+            return None;
+        }
+
+        take_reports();
+        clear_inject_annotations();
+        clear_no_ideology_annotations();
+        let mut new = Self {
+            config: self.config.clone(),
+            parser: self.parser.clone(),
+            warned_defines: RwLock::default(),
+            fileset: self.fileset.clone(),
+            dds: self.dds.clone(),
+            shaders: self.shaders.clone(),
+            database: self.database.clone(),
+            localization: self.localization.clone(),
+            scripted_lists: self.scripted_lists.clone(),
+            defines: self.defines.clone(),
+            events: self.events.clone(),
+            scripted_modifiers: self.scripted_modifiers.clone(),
+            on_actions: self.on_actions.clone(),
+            provinces: self.provinces.clone(),
+            script_values: self.script_values.clone(),
+            triggers: self.triggers.clone(),
+            effects: self.effects.clone(),
+            gui: self.gui.clone(),
+            data_bindings: self.data_bindings.clone(),
+            assets: self.assets.clone(),
+            music: self.music.clone(),
+            coas: self.coas.clone(),
+            history: self.history.clone(),
+            variables: self.variables.without_names(),
+            scope_hints: ScopeHints::default(),
+            references: References::default(),
+            script_blocks: ScriptBlocks::default(),
+        };
+        let is_reloaded = [
+            self.reload_if_in(path, &mut new.scripted_lists),
+            self.reload_if_in(path, &mut new.defines),
+            self.reload_if_in(path, &mut new.events),
+            self.reload_if_in(path, &mut new.scripted_modifiers),
+            self.reload_if_in(path, &mut new.on_actions),
+            self.reload_if_in(path, &mut new.script_values),
+            self.reload_if_in(path, &mut new.triggers),
+            self.reload_if_in(path, &mut new.effects),
+            self.reload_if_in(path, &mut new.data_bindings),
+            self.reload_if_in(path, &mut new.music),
+            self.reload_if_in(path, &mut new.coas),
+            self.reload_if_in(path, &mut new.history),
+            self.reload_database_if_in(entry, &mut new.database),
+        ];
+        if !is_reloaded.contains(&true) {
+            return None;
+        }
+        new.clear_caches();
+        scan_variables!(new);
+        report_unused_inject_annotations();
+        report_unused_no_ideology_annotations();
+        (!is_canceled()).then_some(new)
+    }
+
+    /// Load all files for `handler` again if `path` is one of them. Return whether it was.
+    fn reload_if_in<T: Send, H: FileHandler<T> + Default>(
+        &self,
+        path: &Path,
+        handler: &mut Shared<H>,
+    ) -> bool {
+        let subpath = handler.subpath();
+        if !path.starts_with(&subpath) {
+            return false;
+        }
+        forget_files(self.fileset.get_files_under(&subpath));
+        let mut new = H::default();
+        self.fileset.handle(&mut new, &self.parser);
+        *handler = Shared::new(new);
+        true
+    }
+
+    /// Like [`Self::reload_if_in`], for the items that are in `database`.
+    fn reload_database_if_in(&self, entry: &FileEntry, database: &mut Shared<Db>) -> bool {
+        let loaders: Vec<_> = inventory::iter::<ItemLoader>
+            .into_iter()
+            .map(|loader| (loader, PathBuf::from(loader.itype().path())))
+            .collect();
+        if !loaders.iter().any(|(l, dir)| entry.path().starts_with(dir) && l.reads(entry)) {
+            return false;
+        }
+        for (loader, dir) in &loaders {
+            let files = self.fileset.get_files_under(dir);
+            forget_files(files.iter().filter(|entry| loader.reads(entry)));
+        }
+        let mut new = self.load_all_normal_pdx_files();
+        Self::load_json(&self.fileset, &mut new, Item::TerrainMask, TerrainMask::add_json);
+        new.add_subitems();
+        *database = Shared::new(new);
+        true
     }
 
     pub fn load_all(&mut self) {
-        self.load_all_normal_pdx_files();
+        *self.database = self.load_all_normal_pdx_files();
 
         std::thread::scope(|s| {
             // These take the longest, and the scan for variables below doesn't need them.
-            s.spawn(|| self.fileset.handle(&mut self.localization, &self.parser));
-            s.spawn(|| self.fileset.handle(&mut self.gui, &self.parser));
-            s.spawn(|| self.fileset.handle(&mut self.provinces, &self.parser));
+            s.spawn(|| self.fileset.handle(&mut *self.localization, &self.parser));
+            s.spawn(|| self.fileset.handle(&mut *self.gui, &self.parser));
+            s.spawn(|| self.fileset.handle(&mut *self.provinces, &self.parser));
 
             scope(|s| {
-                s.spawn(|_| self.fileset.handle(&mut self.dds, &self.parser));
-                s.spawn(|_| self.fileset.handle(&mut self.shaders, &self.parser));
-                s.spawn(|_| self.fileset.handle(&mut self.defines, &self.parser));
-                s.spawn(|_| self.fileset.handle(&mut self.triggers, &self.parser));
-                s.spawn(|_| self.fileset.handle(&mut self.effects, &self.parser));
-                s.spawn(|_| self.fileset.handle(&mut self.assets, &self.parser));
-                s.spawn(|_| self.fileset.handle(&mut self.on_actions, &self.parser));
-                s.spawn(|_| self.fileset.handle(&mut self.events, &self.parser));
-                s.spawn(|_| self.fileset.handle(&mut self.history, &self.parser));
-                s.spawn(|_| self.fileset.handle(&mut self.data_bindings, &self.parser));
-                s.spawn(|_| self.fileset.handle(&mut self.coas, &self.parser));
-                s.spawn(|_| self.fileset.handle(&mut self.scripted_lists, &self.parser));
-                s.spawn(|_| self.fileset.handle(&mut self.scripted_modifiers, &self.parser));
-                s.spawn(|_| self.fileset.handle(&mut self.script_values, &self.parser));
-                s.spawn(|_| self.fileset.handle(&mut self.music, &self.parser));
+                s.spawn(|_| self.fileset.handle(&mut *self.dds, &self.parser));
+                s.spawn(|_| self.fileset.handle(&mut *self.shaders, &self.parser));
+                s.spawn(|_| self.fileset.handle(&mut *self.defines, &self.parser));
+                s.spawn(|_| self.fileset.handle(&mut *self.triggers, &self.parser));
+                s.spawn(|_| self.fileset.handle(&mut *self.effects, &self.parser));
+                s.spawn(|_| self.fileset.handle(&mut *self.assets, &self.parser));
+                s.spawn(|_| self.fileset.handle(&mut *self.on_actions, &self.parser));
+                s.spawn(|_| self.fileset.handle(&mut *self.events, &self.parser));
+                s.spawn(|_| self.fileset.handle(&mut *self.history, &self.parser));
+                s.spawn(|_| self.fileset.handle(&mut *self.data_bindings, &self.parser));
+                s.spawn(|_| self.fileset.handle(&mut *self.coas, &self.parser));
+                s.spawn(|_| self.fileset.handle(&mut *self.scripted_lists, &self.parser));
+                s.spawn(|_| self.fileset.handle(&mut *self.scripted_modifiers, &self.parser));
+                s.spawn(|_| self.fileset.handle(&mut *self.script_values, &self.parser));
+                s.spawn(|_| self.fileset.handle(&mut *self.music, &self.parser));
                 s.spawn(|_| {
                     Everything::load_json(
                         &self.fileset,
@@ -401,19 +535,7 @@ impl Everything {
                 return;
             }
             self.database.add_subitems();
-            self.effects.add_macro_effects(&mut self.variables);
-            self.triggers.scan_variables(&mut self.variables);
-            self.effects.scan_variables(&mut self.variables);
-            self.on_actions.scan_variables(&mut self.variables);
-            self.events.scan_variables(&mut self.variables);
-            self.history.scan_variables(&mut self.variables);
-            self.coas.scan_variables(&mut self.variables);
-            self.scripted_lists.scan_variables(&mut self.variables);
-            self.scripted_modifiers.scan_variables(&mut self.variables);
-            self.script_values.scan_variables(&mut self.variables);
-            self.music.scan_variables(&mut self.variables);
-            self.database.scan_variables(&mut self.variables);
-            self.variables.scan_macro_calls(&self.parser.pdxfile);
+            scan_variables!(self);
         });
         if is_canceled() {
             return;
@@ -535,6 +657,11 @@ impl Everything {
     /// This saves time if most of them are still right.
     pub fn set_variable_types(&self, types: VariableTypes) {
         self.variables.set_types(types);
+    }
+
+    /// Is the file at `fullpath` one of the files of the game and mods?
+    pub fn has_file(&self, fullpath: &Path) -> bool {
+        self.fileset.find_index(fullpath).is_some()
     }
 
     /// Validate only the items in the file at `fullpath`, and return the reports as JSON. They include

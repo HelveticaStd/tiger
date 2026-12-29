@@ -1,7 +1,9 @@
 //! This library forms the bulk of `vic3-tiger`, a validator for Victoria 3 mods. The executable is
 //! a small wrapper around the functions in this library that start and perform validation.
 
-pub use crate::cancel::{announce_check, is_canceled, start_check};
+pub use crate::cancel::{
+    allow_canceling, announce_check, is_canceled, postpone_canceling, start_check,
+};
 pub use crate::config_load::validate_config_file;
 pub use crate::everything::Everything;
 pub use crate::filecache::set_keep_parsed_files;
@@ -12,6 +14,7 @@ pub use crate::index::{
     OpenBlock, Script, ScriptBlock, ScriptWord, SymbolInfo,
 };
 pub use crate::item::Item;
+pub use crate::last_check::LastCheck;
 pub use crate::launcher_settings::get_version_from_launcher;
 pub use crate::mod_metadata::ModMetadata;
 pub use crate::report::{
@@ -50,6 +53,7 @@ mod gui;
 mod helpers;
 mod index;
 mod item;
+mod last_check;
 mod launcher_settings;
 mod lowercase;
 mod macros;
@@ -66,6 +70,7 @@ mod scopes;
 mod script_value;
 mod selection;
 mod shaders;
+mod shared;
 mod special_tokens;
 mod syntax;
 mod text;

@@ -11,11 +11,11 @@ use clap::{Parser, error::ErrorKind};
 use serde::{Deserialize, Serialize};
 use tiger_lib::ModMetadata;
 use tiger_lib::{
-    CompletionContext, Completions, Definition, Everything, Highlight, Index, Script, SymbolInfo,
-    VariableTypes, announce_check, check_syntax, disable_ansi_colors, emit_reports,
-    get_version_from_launcher, is_canceled, reset_for_reload, set_keep_parsed_files,
-    set_show_loaded_mods, set_show_vanilla, set_unsaved_files, start_check, suppress_from_json,
-    validate_config_file,
+    CompletionContext, Completions, Definition, Everything, Highlight, Index, LastCheck, Script,
+    SymbolInfo, VariableTypes, allow_canceling, announce_check, check_syntax, disable_ansi_colors,
+    emit_reports, get_version_from_launcher, is_canceled, postpone_canceling, reset_for_reload,
+    set_keep_parsed_files, set_show_loaded_mods, set_show_vanilla, set_unsaved_files, start_check,
+    suppress_from_json, validate_config_file,
 };
 
 use crate::gamedir::{find_game_directory_steam, find_workshop_directory_steam};
@@ -65,6 +65,9 @@ struct Cli {
     /// Keep running, and check the mod each time a request is read from stdin. Used by tiger-lsp.
     #[clap(long, conflicts_with_all = ["vanilla", "consolidate"])]
     serve: bool,
+    /// With --serve, use about a third less memory. This makes previews slower.
+    #[clap(long)]
+    low_memory: bool,
     /// Keep running, and check the syntax of one file each time a request is read from stdin. Used by tiger-lsp.
     #[clap(long, conflicts_with_all = ["vanilla", "consolidate", "serve"])]
     serve_syntax: bool,
@@ -359,6 +362,13 @@ fn write_line(mut response: Vec<u8>) -> Result<()> {
     Ok(())
 }
 
+fn write_preview(reports: &[u8]) -> Result<()> {
+    let mut response = br#"{"preview":"#.to_vec();
+    response.extend(reports);
+    response.push(b'}');
+    write_line(response)
+}
+
 /// Check the mod once for every request, until stdin is closed.
 ///
 /// Each request is a JSON object on one line. The response to it is a JSON object, also on one line.
@@ -367,7 +377,8 @@ fn write_line(mut response: Vec<u8>) -> Result<()> {
 /// response. If a check fails then the process exits with an error.
 ///
 /// If the request has a `first` file, then there can be another response before that one. Its `preview`
-/// field has the reports from checking only that file.
+/// field has the reports from checking only that file. The check is not canceled before that. It's
+/// based on the previous complete check if possible, because that is much faster.
 ///
 /// Some time after each complete check there is an extra response with an `indexed` field. From then
 /// on, a [`Query`] is answered with the results of that check. Queries are answered right away, also
@@ -379,15 +390,45 @@ fn serve(args: &Cli) -> Result<()> {
     let mut variable_types: Option<VariableTypes> = None;
     let index = SharedIndex::default();
     let mut indexer: Option<JoinHandle<()>> = None;
+    let mut last_check: Option<LastCheck> = None;
     for request in read_requests(Arc::clone(&index)) {
         start_check();
-        reset_for_reload();
         let request = request?;
-        set_unsaved_files(request.unsaved);
+        if is_canceled() {
+            write_line(b"null".to_vec())?;
+            continue;
+        }
+        // Without the types from an earlier check, a preview would have wrong reports.
+        let mut first = request.first.filter(|_| variable_types.is_some());
+        if first.is_some() {
+            // Otherwise there would be no previews while the user keeps typing.
+            postpone_canceling();
+        }
+        set_unsaved_files(request.unsaved.clone());
+        if let Some(mut last) = last_check.take() {
+            if let Some(path) = &first
+                && let Some(reports) = last.preview(&request.unsaved, path)
+            {
+                write_preview(&reports)?;
+                first = None;
+                last_check = Some(last);
+                allow_canceling();
+                if is_canceled() {
+                    write_line(b"null".to_vec())?;
+                    continue;
+                }
+            } else {
+                // It's outdated. Dropping it can take a while.
+                spawn(move || drop(last));
+            }
+        }
+        reset_for_reload();
         let mut everything = load(args)?;
         everything.load_config_filtering_rules();
-        // Without the types from an earlier check, a preview would have wrong reports.
-        let first = request.first.filter(|_| variable_types.is_some());
+        let first = first.filter(|path| everything.has_file(path));
+        if first.is_none() {
+            allow_canceling();
+        }
         everything.set_variable_types(variable_types.clone().unwrap_or_default());
         everything.enable_scope_hints();
         everything.enable_references();
@@ -395,11 +436,9 @@ fn serve(args: &Cli) -> Result<()> {
         if let Some(reports) = first.and_then(|path| everything.preview_file(&path))
             && !is_canceled()
         {
-            let mut response = br#"{"preview":"#.to_vec();
-            response.extend(reports);
-            response.push(b'}');
-            write_line(response)?;
+            write_preview(&reports)?;
         }
+        allow_canceling();
         validate(args, &mut everything);
 
         let mut response = Vec::new();
@@ -420,6 +459,12 @@ fn serve(args: &Cli) -> Result<()> {
             // Keep the indexes in order
             if let Some(previous) = indexer.take() {
                 let _ = previous.join();
+            }
+            let everything = Arc::new(everything);
+            if !args.low_memory {
+                let last = LastCheck::new(Arc::clone(&everything), request.unsaved);
+                let old = last_check.replace(last);
+                spawn(move || drop(old));
             }
             let index = Arc::clone(&index);
             indexer = Some(spawn(move || {

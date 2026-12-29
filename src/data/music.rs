@@ -18,7 +18,6 @@ use crate::token::Token;
 use crate::tooltipped::Tooltipped;
 use crate::validate::validate_optional_duration_int;
 use crate::validator::Validator;
-use crate::variables::Variables;
 
 #[derive(Clone, Debug, Default)]
 pub struct Musics {
@@ -35,9 +34,9 @@ impl Musics {
         self.musics.insert(key.text().clone(), Music { key, block });
     }
 
-    pub fn scan_variables(&self, registry: &mut Variables) {
+    pub fn add_script_blocks<'a>(&'a self, blocks: &mut Vec<&'a Block>) {
         for item in self.musics.values() {
-            registry.scan(&item.block);
+            blocks.push(&item.block);
         }
     }
 

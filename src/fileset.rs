@@ -240,6 +240,9 @@ pub struct Fileset {
 
     /// Mod files that replace a vanilla file, mapped to the full path of the vanilla file they replace.
     shadowed_vanilla: TigerHashMap<PathBuf, PathBuf>,
+
+    /// The value of [`PathTable::renumbered`] when the files got their indexes.
+    renumbered: u32,
 }
 
 impl Fileset {
@@ -267,6 +270,7 @@ impl Fileset {
             directories: RwLock::new(TigerHashSet::default()),
             used: RwLock::new(TigerHashSet::default()),
             shadowed_vanilla: TigerHashMap::default(),
+            renumbered: 0,
         }
     }
 
@@ -416,6 +420,7 @@ impl Fileset {
 
         let paths = self.ordered_files.iter().map(|e| (e.kind, e.path(), e.fullpath()));
         let indexes = PathTable::store_all(paths);
+        self.renumbered = PathTable::renumbered();
         for (entry, idx) in self.ordered_files.iter_mut().zip(indexes) {
             // Do this first, so that the token's loc uses the same index.
             entry.idx = Some(idx);
@@ -470,7 +475,16 @@ impl Fileset {
 
     /// Return the path table index of the file, if it was loaded.
     pub fn find_index(&self, fullpath: &Path) -> Option<PathTableIndex> {
-        self.ordered_files.iter().find(|entry| entry.fullpath == fullpath)?.idx
+        self.find_entry(fullpath)?.idx
+    }
+
+    pub fn find_entry(&self, fullpath: &Path) -> Option<&FileEntry> {
+        self.ordered_files.iter().find(|entry| entry.fullpath == fullpath)
+    }
+
+    /// Can the path table indexes of the files still be used?
+    pub fn has_valid_indexes(&self) -> bool {
+        self.renumbered == PathTable::renumbered()
     }
 
     pub fn exists(&self, key: &str) -> bool {

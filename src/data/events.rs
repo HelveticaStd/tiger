@@ -21,7 +21,6 @@ use crate::scopes::Scopes;
 use crate::selection::Selection;
 use crate::text::Text;
 use crate::token::Token;
-use crate::variables::Variables;
 
 #[derive(Debug, Default)]
 #[allow(clippy::struct_field_names)]
@@ -71,15 +70,15 @@ impl Events {
         self.effects.insert(index, Effect::new(key, block, None));
     }
 
-    pub fn scan_variables(&self, registry: &mut Variables) {
+    pub fn add_script_blocks<'a>(&'a self, blocks: &mut Vec<&'a Block>) {
         for item in self.iter_events() {
-            registry.scan(&item.block);
+            blocks.push(&item.block);
         }
         for item in self.triggers.values() {
-            registry.scan(&item.block);
+            blocks.push(&item.block);
         }
         for item in self.effects.values() {
-            registry.scan(&item.block);
+            blocks.push(&item.block);
         }
     }
 
