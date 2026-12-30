@@ -15,6 +15,9 @@ use crate::scopes::Scopes;
 use crate::text::Text;
 use crate::token::{Loc, Token};
 use crate::variables::{VarKind, VarRef};
+use crate::vic3::tables::nullability::{
+    iterator_items_are_owned, link_can_be_null, link_implied_by_iterator,
+};
 
 /// When reporting an unknown scope, list alternative scope names if there are not more than this.
 const MAX_SCOPE_NAME_LIST: usize = 6;
@@ -254,6 +257,9 @@ pub struct ScopeContext {
     /// Which object was saved in a `named` entry, for the entries where that is known.
     named_places: BTreeMap<usize, Place>,
 
+    /// The places that are known to be the `owner` of another place.
+    owners: BTreeMap<Place, Place>,
+
     /// root is always a `ScopeEntry::Scope`
     root: ScopeEntry,
 
@@ -345,6 +351,12 @@ pub struct ScopeContext {
     /// emit any reports.
     no_warn: bool,
 
+    /// The first link in the scope chain being evaluated that may lead nowhere.
+    null_link: Option<Token>,
+
+    /// Does this script run in a situation that hides which links were already checked?
+    unknown_guards: bool,
+
     /// A token indicating where this context was created and its named scopes were initialized.
     source: Token,
 
@@ -429,6 +441,7 @@ pub enum Reason {
 pub struct StashedBuilder {
     this: ScopeEntry,
     place: Place,
+    null_link: Option<Token>,
 }
 
 /// The essential characteristics of a `ScopeContext` for the purpose of deciding whether an event
@@ -445,6 +458,9 @@ pub struct Signature {
     scope_list_names: Vec<(Text, Scopes)>,
     local_names: Vec<(Text, Scopes)>,
     local_list_names: Vec<(Text, Scopes)>,
+    /// The links that the caller checked, and whether there may be others
+    links: Vec<String>,
+    unknown_guards: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -496,6 +512,7 @@ impl ScopeContext {
             places: vec![Place::Root],
             unique_places: 0,
             named_places: BTreeMap::default(),
+            owners: BTreeMap::default(),
             root: ScopeEntry::Scope(root, Reason::Builtin(token.clone())),
             known: KnownNames::default(),
             scope_list_names: TigerHashMap::default(),
@@ -519,6 +536,8 @@ impl ScopeContext {
             scripted_body: false,
             scripted_body_call: None,
             no_warn: false,
+            null_link: None,
+            unknown_guards: false,
             source: token,
             traceback: Vec::new(),
         }
@@ -536,6 +555,7 @@ impl ScopeContext {
             places: vec![Place::Caller],
             unique_places: 0,
             named_places: BTreeMap::default(),
+            owners: BTreeMap::default(),
             root: ScopeEntry::Scope(Scopes::all(), Reason::Token(token.clone())),
             known: KnownNames::default(),
             scope_list_names: TigerHashMap::default(),
@@ -556,6 +576,8 @@ impl ScopeContext {
             is_unrooted: true,
             prev_levels: 0,
             strict_scopes: true,
+            null_link: None,
+            unknown_guards: false,
             scripted_body: false,
             scripted_body_call: None,
             no_warn: false,
@@ -606,6 +628,7 @@ impl ScopeContext {
     /// the current one.
     fn root_for(&self, trace: ActionOrEvent, data: &Everything) -> Self {
         let mut new_sc = self.clone();
+        new_sc.rebase_places();
         new_sc.unlink_root();
         let (scopes, reason) = new_sc.scopes_reason(data);
         new_sc.root = ScopeEntry::Scope(scopes, reason.clone());
@@ -622,9 +645,26 @@ impl ScopeContext {
                 *named = self.root.clone();
             }
         }
-        // These may refer to the old `root` too
-        self.named_places.clear();
-        self.known.links.clear();
+    }
+
+    /// Prepare the places for `this` becoming the new `root`.
+    fn rebase_places(&mut self) {
+        let this = self.this_place();
+        let old_root = self.unique_place();
+        for place in self.named_places.values_mut() {
+            *place = place.rebase(&this, &old_root);
+        }
+        if let Place::Named(idx) = this {
+            self.named_places.insert(idx, Place::Root);
+        }
+        let owners = std::mem::take(&mut self.owners);
+        self.owners = owners
+            .into_iter()
+            .map(|(place, owner)| (place.rebase(&this, &old_root), owner.rebase(&this, &old_root)))
+            .collect();
+        let links = std::mem::take(&mut self.known.links);
+        self.known.links =
+            links.into_iter().map(|(place, idx)| (place.rebase(&this, &old_root), idx)).collect();
     }
 
     /// Go back to a single scope level that is the same as `root`, outside of any script.
@@ -688,6 +728,11 @@ impl ScopeContext {
             }
             let mut sc = self.clone();
             sc.unlink_root();
+            // It's not known how the places in the scripted effect relate to ours
+            sc.named_places.clear();
+            sc.owners.clear();
+            sc.known.links.clear();
+            sc.unknown_guards = true;
             sc.wipe_temporaries();
             sc.root = other_sc.root.clone();
             sc.reset_levels();
@@ -1056,7 +1101,7 @@ impl ScopeContext {
                 .retain(|_, (idx, _)| *idx < checkpoint || !checked.contains(idx));
         }
         self.known.absent.retain(|_, idx| *idx < checkpoint);
-        self.known.links.retain(|_, idx| *idx < checkpoint);
+        self.known.links.retain(|_, idx| *idx < checkpoint || !self.checked.contains(idx));
     }
 
     /// Take over what is known from the scripted trigger with scope context `other`.
@@ -1115,7 +1160,7 @@ impl ScopeContext {
             Place::Link(link) => {
                 let (base, name) = &**link;
                 let base = self.adopt_place(other, base, findings, ours)?;
-                Some(Place::link(base, name))
+                Some(self.follow_link(base, name))
             }
             Place::Named(oidx) => {
                 let mut names = findings.exists.iter().chain(&other.inputs);
@@ -1261,6 +1306,37 @@ impl ScopeContext {
         }
     }
 
+    /// Like [`Self::exists_place()`], for the chain of `links` from `base`.
+    pub fn exists_links(&mut self, base: Place, links: &'static str, token: &Token) {
+        let place = links.split('.').fold(base, |base, name| self.follow_link(base, &name.into()));
+        self.exists_place(&place, token);
+    }
+
+    /// Declare that the script being validated next runs in a situation where some links may have
+    /// been checked already, but it's not known which ones.
+    pub fn set_unknown_guards(&mut self) {
+        self.unknown_guards = true;
+    }
+
+    /// Declare that the link `name` from `this` leads somewhere from here on, because the script or
+    /// the game engine made it so. `token` is the reason.
+    pub fn set_link(&mut self, name: &'static str, token: &Token) {
+        let place = Place::link(self.this_place(), &name.into());
+        let entry = ScopeEntry::Scope(Scopes::all(), Reason::Token(token.clone()));
+        let idx = self.add_entry(entry);
+        self.known.links.insert(place, idx);
+    }
+
+    /// This is called when the game logs an error if the scope chain being evaluated leads nowhere.
+    /// Warn if that can happen.
+    pub fn warn_null_link(&mut self) {
+        if let Some(token) = self.null_link.take() {
+            let msg = format!("`{token}` might not exist here");
+            let info = "the game logs an error if it doesn't. Check it with `exists = ` first, or use `?=` instead of `=`";
+            warn(ErrorKey::NullScope).msg(msg).info(info).loc(token).push();
+        }
+    }
+
     /// Return the index of the `named` entry for the fact that the link to `place` exists, or make
     /// one with `token` as the reason.
     #[doc(hidden)]
@@ -1268,7 +1344,10 @@ impl ScopeContext {
         if let Some(&idx) = self.known.links.get(place) {
             idx
         } else {
-            self.add_entry(ScopeEntry::Scope(Scopes::all(), Reason::Token(token.clone())))
+            let entry = ScopeEntry::Scope(Scopes::all(), Reason::Token(token.clone()));
+            let idx = self.add_entry(entry);
+            self.checked.insert(idx);
+            idx
         }
     }
 
@@ -1495,12 +1574,25 @@ impl ScopeContext {
 
     /// Open a new scope level of `scopes` scope type. Record `token` as the reason for this type.
     ///
-    /// This is mostly used by iterators.
     /// `prev` will refer to the previous scope level.
     pub fn open_scope(&mut self, scopes: Scopes, token: Token) {
         self.scope_stack.push(ScopeEntry::Scope(scopes, Reason::Token(token)));
         let place = self.unique_place();
         self.places.push(place);
+    }
+
+    /// Open a new scope level for the items of the iterator `token`, which are of type `scopes`.
+    pub fn open_iterator(&mut self, scopes: Scopes, token: &Token, data: &Everything) {
+        let is_owned =
+            iterator_items_are_owned(token.as_str()) && self.scopes(data) == Scopes::Country;
+        let parent = self.this_place();
+        self.open_scope(scopes, token.clone());
+        if is_owned {
+            self.owners.insert(self.this_place(), parent);
+        }
+        if let Some(link) = link_implied_by_iterator(token.as_str()) {
+            self.exists_links(self.this_place(), link, token);
+        }
     }
 
     /// Open a new, temporary scope level. Initially it will have its `this` the same as the
@@ -1513,12 +1605,14 @@ impl ScopeContext {
         self.places.push(self.this_place());
         self.scope_stack.push(ScopeEntry::Backref(THIS));
         self.is_builder = true;
+        self.null_link = None;
     }
 
     pub fn stash_builder(&mut self) -> StashedBuilder {
         let stash = StashedBuilder {
             this: self.scope_stack.pop().unwrap(),
             place: self.places.pop().unwrap(),
+            null_link: self.null_link.take(),
         };
         self.is_builder = false;
         stash
@@ -1527,6 +1621,7 @@ impl ScopeContext {
     pub fn unstash_builder(&mut self, stash: StashedBuilder) {
         self.scope_stack.push(stash.this);
         self.places.push(stash.place);
+        self.null_link = stash.null_link;
         self.is_builder = true;
     }
 
@@ -1582,7 +1677,45 @@ impl ScopeContext {
             scope_list_names: process_scope_names(self, &self.scope_list_names, data),
             local_names: process_scope_names(self, &self.known.present(NameKind::Local), data),
             local_list_names: process_local_names(self, &self.local_list_names, data),
+            links: self.describe_links(),
+            unknown_guards: self.unknown_guards,
         }
+    }
+
+    /// Return the links that are known to exist, in a form that can be compared to those of other
+    /// scope contexts. Links that can't be reached from `root` or from a name are left out.
+    fn describe_links(&self) -> Vec<String> {
+        fn describe(place: &Place, names: &BTreeMap<Place, String>) -> Option<String> {
+            match place {
+                Place::Root => Some("root".to_owned()),
+                Place::Global => Some(String::new()),
+                Place::Link(link) if !names.contains_key(place) => {
+                    Some(format!("{}.{}", describe(&link.0, names)?, link.1))
+                }
+                _ => names.get(place).cloned(),
+            }
+        }
+
+        if self.known.links.is_empty() {
+            return Vec::new();
+        }
+        let mut names: BTreeMap<Place, String> = BTreeMap::new();
+        for kind in [NameKind::Scope, NameKind::Local] {
+            for (name, &(idx, _)) in self.known.get(kind) {
+                let name = report_name(kind, name);
+                let entry = names.entry(self.named_place(idx)).or_insert_with(|| name.clone());
+                if name < *entry {
+                    *entry = name;
+                }
+            }
+        }
+        if let Some(owner) = self.owners.get(&Place::Root) {
+            names.entry(owner.clone()).or_insert_with(|| "root.owner".to_owned());
+        }
+        let mut links: Vec<_> =
+            self.known.links.keys().filter_map(|place| describe(place, &names)).collect();
+        links.sort_unstable();
+        links
     }
 
     /// Replace the `this` in a temporary scope level with the given `scopes` type and record
@@ -1603,8 +1736,24 @@ impl ScopeContext {
         outscopes: Scopes,
         name: &Text,
         token: &Token,
+        data: &Everything,
     ) {
-        let place = self.link_place(inscopes == Scopes::None, name);
+        // The owner of a country is the country itself
+        let is_same = name.eq_ignore_ascii_case("owner") && self.scopes(data) == Scopes::Country;
+        let place = if is_same {
+            self.this_place()
+        } else {
+            self.link_place(inscopes == Scopes::None, name)
+        };
+        if self.strict_scopes
+            && !self.no_warn
+            && !self.unknown_guards
+            && self.null_link.is_none()
+            && link_can_be_null(self.scopes(data), name.as_str())
+            && !self.known.links.contains_key(&place)
+        {
+            self.null_link = Some(token.clone());
+        }
         self.replace_entry(ScopeEntry::Scope(outscopes, Reason::Token(token.clone())), place);
     }
 
@@ -1624,6 +1773,17 @@ impl ScopeContext {
     #[doc(hidden)]
     fn link_place(&self, is_global: bool, name: &Text) -> Place {
         let base = if is_global { Place::Global } else { self.this_place() };
+        self.follow_link(base, name)
+    }
+
+    /// Return which object the link `name` leads to from `base`.
+    #[doc(hidden)]
+    fn follow_link(&self, base: Place, name: &Text) -> Place {
+        if name.eq_ignore_ascii_case("owner")
+            && let Some(owner) = self.owners.get(&base)
+        {
+            return owner.clone();
+        }
         Place::link(base, name)
     }
 
@@ -2868,10 +3028,106 @@ mod tests {
     }
 
     #[test]
-    fn comparison_proves_link_only_with_question_mark() {
+    fn comparison_proves_link_if_true() {
         assert!(proves("overlord ?= root", "overlord"));
-        assert!(!proves("overlord = root", "overlord"));
+        assert!(proves("overlord = root", "overlord"));
+        assert!(proves("overlord.gdp > 5", "overlord"));
+        assert!(!proves("overlord != root", "overlord"));
         assert!(!proves("NOT = { overlord ?= root }", "overlord"));
+    }
+
+    /// Would using `chain` be reported after a check that `script` is true?
+    fn warns(script: &'static str, chain: &str) -> bool {
+        let data = no_data();
+        let mut sc = ScopeContext::new(Scopes::Country, token("root"));
+        assume(&mut sc, script, &data);
+        may_be_null(&mut sc, chain, &data)
+    }
+
+    fn may_be_null(sc: &mut ScopeContext, chain: &str, data: &Everything) -> bool {
+        sc.open_builder();
+        assert!(validate_scope_chain(&token(chain), data, sc, false));
+        let result = sc.null_link.take().is_some();
+        sc.close();
+        result
+    }
+
+    #[test]
+    fn unchecked_nullable_link_is_reported() {
+        assert!(warns("always = yes", "power_bloc"));
+        assert!(warns("always = yes", "capital.owner.heir"));
+        assert!(!warns("always = yes", "capital"));
+        assert!(!warns("exists = power_bloc", "power_bloc"));
+        assert!(!warns("exists = power_bloc", "root.power_bloc.power_bloc_leader"));
+    }
+
+    #[test]
+    fn triggers_and_iterators_imply_links() {
+        assert!(!warns("is_in_power_bloc = yes", "power_bloc"));
+        assert!(!warns("NOT = { is_in_power_bloc = no }", "power_bloc"));
+        assert!(warns("is_in_power_bloc = no", "power_bloc"));
+        assert!(warns("NOT = { is_in_power_bloc = yes }", "power_bloc"));
+        let data = no_data();
+        let mut sc = ScopeContext::new(Scopes::PowerBloc, token("root"));
+        sc.open_iterator(Scopes::Country, &token("every_power_bloc_member"), &data);
+        assert!(!may_be_null(&mut sc, "power_bloc", &data));
+        assert!(may_be_null(&mut sc, "heir", &data));
+        sc.close();
+    }
+
+    #[test]
+    fn owner_can_be_the_country_itself() {
+        assert!(!warns("enacting_any_law = yes", "owner.currently_enacting_law"));
+        assert!(!warns("any_scope_character = { is_heir_of_own_country = yes }", "heir"));
+        assert!(warns(
+            "any_country = { any_scope_character = { is_heir_of_own_country = yes } }",
+            "heir"
+        ));
+        assert!(warns("capital = { owner = { exists = heir } }", "heir"));
+    }
+
+    #[test]
+    fn checks_on_owner_apply_in_fired_script() {
+        let data = no_data();
+        let mut sc = ScopeContext::new(Scopes::Country, token("root"));
+        sc.open_iterator(Scopes::Character, &token("every_scope_character"), &data);
+        assume(&mut sc, "owner = { exists = heir }", &data);
+        let mut fired = sc.root_for(ActionOrEvent::new_event(token("ev.1")), &data);
+        sc.close();
+        assert!(!may_be_null(&mut fired, "owner.heir", &data));
+        assert!(may_be_null(&mut fired, "owner.power_bloc", &data));
+        assert_eq!(fired.describe_links(), ["root.owner.heir"]);
+    }
+
+    #[test]
+    fn link_that_was_set_outlasts_checks() {
+        let data = no_data();
+        let mut sc = ScopeContext::new(Scopes::Country, token("root"));
+        let checkpoint = sc.checkpoint();
+        assume(&mut sc, "exists = heir", &data);
+        sc.set_link("power_bloc", &token("create_power_bloc"));
+        sc.forget_checks(checkpoint);
+        assert!(may_be_null(&mut sc, "heir", &data));
+        assert!(!may_be_null(&mut sc, "power_bloc", &data));
+    }
+
+    #[test]
+    fn checks_apply_in_fired_script() {
+        let data = no_data();
+        let mut sc = ScopeContext::new(Scopes::Country, token("root"));
+        sc.save_current_scope(&token("x"), Temporary::No);
+        assume(&mut sc, "exists = heir", &data);
+        sc.open_scope(Scopes::Country, token("other"));
+        sc.save_current_scope(&token("y"), Temporary::No);
+        assume(&mut sc, "exists = power_bloc", &data);
+        let mut fired = sc.root_for(ActionOrEvent::new_event(token("ev.1")), &data);
+        sc.close();
+        assert!(!may_be_null(&mut fired, "power_bloc", &data));
+        assert!(!may_be_null(&mut fired, "scope:y.power_bloc", &data));
+        assert!(!may_be_null(&mut fired, "scope:x.heir", &data));
+        assert!(may_be_null(&mut fired, "heir", &data));
+        assert!(may_be_null(&mut fired, "scope:x.power_bloc", &data));
+        assert_eq!(fired.describe_links(), ["root.power_bloc", "scope:x.heir"]);
     }
 
     #[test]

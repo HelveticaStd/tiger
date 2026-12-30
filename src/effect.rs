@@ -377,7 +377,7 @@ pub fn validate_effect_field(
         sc.expect(inscopes, &Reason::Token(key.clone()), data);
         if let Some(b) = bv.expect_block() {
             precheck_iterator_fields(ltype, it_name.as_str(), b, data, sc);
-            sc.open_scope(outscope, key.clone());
+            sc.open_iterator(outscope, key, data);
             // `random_` iterators execute their block at most once
             let is_loop = ltype != ListType::Random;
             if is_loop {
@@ -411,7 +411,13 @@ pub fn validate_effect_field(
 
     // Check if it's a target = { target_scope } block.
     sc.open_builder();
-    if validate_scope_chain(key, data, sc, matches!(cmp, Comparator::Equals(Question))) {
+    let is_question = matches!(cmp, Comparator::Equals(Question));
+    if validate_scope_chain(key, data, sc, is_question) {
+        if !is_question {
+            sc.warn_null_link();
+            // Don't report it again inside the block
+            sc.exists_place(&sc.this_place(), key);
+        }
         sc.finalize_builder();
         if let Some(block) = bv.expect_block() {
             validate_type_scope_block(key, block);

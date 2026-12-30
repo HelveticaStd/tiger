@@ -238,7 +238,7 @@ fn validate_inner(
                     sc.expect(inscopes, &Reason::Token(token.clone()), data);
                     if let Some(block) = bv.expect_block() {
                         precheck_iterator_fields(ltype, it_name.as_str(), block, data, sc);
-                        sc.open_scope(outscope, token.clone());
+                        sc.open_iterator(outscope, token, data);
                         // `random_` iterators evaluate their block at most once
                         let is_loop = ltype != ListType::Random;
                         if is_loop {
@@ -263,6 +263,7 @@ fn validate_inner(
                 && let Some(block) = bv.expect_block()
             {
                 validate_type_scope_block(token, block);
+                sc.exists_place(&sc.this_place(), token);
                 sc.finalize_builder();
                 let vd = Validator::new(block, data);
                 made_changes |= validate_inner(vd, block, data, sc, have_value, check_desc, nested);

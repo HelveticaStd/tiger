@@ -38,4 +38,18 @@ impl Place {
         })
         .filter(|place| matches!(place, Place::Link(_)))
     }
+
+    /// Return what this place is called in a script that is fired with `this` as its `root`.
+    /// `old_root` is what the current `root` is called there, if that is something else.
+    #[must_use]
+    pub fn rebase(&self, this: &Place, old_root: &Place) -> Self {
+        if self == this {
+            return Place::Root;
+        }
+        match self {
+            Place::Root | Place::Caller => old_root.clone(),
+            Place::Link(link) => Place::link(link.0.rebase(this, old_root), &link.1),
+            _ => self.clone(),
+        }
+    }
 }

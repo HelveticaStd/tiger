@@ -23,6 +23,23 @@ impl PoliticalMovement {
     }
 }
 
+/// Return the links that lead somewhere for every movement of type `key`. The category of the type
+/// decides whether its movements always have a culture or religion.
+pub fn movement_identity_links(key: &str, data: &Everything) -> Vec<&'static str> {
+    let category = data
+        .get_key_block(Item::PoliticalMovement, key)
+        .and_then(|(_, block)| block.get_field_value("category"))
+        .and_then(|token| data.get_key_block(Item::PoliticalMovementCategory, token.as_str()));
+    let Some((_, category)) = category else {
+        return Vec::new();
+    };
+    [("cultural_identity", "culture"), ("religious_identity", "religion")]
+        .into_iter()
+        .filter(|(field, _)| category.field_value_is(field, "yes"))
+        .map(|(_, link)| link)
+        .collect()
+}
+
 impl DbKind for PoliticalMovement {
     fn validate(&self, key: &Token, block: &Block, data: &Everything) {
         maybe_warn_modifiable_capitalization(key);
@@ -33,13 +50,21 @@ impl DbKind for PoliticalMovement {
         let loca = format!("{key}_name");
         data.verify_exists_implied(Item::Localization, &loca, key);
 
+        let identity_links = movement_identity_links(key.as_str(), data);
+        let movement_sc = |key: &Token| {
+            let mut sc = ScopeContext::new(Scopes::PoliticalMovement, key);
+            for &link in &identity_links {
+                sc.set_link(link, key);
+            }
+            sc
+        };
         vd.field_item("category", Item::PoliticalMovementCategory);
         vd.field_item("ideology", Item::Ideology);
         vd.field_list_items("character_ideologies", Item::Ideology);
 
         vd.field_trigger_rooted("creation_trigger", Tooltipped::No, Scopes::Country);
         vd.field_script_value_rooted("creation_weight", Scopes::Country);
-        vd.field_effect_rooted("on_created", Tooltipped::No, Scopes::PoliticalMovement);
+        vd.field_effect_builder("on_created", Tooltipped::No, movement_sc);
 
         vd.field_trigger_builder("culture_selection_trigger", Tooltipped::No, |key| {
             let mut sc = ScopeContext::new(Scopes::Culture, key);
@@ -101,12 +126,12 @@ impl DbKind for PoliticalMovement {
             vd.field_validated_block(field, |block, data| {
                 let mut vd = Validator::new(block, data);
                 vd.field_trigger_builder("possible", Tooltipped::No, |key| {
-                    let mut sc = ScopeContext::new(Scopes::PoliticalMovement, key);
+                    let mut sc = movement_sc(key);
                     sc.define_name("clout", Scopes::Value, key);
                     sc
                 });
                 vd.field_script_value_builder("weight", |key| {
-                    let mut sc = ScopeContext::new(Scopes::PoliticalMovement, key);
+                    let mut sc = movement_sc(key);
                     sc.define_name("clout", Scopes::Value, key);
                     sc
                 });
@@ -115,12 +140,8 @@ impl DbKind for PoliticalMovement {
                     vd.unknown_block_fields(|key, block| {
                         data.verify_exists(Item::Country, key);
                         let mut vd = Validator::new(block, data);
-                        vd.field_trigger_rooted(
-                            "trigger",
-                            Tooltipped::No,
-                            Scopes::PoliticalMovement,
-                        );
-                        vd.field_script_value_rooted("weight", Scopes::PoliticalMovement);
+                        vd.field_trigger_builder("trigger", Tooltipped::No, movement_sc);
+                        vd.field_script_value_builder("weight", movement_sc);
                     });
                 });
                 vd.field_trigger_builder("interest_group_can_join", Tooltipped::No, |key| {
@@ -140,20 +161,17 @@ impl DbKind for PoliticalMovement {
                     vd.ban_field("can_secede_during_revolution", || "secession");
                 }
                 vd.field_validated_key("target_fraction_of_states", |key, bv, data| {
-                    let mut sc = ScopeContext::new(Scopes::PoliticalMovement, key);
+                    let mut sc = movement_sc(key);
                     sc.define_name("clout", Scopes::Value, key);
                     validate_script_value(bv, data, &mut sc);
                 });
             });
         }
 
-        vd.field_script_value_rooted(
-            "law_enactment_radicalism_multiplier",
-            Scopes::PoliticalMovement,
-        );
-        vd.field_script_value_rooted("active_law_radicalism_multiplier", Scopes::PoliticalMovement);
+        vd.field_script_value_builder("law_enactment_radicalism_multiplier", movement_sc);
+        vd.field_script_value_builder("active_law_radicalism_multiplier", movement_sc);
         vd.field_validated_key("additional_radicalism_factors", |key, bv, data| {
-            let mut sc = ScopeContext::new(Scopes::PoliticalMovement, key);
+            let mut sc = movement_sc(key);
             sc.define_name("culture", Scopes::Culture, key);
             sc.define_name("religion", Scopes::Religion, key);
             validate_script_value(bv, data, &mut sc);

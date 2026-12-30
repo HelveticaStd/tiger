@@ -33,6 +33,7 @@ use crate::validate::{
 };
 use crate::validator::Validator;
 use crate::variables::{VarKind, VarRef};
+use crate::vic3::tables::nullability::links_implied_by_trigger;
 use crate::vic3::tables::renames::{RENAMED_TRIGGERS, rename};
 
 /// Look up a trigger token that evaluates to a trigger value.
@@ -371,7 +372,7 @@ fn validate_trigger_field(
         let mut side_effects = false;
         if let Some(block) = bv.expect_block() {
             precheck_iterator_fields(ltype, it_name.as_str(), block, data, sc);
-            sc.open_scope(outscope, key.clone());
+            sc.open_iterator(outscope, key, data);
             sc.enter_loop();
             let mut vd = Validator::new(block, data);
             vd.set_max_severity(max_sev);
@@ -532,7 +533,7 @@ pub fn validate_trigger_key_bv(
                     sc.replace(Scopes::Value, part.clone());
                 } else if let Some((inscopes, outscope)) = scope_to_scope(part, sc.scopes(data)) {
                     validate_inscopes(part_flags, part, inscopes, sc, data);
-                    sc.replace_link(inscopes, outscope, part.text(), part);
+                    sc.replace_link(inscopes, outscope, part.text(), part, data);
                 } else if let Some((inscopes, trigger)) = scope_trigger(part, data) {
                     if !part_flags.contains(PartFlags::Last) {
                         let msg = format!("`{part}` should be the last part");
@@ -549,6 +550,10 @@ pub fn validate_trigger_key_bv(
                         return side_effects;
                     }
                     validate_inscopes(part_flags, part, inscopes, sc, data);
+                    let place = sc.this_place();
+                    if !matches!(cmp, Comparator::Equals(Question)) {
+                        sc.warn_null_link();
+                    }
                     sc.close();
                     side_effects |= match_trigger_bv(
                         &trigger,
@@ -561,6 +566,24 @@ pub fn validate_trigger_key_bv(
                         negated,
                         max_sev,
                     );
+                    let implied = links_implied_by_trigger(part, bv, data);
+                    if !implied.is_empty() {
+                        let is_no = bv.get_value().is_some_and(|token| token.lowercase_is("no"));
+                        if is_no {
+                            let check = sc.take_check().negate();
+                            sc.set_check(check);
+                        }
+                        for links in implied {
+                            sc.exists_links(place.clone(), links, part);
+                        }
+                        if is_no {
+                            let check = sc.take_check().negate();
+                            sc.set_check(check);
+                        }
+                    }
+                    if !matches!(cmp, Comparator::NotEquals) {
+                        sc.exists_place(&place, key);
+                    }
                     return side_effects;
                 } else if scope_effect(part, data).is_some() {
                     let msg = format!("`{part}` is an effect, and can't be used in a trigger");
@@ -594,7 +617,10 @@ pub fn validate_trigger_rhs(
     max_sev: Severity,
 ) -> bool {
     let mut side_effects = false;
-
+    let place = sc.this_place();
+    if !matches!(cmp, Comparator::Equals(Question)) {
+        sc.warn_null_link();
+    }
     if !matches!(cmp, Comparator::Equals(Single | Question)) {
         // At this point we don't know whether to expect a script value or a target at the
         // right-hand side. Check for target first; a target can be a script value so that
@@ -617,6 +643,9 @@ pub fn validate_trigger_rhs(
             warn(ErrorKey::Validation).msg(msg).loc(key).push();
             sc.close();
         }
+        if !matches!(cmp, Comparator::NotEquals) {
+            sc.exists_place(&place, key);
+        }
         return side_effects;
     }
 
@@ -624,18 +653,18 @@ pub fn validate_trigger_rhs(
         BV::Value(t) => {
             let scopes = sc.scopes(data);
             let narrow = !sc.is_this_from_variable();
-            let place = sc.this_place();
             sc.close();
-            validate_target_internal(t, data, sc, scopes, narrow);
-            if matches!(cmp, Comparator::Equals(Question)) {
-                sc.exists_place(&place, key);
+            let target = validate_target_internal(t, data, sc, scopes, narrow);
+            // It's also true if both sides don't exist, but that is never intended
+            sc.exists_place(&place, key);
+            if let Some(place) = target.place {
+                sc.exists_place(&place, t);
             }
         }
         BV::Block(b) => {
             validate_type_scope_block(key, b);
             sc.finalize_builder();
             let key_check = sc.take_check();
-            let place = sc.this_place();
             sc.exists_place(&place, key);
             let mut vd = Validator::new(b, data);
             vd.set_max_severity(max_sev);
@@ -1396,7 +1425,7 @@ fn validate_target_internal(
                     sc.replace(Scopes::Value, part.clone());
                 } else if let Some((inscopes, outscope)) = scope_to_scope(part, sc.scopes(data)) {
                     validate_inscopes(part_flags, part, inscopes, sc, data);
-                    sc.replace_link(inscopes, outscope, part.text(), part);
+                    sc.replace_link(inscopes, outscope, part.text(), part, data);
                 } else if let Some(inscopes) = trigger_comparevalue(part, data) {
                     if !part_flags.contains(PartFlags::Last) {
                         let msg = format!("`{part}` should be the last part");
@@ -1730,7 +1759,7 @@ pub fn validate_argument_scope(
         data.verify_variable_read(VarKind::Variable, arg, var.owner);
         sc.replace_variable(var, part);
     } else if matches!(validation, ArgumentValue::Item(_)) {
-        sc.replace_link(inscopes, outscopes, &format!("{func}:{arg}").into(), part);
+        sc.replace_link(inscopes, outscopes, &format!("{func}:{arg}").into(), part, data);
     } else {
         sc.replace(outscopes, part.clone());
     }

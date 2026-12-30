@@ -117,6 +117,8 @@ impl DbKind for PowerBlocIdentity {
         vd.field_script_value_rooted("mandate_progress", Scopes::PowerBloc);
         vd.field_script_value_builder("cohesion", sc_cohesion);
 
+        // These are for a country that is in a power bloc with this identity
+        sc.set_link("power_bloc", key);
         // undocumented
         vd.field_trigger("can_leave", Tooltipped::Yes, &mut sc);
         vd.field_effect("on_created", Tooltipped::Yes, &mut sc);

@@ -311,6 +311,9 @@ fn validate_pact(block: &Block, data: &Everything, sc: &mut ScopeContext) {
 
 fn validate_ai(block: &Block, data: &Everything, sc: &mut ScopeContext) {
     let mut vd = Validator::new(block, data);
+    // Here `root` is the country that the AI decides for, which may be either side of the action.
+    // So the triggers of the action don't show which of the two countries they are about.
+    sc.set_unknown_guards();
 
     vd.field_script_value_rooted("evaluation_chance", Scopes::Country);
 

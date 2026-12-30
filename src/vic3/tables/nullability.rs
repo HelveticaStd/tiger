@@ -1,0 +1,141 @@
+//! Which scope links can lead nowhere, and which script guarantees that they don't.
+
+use std::sync::LazyLock;
+
+use crate::block::BV;
+use crate::everything::Everything;
+use crate::helpers::TigerHashMap;
+use crate::scopes::Scopes;
+use crate::token::Token;
+use crate::vic3::data::movements::movement_identity_links;
+
+/// Return true iff the link `name` can lead nowhere on every one of the scope types in `from`.
+pub fn link_can_be_null(from: Scopes, name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    !from.is_empty() && NULLABLE_MAP.get(&*name).is_some_and(|scopes| scopes.contains(from))
+}
+
+/// Return the links that must lead somewhere if the trigger `name` with argument `bv` is true.
+/// They can be chains of links.
+pub fn links_implied_by_trigger(name: &Token, bv: &BV, data: &Everything) -> Vec<&'static str> {
+    if name.lowercase_is("is_political_movement_type") {
+        return bv.get_value().map_or_else(Vec::new, |t| movement_identity_links(t.as_str(), data));
+    }
+    TRIGGERS
+        .iter()
+        .filter(|(trigger, _)| name.lowercase_is(trigger))
+        .map(|&(_, link)| link)
+        .collect()
+}
+
+/// Return the link that leads somewhere for all the items of the iterator `name`, which includes
+/// its `every_` or other prefix.
+pub fn link_implied_by_iterator(name: &str) -> Option<&'static str> {
+    let (_, name) = name.split_once('_')?;
+    ITERATORS
+        .iter()
+        .find(|(iterator, _)| name.eq_ignore_ascii_case(iterator))
+        .map(|&(_, link)| link)
+}
+
+/// Return the link that leads somewhere from `root` when the game fires the `on_action` `name`.
+pub fn link_implied_by_on_action(name: &str) -> Option<&'static str> {
+    ON_ACTIONS.iter().find(|(action, _)| name == *action).map(|&(_, link)| link)
+}
+
+/// Return true iff all the items of the iterator `name` have the country that it is used on as
+/// their `owner`. The `name` includes its `every_` or other prefix.
+pub fn iterator_items_are_owned(name: &str) -> bool {
+    name.split_once('_').is_some_and(|(_, name)| {
+        OWNED_ITERATORS.iter().any(|iterator| name.eq_ignore_ascii_case(iterator))
+    })
+}
+
+static NULLABLE_MAP: LazyLock<TigerHashMap<&'static str, Scopes>> =
+    LazyLock::new(|| NULLABLE.iter().map(|&(scopes, name)| (name, scopes)).collect());
+
+/// LAST UPDATED VIC3 VERSION 1.15.3
+/// Links that led nowhere for some objects in `update-scripts/nullability_scan.py`.
+///
+/// Not listed, because it depends on where the object came from:
+/// * `owner` and `interest_group` of characters. They are set except for some special characters.
+/// * the inputs and countries of treaty articles. They depend on the type of article.
+/// * `imposed_law` and `imposer_of_law`. It's not known which script only runs while a law is imposed.
+const NULLABLE: &[(Scopes, &str)] = &[
+    (Scopes::Treaty, "amended_treaty"),
+    (Scopes::PoliticalMovement, "civil_war"),
+    (Scopes::Country, "civil_war_origin_country"),
+    (Scopes::MilitaryFormation, "commander"),
+    (Scopes::Character, "commander_military_formation"),
+    (Scopes::PoliticalMovement, "culture"),
+    (Scopes::MilitaryFormation, "current_hq"),
+    (Scopes::Country, "currently_enacting_law"),
+    (Scopes::Treaty, "enforced_on_country"),
+    (Scopes::Treaty, "enforcer_country"),
+    (Scopes::Country, "flagship"),
+    (Scopes::Character.union(Scopes::MilitaryFormation), "front"),
+    (Scopes::Country, "heir"),
+    (Scopes::Front, "invasion"),
+    (Scopes::MarketGoods, "largest_exporting_market"),
+    (Scopes::MarketGoods, "largest_importing_market"),
+    (Scopes::StateRegion, "market"),
+    (Scopes::State, "mass_migration_culture"),
+    (Scopes::PoliticalMovement, "most_desired_law"),
+    (Scopes::Culture, "national_awakening_state_region"),
+    (Scopes::Character, "opposing_commander"),
+    (Scopes::Country, "owning_company"),
+    (Scopes::InterestGroup, "party"),
+    (Scopes::Character, "political_movement"),
+    (Scopes::Country, "power_bloc"),
+    (Scopes::PowerBloc, "power_struggle_contender"),
+    (Scopes::PoliticalMovement, "religion"),
+    (Scopes::Country, "technology_being_researched"),
+    (Scopes::DiplomaticPlay, "war"),
+    (Scopes::Pop, "workplace"),
+    (Scopes::State, "world_market_hub"),
+];
+
+/// Triggers that are only true if the link leads somewhere.
+const TRIGGERS: &[(&str, &str)] = &[
+    // Tested in the game, without finding a counterexample
+    ("character_supports_political_movement", "political_movement"),
+    ("enacting_any_law", "currently_enacting_law"),
+    ("has_military_formation", "commander_military_formation"),
+    ("has_party", "party"),
+    ("is_employed", "workplace"),
+    ("is_enacting_law", "currently_enacting_law"),
+    ("is_heir_of_own_country", "owner.heir"),
+    ("is_in_power_bloc", "power_bloc"),
+    ("is_in_same_power_bloc", "power_bloc"),
+    ("is_member_of_party", "party"),
+    ("is_power_bloc_leader", "power_bloc"),
+    ("is_researching_technology", "technology_being_researched"),
+    ("pop_employment_building_group", "workplace"),
+    // Assumed, because the situation did not come up in the tests
+    ("is_renegotiation", "amended_treaty"),
+    ("is_revolutionary", "civil_war_origin_country"),
+    ("is_secessionist", "civil_war_origin_country"),
+    ("pop_employment_building", "workplace"),
+];
+
+/// The `on_actions` during which the link leads somewhere from `root`.
+const ON_ACTIONS: &[(&str, &str)] = &[
+    // Tested in the game, without finding a counterexample
+    ("on_law_checkpoint_advance", "currently_enacting_law"),
+    ("on_law_checkpoint_debate", "currently_enacting_law"),
+    ("on_law_checkpoint_stall", "currently_enacting_law"),
+    ("on_law_checkpoint_success", "currently_enacting_law"),
+    ("on_law_enactment_ended", "currently_enacting_law"),
+    ("on_law_enactment_pass", "currently_enacting_law"),
+    ("on_law_enactment_started", "currently_enacting_law"),
+    // Assumed, because the situation did not come up in the tests or was not tested
+    ("on_diplo_play_war_start", "war"),
+    ("on_law_enactment_fail", "currently_enacting_law"),
+    ("on_negotiate_with", "currently_enacting_law"),
+];
+
+/// Iterators whose items all have the link.
+const ITERATORS: &[(&str, &str)] = &[("power_bloc_member", "power_bloc")];
+
+/// Iterators on a country whose items are all owned by that country. This was tested in the game.
+const OWNED_ITERATORS: &[&str] = &["interest_group", "political_movement", "scope_character"];

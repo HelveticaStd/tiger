@@ -895,7 +895,7 @@ pub fn validate_create_truce(
 }
 
 pub fn validate_create_power_bloc(
-    _key: &Token,
+    key: &Token,
     _block: &Block,
     _data: &Everything,
     sc: &mut ScopeContext,
@@ -916,6 +916,7 @@ pub fn validate_create_power_bloc(
     // undocumented
 
     vd.field_date("founding_date");
+    sc.set_link("power_bloc", key);
 }
 
 pub fn validate_create_lobby(

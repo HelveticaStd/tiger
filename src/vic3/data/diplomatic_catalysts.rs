@@ -103,6 +103,9 @@ impl DbKind for DiplomaticCatalyst {
             let mut sc = ScopeContext::new(Scopes::Country, key);
             sc.define_name("target_country", Scopes::Country, key);
             define_catalyst_values(&mut sc, key);
+            // The game creates many catalysts itself, in situations that guarantee some links. For
+            // example, `catalyst_kicked_out_of_bloc` involves a country that is in a power bloc.
+            sc.set_unknown_guards();
             sc
         });
     }

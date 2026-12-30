@@ -41,6 +41,8 @@ impl DbKind for CustomLocalization {
         } else {
             sc = ScopeContext::new(Scopes::all(), key);
         }
+        // It may only be shown where the links that it uses exist
+        sc.set_unknown_guards();
         // In vic3, `<datacontext>.GetCustom` produces the custom loc from a non-scope datacontext,
         // so it never inherits named scopes from the loca it's called from.
         // Elsewhere, `SCOPE.Custom` produces it from a scope and does inherit that scope's named

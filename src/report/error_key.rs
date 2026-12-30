@@ -80,6 +80,8 @@ pub enum ErrorKey {
     InjectedValue,
     WrongUse,
     TemporaryScope,
+    /// Using a scope link that can lead nowhere, without checking it first.
+    NullScope,
 
     PrincesOfDarkness,
 
