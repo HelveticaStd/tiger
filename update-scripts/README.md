@@ -50,3 +50,5 @@ Other:
 - `stdt.py BANK` — print all paths in an FMOD `.strings.bank`.
 - `game_test.py MOD_DIR` — run script in a headless game and show the errors it logs. See
   `game_testing.md`.
+- `nullability_scan.py` — count in a headless game how often each scope link is set, to find the links
+  that can be null.
