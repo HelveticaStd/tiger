@@ -26,10 +26,10 @@ const MAX_SCOPE_NAME_LIST: usize = 6;
 type NameMap = TigerHashMap<Text, (usize, Temporary)>;
 
 /// Names of named scopes and local variables, with the index of the `named` entry made for each.
-type Facts = TigerHashMap<(NameKind, Text), usize>;
+/// It's usually empty, and unlike a hash map, an empty `BTreeMap` costs nothing to create.
+type Facts = BTreeMap<(NameKind, Text), usize>;
 
 /// Links that are known to lead to an object, with the index of the `named` entry made for each.
-/// It's usually empty, and unlike a hash map, an empty `BTreeMap` costs nothing to create.
 type LinkFacts = BTreeMap<Place, usize>;
 
 /// The names that were found to exist and the ones that were found not to exist.
@@ -42,7 +42,7 @@ struct Findings {
 }
 
 /// The namespaces that are tracked separately for each branch of the script.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 enum NameKind {
     Scope,
     Local,
@@ -1094,6 +1094,10 @@ impl ScopeContext {
 
     /// Forget what is only known from checks since `checkpoint`.
     pub fn forget_checks(&mut self, checkpoint: usize) {
+        if self.named.len() == checkpoint {
+            // Every check adds an entry to `named`, so there were none
+            return;
+        }
         for kind in [NameKind::Scope, NameKind::Local] {
             let checked = &self.checked;
             self.known

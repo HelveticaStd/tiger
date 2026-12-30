@@ -5,27 +5,27 @@ use std::sync::LazyLock;
 use crate::block::BV;
 use crate::everything::Everything;
 use crate::helpers::TigerHashMap;
+use crate::lowercase::Lowercase;
 use crate::scopes::Scopes;
 use crate::token::Token;
 use crate::vic3::data::movements::movement_identity_links;
 
 /// Return true iff the link `name` can lead nowhere on every one of the scope types in `from`.
 pub fn link_can_be_null(from: Scopes, name: &str) -> bool {
-    let name = name.to_ascii_lowercase();
-    !from.is_empty() && NULLABLE_MAP.get(&*name).is_some_and(|scopes| scopes.contains(from))
+    !from.is_empty()
+        && NULLABLE_MAP
+            .get(Lowercase::new(name).as_str())
+            .is_some_and(|scopes| scopes.contains(from))
 }
 
 /// Return the links that must lead somewhere if the trigger `name` with argument `bv` is true.
 /// They can be chains of links.
 pub fn links_implied_by_trigger(name: &Token, bv: &BV, data: &Everything) -> Vec<&'static str> {
-    if name.lowercase_is("is_political_movement_type") {
+    let name = Lowercase::new(name.as_str());
+    if name == "is_political_movement_type" {
         return bv.get_value().map_or_else(Vec::new, |t| movement_identity_links(t.as_str(), data));
     }
-    TRIGGERS
-        .iter()
-        .filter(|(trigger, _)| name.lowercase_is(trigger))
-        .map(|&(_, link)| link)
-        .collect()
+    TRIGGERS_MAP.get(name.as_str()).map_or_else(Vec::new, |&link| vec![link])
 }
 
 /// Return the link that leads somewhere for all the items of the iterator `name`, which includes
@@ -53,6 +53,9 @@ pub fn iterator_items_are_owned(name: &str) -> bool {
 
 static NULLABLE_MAP: LazyLock<TigerHashMap<&'static str, Scopes>> =
     LazyLock::new(|| NULLABLE.iter().map(|&(scopes, name)| (name, scopes)).collect());
+
+static TRIGGERS_MAP: LazyLock<TigerHashMap<&'static str, &'static str>> =
+    LazyLock::new(|| TRIGGERS.iter().copied().collect());
 
 /// LAST UPDATED VIC3 VERSION 1.15.3
 /// Links that led nowhere for some objects in `update-scripts/nullability_scan.py`.
