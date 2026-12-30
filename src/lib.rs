@@ -63,6 +63,7 @@ mod on_action;
 mod parse;
 mod pathtable;
 mod pdxfile;
+mod place;
 mod report;
 mod rivers;
 mod scope_hints;

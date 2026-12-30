@@ -555,7 +555,7 @@ pub fn validate_scope_chain(
                     sc.replace_this();
                 } else if let Some((inscopes, outscope)) = scope_to_scope(part, sc.scopes(data)) {
                     validate_inscopes(part_flags, part, inscopes, sc, data);
-                    sc.replace(outscope, part.clone());
+                    sc.replace_link(inscopes, outscope, part.text(), part);
                 } else {
                     let msg = format!("unknown token `{part}`");
                     err(ErrorKey::UnknownField).msg(msg).loc(part).push();
@@ -563,6 +563,9 @@ pub fn validate_scope_chain(
                 }
             }
         }
+    }
+    if qeq {
+        sc.exists_place(&sc.this_place(), token);
     }
     true
 }

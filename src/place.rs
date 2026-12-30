@@ -1,0 +1,41 @@
+//! [`Place`] identifies the object that a scope refers to, as far as that is known from the script.
+
+use std::iter::successors;
+use std::sync::Arc;
+
+use crate::text::Text;
+
+/// If two scopes have equal places, then they refer to the same object. The reverse is not true.
+///
+/// Places are only meaningful inside one `ScopeContext`. They are cheap to clone.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Place {
+    /// The `root` scope
+    Root,
+    /// The scope in which the scripted effect, scripted trigger or script value was called
+    Caller,
+    /// The starting point of links that don't depend on the current scope, such as `c:GBR`
+    Global,
+    /// The named scope or local variable with this index in `ScopeContext::named`
+    Named(usize),
+    /// An object about which nothing else is known, such as the current item of an iterator
+    Unique(usize),
+    /// The object that is reached from a place by following a link, such as `ruler` or `c:GBR`
+    Link(Arc<(Place, Text)>),
+}
+
+impl Place {
+    /// Return the place that the link `name` leads to from `base`.
+    pub fn link(base: Place, name: &Text) -> Self {
+        Self::Link(Arc::new((base, name.lowercased())))
+    }
+
+    /// Return the links that were followed to get to this place, starting with the last one.
+    pub fn links(&self) -> impl Iterator<Item = &Place> {
+        successors(Some(self), |place| match place {
+            Place::Link(link) => Some(&link.0),
+            _ => None,
+        })
+        .filter(|place| matches!(place, Place::Link(_)))
+    }
+}

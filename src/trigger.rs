@@ -19,6 +19,7 @@ use crate::index::BlockKind;
 use crate::item::Item;
 use crate::lowercase::Lowercase;
 use crate::modif::verify_modif_exists;
+use crate::place::Place;
 use crate::report::{ErrorKey, Severity, err, fatal, tips, warn};
 use crate::scopes::{
     ArgumentValue, Scopes, needs_prefix, scope_iterator, scope_prefix, scope_to_scope,
@@ -531,7 +532,7 @@ pub fn validate_trigger_key_bv(
                     sc.replace(Scopes::Value, part.clone());
                 } else if let Some((inscopes, outscope)) = scope_to_scope(part, sc.scopes(data)) {
                     validate_inscopes(part_flags, part, inscopes, sc, data);
-                    sc.replace(outscope, part.clone());
+                    sc.replace_link(inscopes, outscope, part.text(), part);
                 } else if let Some((inscopes, trigger)) = scope_trigger(part, data) {
                     if !part_flags.contains(PartFlags::Last) {
                         let msg = format!("`{part}` should be the last part");
@@ -623,13 +624,19 @@ pub fn validate_trigger_rhs(
         BV::Value(t) => {
             let scopes = sc.scopes(data);
             let narrow = !sc.is_this_from_variable();
+            let place = sc.this_place();
             sc.close();
             validate_target_internal(t, data, sc, scopes, narrow);
+            if matches!(cmp, Comparator::Equals(Question)) {
+                sc.exists_place(&place, key);
+            }
         }
         BV::Block(b) => {
             validate_type_scope_block(key, b);
             sc.finalize_builder();
             let key_check = sc.take_check();
+            let place = sc.this_place();
+            sc.exists_place(&place, key);
             let mut vd = Validator::new(b, data);
             vd.set_max_severity(max_sev);
             side_effects |= validate_trigger_internal(
@@ -650,6 +657,8 @@ pub fn validate_trigger_rhs(
                 check = check.only_if_true();
             }
             sc.set_check(check);
+            // Without `?=` too, it's never true if the scope in `key` does not exist
+            sc.exists_place(&place, key);
         }
     }
 
@@ -939,12 +948,17 @@ fn match_trigger_bv(
                                 VarKind::Variable
                             };
                             data.verify_variable_read(kind, &name, sc.variable_owner(data));
+                            sc.exists_place(&sc.variable_place(kind, name.as_str()), token);
                         }
                     } else if token.starts_with("flag:") {
                         // exists = flag:$REASON$ is used in vanilla just to shut up their error.log,
                         // so accept it silently even though it's a no-op.
                     } else {
-                        validate_target_ok_this(token, data, sc, Scopes::all_but_none());
+                        let outscopes = Scopes::all_but_none();
+                        let target = validate_target_internal(token, data, sc, outscopes, true);
+                        if let Some(place) = target.place {
+                            sc.exists_place(&place, token);
+                        }
 
                         if tooltipped.is_tooltipped()
                             && let Some(firstpart) = token.as_str().strip_suffix(".holder")
@@ -1274,7 +1288,7 @@ pub fn validate_target_ok_this(
     sc: &mut ScopeContext,
     outscopes: Scopes,
 ) -> Scopes {
-    validate_target_internal(token, data, sc, outscopes, true).0
+    validate_target_internal(token, data, sc, outscopes, true).scopes
 }
 
 /// Like [`validate_target_ok_this`], but never narrows the target's source to `outscopes`.
@@ -1288,7 +1302,7 @@ pub fn validate_target_ok_this_weak(
     sc: &mut ScopeContext,
     outscopes: Scopes,
 ) -> Scopes {
-    validate_target_internal(token, data, sc, outscopes, false).0
+    validate_target_internal(token, data, sc, outscopes, false).scopes
 }
 
 /// Like [`validate_target_ok_this_weak`], but if the target resolves to the value of a variable or
@@ -1299,7 +1313,23 @@ pub fn validate_target_source(
     sc: &mut ScopeContext,
     outscopes: Scopes,
 ) -> (Scopes, Option<VarRef>) {
-    validate_target_internal(token, data, sc, outscopes, false)
+    let target = validate_target_internal(token, data, sc, outscopes, false);
+    (target.scopes, target.source)
+}
+
+/// What a target resolves to.
+struct Target {
+    scopes: Scopes,
+    /// The variable or variable list that it comes from, if any
+    source: Option<VarRef>,
+    /// The object that it refers to, unless the target is a number or has an error
+    place: Option<Place>,
+}
+
+impl Target {
+    fn new(scopes: Scopes) -> Self {
+        Self { scopes, source: None, place: None }
+    }
 }
 
 /// Like [`validate_target_ok_this`], but `narrow` says whether the target's source (a named
@@ -1311,13 +1341,13 @@ fn validate_target_internal(
     sc: &mut ScopeContext,
     outscopes: Scopes,
     narrow: bool,
-) -> (Scopes, Option<VarRef>) {
+) -> Target {
     if token.is_number() {
         if !outscopes.intersects(Scopes::Value | Scopes::None) {
             let msg = format!("expected {outscopes}");
             warn(ErrorKey::Scopes).msg(msg).loc(token).push();
         }
-        return (Scopes::Value, None);
+        return Target::new(Scopes::Value);
     }
     let part_vec = partition(token);
     sc.open_builder();
@@ -1346,7 +1376,7 @@ fn validate_target_internal(
                     }
                     if !validate_prefix(part_flags, part, &prefix, &arg, data, sc) {
                         sc.close();
-                        return (Scopes::all(), None);
+                        return Target::new(Scopes::all());
                     }
                     if is_event_id {
                         break; // force last part
@@ -1366,13 +1396,13 @@ fn validate_target_internal(
                     sc.replace(Scopes::Value, part.clone());
                 } else if let Some((inscopes, outscope)) = scope_to_scope(part, sc.scopes(data)) {
                     validate_inscopes(part_flags, part, inscopes, sc, data);
-                    sc.replace(outscope, part.clone());
+                    sc.replace_link(inscopes, outscope, part.text(), part);
                 } else if let Some(inscopes) = trigger_comparevalue(part, data) {
                     if !part_flags.contains(PartFlags::Last) {
                         let msg = format!("`{part}` should be the last part");
                         warn(ErrorKey::Validation).msg(msg).loc(part).push();
                         sc.close();
-                        return (Scopes::all(), None);
+                        return Target::new(Scopes::all());
                     }
                     validate_inscopes(part_flags, part, inscopes, sc, data);
                     sc.replace(Scopes::Value, part.clone());
@@ -1389,7 +1419,7 @@ fn validate_target_internal(
                     let msg = format!("unknown token `{part}`");
                     err(ErrorKey::UnknownField).msg(msg).opt_info(opt_info).loc(part).push();
                     sc.close();
-                    return (Scopes::all(), None);
+                    return Target::new(Scopes::all());
                 }
             }
         }
@@ -1413,8 +1443,9 @@ fn validate_target_internal(
         sc.expect(outscopes, &Reason::Token(token.clone()), data);
     }
     let source = sc.this_variable();
+    let place = Some(sc.this_place());
     sc.close();
-    (final_scopes, source)
+    Target { scopes: final_scopes, source, place }
 }
 
 /// Just like [`validate_target_ok_this`], but warns if the target is a literal `this` because that
@@ -1698,6 +1729,8 @@ pub fn validate_argument_scope(
         let var = sc.variable_ref(VarKind::Variable, arg, data);
         data.verify_variable_read(VarKind::Variable, arg, var.owner);
         sc.replace_variable(var, part);
+    } else if matches!(validation, ArgumentValue::Item(_)) {
+        sc.replace_link(inscopes, outscopes, &format!("{func}:{arg}").into(), part);
     } else {
         sc.replace(outscopes, part.clone());
     }
