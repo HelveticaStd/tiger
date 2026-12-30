@@ -228,12 +228,24 @@ impl CheckBuilder {
     }
 }
 
-/// An event or `on_action` that is fired by a scripted effect. It is validated when the scopes of
-/// the effect's caller are known.
+/// An event or `on_action` that is fired by script. If that script is a scripted effect, then it is
+/// validated when the scopes of the effect's caller are known.
 #[derive(Clone, Debug)]
 struct Fired {
     trace: ActionOrEvent,
+    /// The places in it are still the ones from the script that fires it.
     sc: ScopeContext,
+    /// The place in the script that fires it that will be its `root`
+    root: Place,
+}
+
+/// Used to translate the places in a scripted effect to the ones in its caller.
+struct PlaceTranslation<'a> {
+    caller: &'a ScopeContext,
+    callee: &'a ScopeContext,
+    /// The places that were translated already. This way, an object that is unknown to the caller
+    /// is the same object everywhere.
+    done: BTreeMap<Place, Place>,
 }
 
 /// The `ScopeContext` represents what we know about the scopes leading to the `Block`
@@ -646,18 +658,16 @@ impl ScopeContext {
         self.source = source.into();
     }
 
-    /// Helper function for [`Self::fire()`]. Return a `ScopeContext` for something that is fired from
-    /// the current one.
-    fn root_for(&self, trace: ActionOrEvent, data: &Everything) -> Self {
+    /// Helper function for [`Self::fire()`]. Return something that is fired from the current scope.
+    fn root_for(&self, trace: ActionOrEvent, data: &Everything) -> Fired {
         let mut new_sc = self.clone();
-        new_sc.rebase_places();
         new_sc.unlink_root();
         let (scopes, reason) = new_sc.scopes_reason(data);
         new_sc.root = ScopeEntry::Scope(scopes, reason.clone());
         new_sc.reset_levels();
-        new_sc.traceback.push(trace);
+        new_sc.traceback.push(trace.clone());
         new_sc.wipe_temporaries();
-        new_sc
+        Fired { trace, sc: new_sc, root: self.this_place() }
     }
 
     /// Make the named scopes that refer to `root` independent of it.
@@ -670,23 +680,22 @@ impl ScopeContext {
     }
 
     /// Prepare the places for `this` becoming the new `root`.
-    fn rebase_places(&mut self) {
-        let this = self.this_place();
+    fn rebase_places(&mut self, this: &Place) {
         let old_root = self.unique_place();
         for place in self.named_places.values_mut() {
-            *place = place.rebase(&this, &old_root);
+            *place = place.rebase(this, &old_root);
         }
         if let Place::Named(idx) = this {
-            self.named_places.insert(idx, Place::Root);
+            self.named_places.insert(*idx, Place::Root);
         }
         let owners = std::mem::take(&mut self.owners);
         self.owners = owners
             .into_iter()
-            .map(|(place, owner)| (place.rebase(&this, &old_root), owner.rebase(&this, &old_root)))
+            .map(|(place, owner)| (place.rebase(this, &old_root), owner.rebase(this, &old_root)))
             .collect();
         let links = std::mem::take(&mut self.known.links);
         self.known.links =
-            links.into_iter().map(|(place, idx)| (place.rebase(&this, &old_root), idx)).collect();
+            links.into_iter().map(|(place, idx)| (place.rebase(this, &old_root), idx)).collect();
     }
 
     /// Go back to a single scope level that is the same as `root`, outside of any script.
@@ -720,11 +729,10 @@ impl ScopeContext {
             return;
         }
         if self.strict_scopes {
-            let sc = self.root_for(trace.clone(), data);
-            Fired { trace, sc }.validate(data);
+            self.root_for(trace, data).validate(data);
         } else if self.scripted_body {
-            let sc = self.root_for(trace.clone(), data);
-            self.fired.push(Fired { trace, sc });
+            let fired = self.root_for(trace, data);
+            self.fired.push(fired);
         }
     }
 
@@ -745,29 +753,103 @@ impl ScopeContext {
         if !self.strict_scopes && !self.scripted_body {
             return;
         }
-        for Fired { trace, sc: other_sc } in &other.fired {
+        for Fired { trace, sc: other_sc, root } in &other.fired {
             if self.traceback.contains(trace) {
                 continue;
             }
             let mut sc = self.clone();
             sc.unlink_root();
-            // It's not known how the places in the scripted effect relate to ours
-            sc.named_places.clear();
-            sc.owners.clear();
-            sc.known.links.clear();
-            sc.unknown_guards = true;
             sc.wipe_temporaries();
+            let names = sc.adopt_names(other_sc, data);
+            let root = sc.adopt_places(self, other_sc, &names, root, data);
+            sc.unknown_guards |= other_sc.unknown_guards;
             sc.root = other_sc.root.clone();
             sc.reset_levels();
             sc.traceback.extend(other_sc.traceback.iter().cloned());
-            sc.adopt_names(other_sc, data);
-            self.fired.push(Fired { trace: trace.clone(), sc });
+            self.fired.push(Fired { trace: trace.clone(), sc, root });
         }
     }
 
-    /// Take over the names from `other` that it didn't get from its caller.
+    /// Take over what is known about places from the scripted effect with scope context `callee`.
+    /// `self` starts out as a copy of `caller`, and `names` is the result of
+    /// [`Self::adopt_names()`]. Return the equivalent of the place `root` in the effect.
+    fn adopt_places(
+        &mut self,
+        caller: &ScopeContext,
+        callee: &ScopeContext,
+        names: &[(usize, usize)],
+        root: &Place,
+        data: &Everything,
+    ) -> Place {
+        let done = names.iter().map(|&(oidx, idx)| (Place::Named(oidx), Place::Named(idx)));
+        let mut translation = PlaceTranslation { caller, callee, done: done.collect() };
+        for (place, owner) in &callee.owners {
+            let place = self.translate_place(place, &mut translation, data);
+            let owner = self.translate_place(owner, &mut translation, data);
+            self.owners.insert(place, owner);
+        }
+        for &(oidx, idx) in names {
+            if let Some(place) = callee.named_places.get(&oidx) {
+                let place = self.translate_place(place, &mut translation, data);
+                self.named_places.insert(idx, place);
+            }
+        }
+        for (place, &oidx) in &callee.known.links {
+            let place = self.translate_place(place, &mut translation, data);
+            let (_, reason) = callee.resolve_named(oidx, data);
+            let idx = self.link_index(&place, reason.token());
+            self.known.links.insert(place, idx);
+        }
+        self.translate_place(root, &mut translation, data)
+    }
+
+    /// Return our equivalent of a `place` in the callee. Unlike [`Self::adopt_place()`], this makes
+    /// a new place for an object that the caller doesn't know.
+    fn translate_place(
+        &mut self,
+        place: &Place,
+        translation: &mut PlaceTranslation,
+        data: &Everything,
+    ) -> Place {
+        if let Some(ours) = translation.done.get(place) {
+            return ours.clone();
+        }
+        let ours = match place {
+            Place::Root | Place::Global => place.clone(),
+            Place::Caller => translation.caller.this_place(),
+            Place::Unique(_) | Place::Outside(_) => self.unique_place(),
+            Place::Named(oidx) => {
+                let ours = translation.caller.place_of_input(translation.callee, *oidx);
+                ours.unwrap_or_else(|| self.unique_place())
+            }
+            Place::Link(link) => {
+                let base = self.translate_place(&link.0, translation, data);
+                // The callee may not have known that this is a country, which is its own owner
+                if link.1.as_str() == "owner" && self.place_scopes(&base, data) == Scopes::Country {
+                    base
+                } else {
+                    self.follow_link(base, &link.1)
+                }
+            }
+        };
+        translation.done.insert(place.clone(), ours.clone());
+        ours
+    }
+
+    /// If the entry at `oidx` in the scope context of `callee` is a name that came from us, then
+    /// return its place here.
+    fn place_of_input(&self, callee: &ScopeContext, oidx: usize) -> Option<Place> {
+        let input = callee.inputs.iter().find(|(_, idx)| **idx == oidx).map(|(key, _)| key.clone());
+        let (kind, name) = input.or_else(|| callee.name_from_caller(&Place::Named(oidx)))?;
+        let (idx, temp) = self.known.find(kind, &name)?;
+        (temp != Temporary::Wiped).then(|| self.named_place(idx))
+    }
+
+    /// Take over the names from `other` that it didn't get from its caller. Return the indices of
+    /// their `named` entries in `other` and here.
     #[allow(clippy::indexing_slicing)] // invariant guarantees no panic
-    fn adopt_names(&mut self, other: &ScopeContext, data: &Everything) {
+    fn adopt_names(&mut self, other: &ScopeContext, data: &Everything) -> Vec<(usize, usize)> {
+        let mut adopted = Vec::new();
         for kind in [NameKind::Scope, NameKind::Local] {
             for (name, &(oidx, temp)) in other.known.get(kind) {
                 let checked = other.checked.contains(&oidx);
@@ -780,6 +862,7 @@ impl ScopeContext {
                 let entry = ScopeEntry::Scope(scopes, reason.clone());
                 let saved_at = other.saved_at.get(&oidx).cloned();
                 let idx = self.bind_name(kind, name.clone(), entry, temp, saved_at);
+                adopted.push((oidx, idx));
                 if checked {
                     self.checked.insert(idx);
                 }
@@ -801,6 +884,7 @@ impl ScopeContext {
                 self.is_input.push(None);
             }
         }
+        adopted
     }
 
     pub fn wipe_temporaries(&mut self) {
@@ -1380,7 +1464,19 @@ impl ScopeContext {
     /// Declare that the link `name` from `this` leads somewhere from here on, because the script or
     /// the game engine made it so. `token` is the reason.
     pub fn set_link(&mut self, name: &'static str, token: &Token) {
-        let place = Place::link(self.this_place(), &name.into());
+        self.set_link_of(self.this_place(), name, token);
+    }
+
+    /// Like [`Self::set_link()`], but for the link `name` from the named scope `scope`.
+    pub fn set_link_of_scope(&mut self, scope: &'static str, name: &'static str, token: &Token) {
+        if let Some((idx, _)) = self.known.find(NameKind::Scope, &scope.into()) {
+            self.set_link_of(self.named_place(idx), name, token);
+        }
+    }
+
+    #[doc(hidden)]
+    fn set_link_of(&mut self, base: Place, name: &'static str, token: &Token) {
+        let place = Place::link(base, &name.into());
         let entry = ScopeEntry::Scope(Scopes::all(), Reason::Token(token.clone()));
         let idx = self.add_entry(entry);
         self.known.links.insert(place, idx);
@@ -2756,12 +2852,21 @@ impl ScopeContext {
 }
 
 impl Fired {
-    fn validate(mut self, data: &Everything) {
-        self.sc.strict_scopes = true;
-        match &self.trace {
-            ActionOrEvent::Event(token, _, _) => data.event_validate_call(token, &mut self.sc),
+    /// Return the `ScopeContext` to validate it with.
+    fn into_scope_context(self) -> ScopeContext {
+        let mut sc = self.sc;
+        sc.rebase_places(&self.root);
+        sc.strict_scopes = true;
+        sc
+    }
+
+    fn validate(self, data: &Everything) {
+        let trace = self.trace.clone();
+        let mut sc = self.into_scope_context();
+        match &trace {
+            ActionOrEvent::Event(token, _, _) => data.event_validate_call(token, &mut sc),
             ActionOrEvent::Action(token) => {
-                data.on_actions.validate_call(token, data, &mut self.sc);
+                data.on_actions.validate_call(token, data, &mut sc);
             }
         }
     }
@@ -2882,6 +2987,7 @@ mod tests {
 
     use super::*;
     use crate::fileset::FileKind;
+    use crate::on_action::on_action_scopecontext;
     use crate::parse::pdxfile::parse_pdx_internal;
     use crate::tooltipped::Tooltipped;
     use crate::trigger::validate_trigger;
@@ -3246,7 +3352,8 @@ mod tests {
         let mut sc = ScopeContext::new(Scopes::Country, token("root"));
         sc.open_iterator(Scopes::Character, &token("every_scope_character"), &data);
         assume(&mut sc, "owner = { exists = heir }", &data);
-        let mut fired = sc.root_for(ActionOrEvent::new_event(token("ev.1")), &data);
+        let fired = sc.root_for(ActionOrEvent::new_event(token("ev.1")), &data);
+        let mut fired = fired.into_scope_context();
         sc.close();
         assert!(!may_be_null(&mut fired, "owner.heir", &data));
         assert!(may_be_null(&mut fired, "owner.power_bloc", &data));
@@ -3263,6 +3370,14 @@ mod tests {
         sc.forget_checks(checkpoint);
         assert!(may_be_null(&mut sc, "heir", &data));
         assert!(!may_be_null(&mut sc, "power_bloc", &data));
+    }
+
+    #[test]
+    fn on_action_can_imply_link_of_named_scope() {
+        let data = no_data();
+        let mut sc = on_action_scopecontext(&token("on_revolution_start")).unwrap();
+        assert!(!may_be_null(&mut sc, "scope:target.civil_war_origin_country", &data));
+        assert!(may_be_null(&mut sc, "civil_war_origin_country", &data));
     }
 
     /// For comparing with the result of [`unchecked()`]
@@ -3364,7 +3479,8 @@ mod tests {
         sc.open_scope(Scopes::Country, token("other"));
         sc.save_current_scope(&token("y"), Temporary::No);
         assume(&mut sc, "exists = power_bloc", &data);
-        let mut fired = sc.root_for(ActionOrEvent::new_event(token("ev.1")), &data);
+        let fired = sc.root_for(ActionOrEvent::new_event(token("ev.1")), &data);
+        let mut fired = fired.into_scope_context();
         sc.close();
         assert!(!may_be_null(&mut fired, "power_bloc", &data));
         assert!(!may_be_null(&mut fired, "scope:y.power_bloc", &data));
@@ -3372,6 +3488,63 @@ mod tests {
         assert!(may_be_null(&mut fired, "heir", &data));
         assert!(may_be_null(&mut fired, "scope:x.power_bloc", &data));
         assert_eq!(fired.describe_links(), ["root.power_bloc", "scope:x.heir"]);
+    }
+
+    /// Return a scope context for the body of a scripted effect.
+    fn effect_body() -> ScopeContext {
+        let mut callee = callee();
+        callee.set_scripted_body(None);
+        callee
+    }
+
+    /// Return the scope context of the event that `callee` fires, if it's called from `sc`.
+    fn fired_by_callee(
+        sc: &mut ScopeContext,
+        callee: &ScopeContext,
+        data: &Everything,
+    ) -> ScopeContext {
+        sc.expect_compatibility(callee, &token("callee"), data);
+        sc.fired.pop().unwrap().into_scope_context()
+    }
+
+    #[test]
+    fn checks_apply_in_script_fired_by_callee() {
+        let data = no_data();
+        let mut callee = effect_body();
+        assume(&mut callee, "exists = heir", &data);
+        callee.save_current_scope(&token("y"), Temporary::No);
+        callee.fire_event(&token("ev.1"), &data);
+        let mut outer = effect_body();
+        assume(&mut outer, "exists = flagship", &data);
+        outer.expect_compatibility(&callee, &token("callee"), &data);
+        for callee in [callee, outer] {
+            let mut sc = ScopeContext::new(Scopes::Country, token("root"));
+            assume(&mut sc, "exists = power_bloc", &data);
+            let mut fired = fired_by_callee(&mut sc, &callee, &data);
+            assert!(!may_be_null(&mut fired, "heir", &data));
+            assert!(!may_be_null(&mut fired, "power_bloc", &data));
+            assert!(!may_be_null(&mut fired, "scope:y.heir", &data));
+            assert!(!may_be_null(&mut fired, "scope:y.power_bloc", &data));
+            assert!(may_be_null(&mut fired, "currently_enacting_law", &data));
+        }
+    }
+
+    #[test]
+    fn callee_can_fire_script_for_another_object() {
+        let data = no_data();
+        let mut callee = effect_body();
+        callee.open_scope(Scopes::Country, token("other"));
+        assume(&mut callee, "exists = heir", &data);
+        callee.fire_event(&token("ev.1"), &data);
+        callee.close();
+        let mut sc = ScopeContext::new(Scopes::Country, token("root"));
+        sc.save_current_scope(&token("x"), Temporary::No);
+        assume(&mut sc, "exists = power_bloc", &data);
+        let mut fired = fired_by_callee(&mut sc, &callee, &data);
+        assert!(!may_be_null(&mut fired, "heir", &data));
+        assert!(may_be_null(&mut fired, "power_bloc", &data));
+        assert!(!may_be_null(&mut fired, "scope:x.power_bloc", &data));
+        assert!(may_be_null(&mut fired, "scope:x.heir", &data));
     }
 
     #[test]

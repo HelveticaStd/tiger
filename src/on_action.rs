@@ -12,7 +12,9 @@ use crate::parse::pdxfile::parse_pdx_internal;
 use crate::scopes::Scopes;
 use crate::text::Text;
 use crate::token::Token;
-use crate::vic3::tables::nullability::link_implied_by_on_action;
+use crate::vic3::tables::nullability::{
+    link_implied_by_on_action, named_link_implied_by_on_action,
+};
 
 #[derive(Debug, Clone)]
 struct OnActionScopeContext {
@@ -35,6 +37,9 @@ pub fn on_action_scopecontext(key: &Token) -> Option<ScopeContext> {
         }
         if let Some(link) = link_implied_by_on_action(key.as_str()) {
             sc.set_link(link, key);
+        }
+        if let Some((name, link)) = named_link_implied_by_on_action(key.as_str()) {
+            sc.set_link_of_scope(name, link, key);
         }
         return Some(sc);
     }

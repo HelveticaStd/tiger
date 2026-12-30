@@ -49,6 +49,13 @@ pub fn link_implied_by_on_action(name: &str) -> Option<&'static str> {
     ON_ACTIONS.iter().find(|(action, _)| name == *action).map(|&(_, link)| link)
 }
 
+/// Return the name of a scope and the link that leads somewhere from it, when the game fires the
+/// `on_action` `name`.
+pub fn named_link_implied_by_on_action(name: &str) -> Option<(&'static str, &'static str)> {
+    let mut links = ON_ACTION_NAMES.iter();
+    links.find(|(action, _, _)| name == *action).map(|&(_, scope, link)| (scope, link))
+}
+
 /// Return the link that leads somewhere from the current scope after the effect `name`.
 pub fn link_set_by_effect(name: &str) -> Option<&'static str> {
     EFFECTS.iter().find(|(effect, _)| name.eq_ignore_ascii_case(effect)).map(|&(_, link)| link)
@@ -144,6 +151,14 @@ const ON_ACTIONS: &[(&str, &str)] = &[
     ("on_diplo_play_war_start", "war"),
     ("on_law_enactment_fail", "currently_enacting_law"),
     ("on_negotiate_with", "currently_enacting_law"),
+];
+
+/// The `on_actions` during which the link leads somewhere from the named scope.
+const ON_ACTION_NAMES: &[(&str, &str, &str)] = &[
+    // Tested in the game, but only one revolution came up
+    ("on_revolution_start", "target", "civil_war_origin_country"),
+    // Assumed, because the situation did not come up in the tests
+    ("on_secession_start", "target", "civil_war_origin_country"),
 ];
 
 /// Effects that make the link lead somewhere.
