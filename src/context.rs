@@ -16,7 +16,7 @@ use crate::text::Text;
 use crate::token::{Loc, Token};
 use crate::variables::{VarKind, VarRef};
 use crate::vic3::tables::nullability::{
-    iterator_items_are_owned, link_can_be_null, link_implied_by_iterator,
+    iterator_items_are_owned, link_can_be_null, link_implied_by_iterator, link_may_be_null,
 };
 
 /// When reporting an unknown scope, list alternative scope names if there are not more than this.
@@ -352,7 +352,11 @@ pub struct ScopeContext {
     no_warn: bool,
 
     /// The first link in the scope chain being evaluated that may lead nowhere.
-    null_link: Option<Token>,
+    null_link: Option<NullLink>,
+
+    /// If this is the body of a scripted effect, scripted trigger or script value, the links that it
+    /// uses without checking them. Its callers should make sure that they lead somewhere.
+    needed_links: Vec<NullLink>,
 
     /// Does this script run in a situation that hides which links were already checked?
     unknown_guards: bool,
@@ -434,6 +438,22 @@ pub enum Reason {
     VariableReference(Token, &'static str),
 }
 
+/// A use of a link that may lead nowhere, without checking it first.
+#[derive(Clone, Debug)]
+struct NullLink {
+    /// Where the link leads. It's always a [`Place::Link`].
+    place: Place,
+    /// The possible types of the scope that the link is used on
+    from: Scopes,
+    /// If the chain of links starts at a name that came from the caller, this is that name.
+    name: Option<(NameKind, Text)>,
+    /// Names that the script found not to exist before it used the link. If the caller does have one
+    /// of them, then the link is not used.
+    absent: Vec<(NameKind, Text)>,
+    /// The link in the script
+    token: Token,
+}
+
 /// Information about a temporarily suspended scope-building operation.
 /// This is used in constructs like `squared_distance(prev.capital_province)`,
 /// where the builder scope opened by `squared_distance` needs to be preserved
@@ -441,7 +461,7 @@ pub enum Reason {
 pub struct StashedBuilder {
     this: ScopeEntry,
     place: Place,
-    null_link: Option<Token>,
+    null_link: Option<NullLink>,
 }
 
 /// The essential characteristics of a `ScopeContext` for the purpose of deciding whether an event
@@ -537,6 +557,7 @@ impl ScopeContext {
             scripted_body_call: None,
             no_warn: false,
             null_link: None,
+            needed_links: Vec::new(),
             unknown_guards: false,
             source: token,
             traceback: Vec::new(),
@@ -577,6 +598,7 @@ impl ScopeContext {
             prev_levels: 0,
             strict_scopes: true,
             null_link: None,
+            needed_links: Vec::new(),
             unknown_guards: false,
             scripted_body: false,
             scripted_body_call: None,
@@ -678,6 +700,7 @@ impl ScopeContext {
         self.loop_depth = 0;
         self.check = Check::default();
         self.fired.clear();
+        self.needed_links.clear();
     }
 
     /// Validate event `event_id` with this scope context, if that is useful.
@@ -1138,7 +1161,10 @@ impl ScopeContext {
             ours.absent.insert(key.clone(), idx);
         }
         for (place, &oidx) in &findings.links {
-            if let Some(place) = self.adopt_place(other, place, findings, &ours) {
+            let adopt_name = |oidx: usize| self.adopt_checked_name(other, oidx, findings, &ours);
+            if let Some(place) = self.adopt_place(place, &adopt_name, data)
+                && matches!(place, Place::Link(_))
+            {
                 let (_, reason) = other.resolve_named(oidx, data);
                 let idx = self.link_index(&place, reason.token());
                 ours.links.insert(place, idx);
@@ -1147,36 +1173,65 @@ impl ScopeContext {
         Some(ours)
     }
 
-    /// Return our equivalent of a `place` in the scripted trigger with scope context `other`, if
-    /// there is one. `findings` are from that trigger, and `ours` are the names adopted from them.
+    /// Return our equivalent of a `place` in a scripted effect, scripted trigger or script value
+    /// that was called from here, if there is one. `adopt_name` does the same for the index of a
+    /// name in the scope context of the callee.
     #[doc(hidden)]
     fn adopt_place(
         &self,
-        other: &ScopeContext,
         place: &Place,
-        findings: &Findings,
-        ours: &Findings,
+        adopt_name: &dyn Fn(usize) -> Option<Place>,
+        data: &Everything,
     ) -> Option<Place> {
         match place {
             Place::Root | Place::Global => Some(place.clone()),
             Place::Caller => Some(self.this_place()),
-            Place::Unique(_) => None,
+            Place::Unique(_) | Place::Outside(_) => None,
+            Place::Named(oidx) => adopt_name(*oidx),
             Place::Link(link) => {
                 let (base, name) = &**link;
-                let base = self.adopt_place(other, base, findings, ours)?;
+                let base = self.adopt_place(base, adopt_name, data)?;
+                // The callee may not have known that this is a country, which is its own owner
+                if name.as_str() == "owner" && self.place_scopes(&base, data) == Scopes::Country {
+                    return Some(base);
+                }
                 Some(self.follow_link(base, name))
             }
-            Place::Named(oidx) => {
-                let mut names = findings.exists.iter().chain(&other.inputs);
-                let (key, _) = names.find(|(_, idx)| *idx == oidx)?;
-                let (kind, name) = key;
-                if other.known.get(*kind).get(name).is_some_and(|(idx, _)| idx != oidx) {
-                    // The trigger saved something else under this name later
-                    return None;
-                }
-                let known = self.known.find(*kind, name).map(|(idx, _)| idx);
-                known.or_else(|| ours.exists.get(key).copied()).map(|idx| self.named_place(idx))
-            }
+        }
+    }
+
+    /// Return our equivalent of the name at index `oidx` in the scripted trigger with scope context
+    /// `other`, if there is one. `findings` are from that trigger, and `ours` are the names adopted
+    /// from them.
+    #[doc(hidden)]
+    fn adopt_checked_name(
+        &self,
+        other: &ScopeContext,
+        oidx: usize,
+        findings: &Findings,
+        ours: &Findings,
+    ) -> Option<Place> {
+        let mut names = findings.exists.iter().chain(&other.inputs);
+        let (key, _) = names.find(|(_, idx)| **idx == oidx)?;
+        let (kind, name) = key;
+        if other.known.get(*kind).get(name).is_some_and(|(idx, _)| *idx != oidx) {
+            // The trigger saved something else under this name later
+            return None;
+        }
+        let known = self.known.find(*kind, name).map(|(idx, _)| idx);
+        known.or_else(|| ours.exists.get(key).copied()).map(|idx| self.named_place(idx))
+    }
+
+    /// Return the possible scope types of the object at `place`, or all of them if it's not known.
+    #[doc(hidden)]
+    fn place_scopes(&self, place: &Place, data: &Everything) -> Scopes {
+        if let Some(level) = self.places.iter().rposition(|p| p == place) {
+            return self.scopes_reason_backref(self.places.len() - level, data).0;
+        }
+        match place {
+            Place::Root => self.resolve_root().0,
+            Place::Named(idx) => self.resolve_named(*idx, data).0,
+            _ => Scopes::all(),
         }
     }
 
@@ -1334,11 +1389,93 @@ impl ScopeContext {
     /// This is called when the game logs an error if the scope chain being evaluated leads nowhere.
     /// Warn if that can happen.
     pub fn warn_null_link(&mut self) {
-        if let Some(token) = self.null_link.take() {
-            let msg = format!("`{token}` might not exist here");
-            let info = "the game logs an error if it doesn't. Check it with `exists = ` first, or use `?=` instead of `=`";
-            warn(ErrorKey::NullScope).msg(msg).info(info).loc(token).push();
+        if let Some(link) = self.null_link.take() {
+            self.need_link(link, None);
         }
+    }
+
+    /// Deal with a link that was used without checking it. `call` is the key of the scripted effect,
+    /// scripted trigger or script value that uses it, if it's not used directly.
+    #[doc(hidden)]
+    fn need_link(&mut self, link: NullLink, call: Option<&Token>) {
+        let NullLink { from, ref place, ref token, ref absent, .. } = link;
+        // The caller of a scripted effect can't check the objects that the effect finds by itself.
+        // But if the link is only used when a name is absent, then the caller may have that name.
+        let is_ours =
+            self.scripted_body && matches!(place.base(), Place::Unique(_)) && absent.is_empty();
+        if !self.strict_scopes && !is_ours {
+            let is_covered = |needed: &NullLink| {
+                needed.place == *place && needed.absent.iter().all(|name| absent.contains(name))
+            };
+            if !self.needed_links.iter().any(is_covered) {
+                self.needed_links.push(link);
+            }
+        } else if link_can_be_null(from, token.as_str()) {
+            let info = "the game logs an error if it doesn't. Check it with `exists = ` first, or use `?=` instead of `=`";
+            let msg = format!("`{token}` might not exist here");
+            let builder = warn(ErrorKey::NullScope).msg(msg).info(info).loc(token);
+            if let Some(key) = call {
+                // Only one of the calls is shown for each `token`
+                builder.loc_msg(key, "when called from here").push();
+            } else {
+                builder.push();
+            }
+        }
+    }
+
+    /// Return the links that the callee with scope context `other` needs, and that were not checked
+    /// here either.
+    #[doc(hidden)]
+    fn unchecked_links(&self, other: &ScopeContext, data: &Everything) -> Vec<NullLink> {
+        if self.unknown_guards {
+            return Vec::new();
+        }
+        let mut unchecked = Vec::new();
+        for needed in &other.needed_links {
+            let is_present = |(kind, name): &(NameKind, Text)| {
+                self.known.find(*kind, name).is_some_and(|(_, temp)| temp != Temporary::Wiped)
+            };
+            if needed.absent.iter().any(is_present) {
+                continue;
+            }
+            let adopt_name = |_: usize| {
+                let (kind, name) = needed.name.as_ref()?;
+                let (idx, temp) = self.known.find(*kind, name)?;
+                (temp != Temporary::Wiped).then(|| self.named_place(idx))
+            };
+            let Some(place) = self.adopt_place(&needed.place, &adopt_name, data) else { continue };
+            let Place::Link(link) = &place else { continue };
+            let from = needed.from & self.place_scopes(&link.0, data);
+            if link_may_be_null(from, needed.token.as_str())
+                && !self.known.links.contains_key(&place)
+            {
+                let name = self.name_from_caller(&place);
+                let token = needed.token.clone();
+                unchecked.push(NullLink {
+                    place,
+                    from,
+                    name,
+                    absent: needed.absent.clone(),
+                    token,
+                });
+            }
+        }
+        unchecked
+    }
+
+    /// If the chain of links to `place` starts at a name that must come from the caller, or that the
+    /// script checked, then return that name.
+    #[doc(hidden)]
+    fn name_from_caller(&self, place: &Place) -> Option<(NameKind, Text)> {
+        let Place::Named(idx) = place.base() else { return None };
+        let is_input = self.is_input.get(*idx).is_some_and(Option::is_some);
+        if !is_input && !self.checked.contains(idx) {
+            return None;
+        }
+        [NameKind::Scope, NameKind::Local].into_iter().find_map(|kind| {
+            let mut names = self.known.get(kind).iter();
+            names.find(|(_, (i, _))| i == idx).map(|(name, _)| (kind, name.clone()))
+        })
     }
 
     /// Return the index of the `named` entry for the fact that the link to `place` exists, or make
@@ -1587,14 +1724,18 @@ impl ScopeContext {
 
     /// Open a new scope level for the items of the iterator `token`, which are of type `scopes`.
     pub fn open_iterator(&mut self, scopes: Scopes, token: &Token, data: &Everything) {
-        let is_owned =
-            iterator_items_are_owned(token.as_str()) && self.scopes(data) == Scopes::Country;
+        // Without the `every_` or other prefix
+        let name = token.split_once('_').map(|(_, name)| name);
+        // The items of a scripted list are some of the items of its base iterator
+        let base = name.as_ref().map(|name| data.scripted_lists.base(name).unwrap_or(name));
+        let base = base.map_or("", Token::as_str);
+        let is_owned = iterator_items_are_owned(base) && self.scopes(data) == Scopes::Country;
         let parent = self.this_place();
         self.open_scope(scopes, token.clone());
         if is_owned {
             self.owners.insert(self.this_place(), parent);
         }
-        if let Some(link) = link_implied_by_iterator(token.as_str()) {
+        if let Some(link) = link_implied_by_iterator(base) {
             self.exists_links(self.this_place(), link, token);
         }
     }
@@ -1749,14 +1890,18 @@ impl ScopeContext {
         } else {
             self.link_place(inscopes == Scopes::None, name)
         };
-        if self.strict_scopes
-            && !self.no_warn
+        let from = self.scopes(data);
+        if !self.no_warn
             && !self.unknown_guards
             && self.null_link.is_none()
-            && link_can_be_null(self.scopes(data), name.as_str())
+            && link_may_be_null(from, name.as_str())
+            && (!self.strict_scopes || link_can_be_null(from, name.as_str()))
             && !self.known.links.contains_key(&place)
         {
-            self.null_link = Some(token.clone());
+            let name = self.name_from_caller(&place);
+            let absent = self.known.absent.keys().cloned().collect();
+            let token = token.clone();
+            self.null_link = Some(NullLink { place: place.clone(), from, name, absent, token });
         }
         self.replace_entry(ScopeEntry::Scope(outscopes, Reason::Token(token.clone())), place);
     }
@@ -1838,7 +1983,8 @@ impl ScopeContext {
                 ScopeEntry::Scope(Scopes::None, Reason::Builtin(self.source.clone()))
             };
             self.scope_stack.insert(0, entry);
-            let place = self.unique_place();
+            self.unique_places += 1;
+            let place = Place::Outside(self.unique_places);
             self.places.insert(0, place);
             self.prev_levels += 1;
         }
@@ -2467,6 +2613,10 @@ impl ScopeContext {
 
         // Compare restrictions on named scopes and local variables
         self.expect_inputs(other, key, data);
+        // This must be done before their names become our names
+        for link in self.unchecked_links(other, data) {
+            self.need_link(link, Some(key));
+        }
         self.adopt_fired(other, data);
         for kind in [NameKind::Scope, NameKind::Local] {
             for (name, &(oidx, otemp)) in other.known.get(kind) {
@@ -3113,6 +3263,96 @@ mod tests {
         sc.forget_checks(checkpoint);
         assert!(may_be_null(&mut sc, "heir", &data));
         assert!(!may_be_null(&mut sc, "power_bloc", &data));
+    }
+
+    /// For comparing with the result of [`unchecked()`]
+    const NO_LINKS: [&str; 0] = [];
+
+    /// Return the links that a scripted trigger consisting of `script` needs, and that are still
+    /// unchecked if it's called after a check that `guard` is true.
+    fn unchecked(guard: &'static str, script: &'static str) -> Vec<String> {
+        let data = no_data();
+        let mut sc = ScopeContext::new(Scopes::Country, token("root"));
+        sc.define_name("x", Scopes::Country, token("x"));
+        assume(&mut sc, guard, &data);
+        let mut callee = callee();
+        assume(&mut callee, script, &data);
+        sc.expect_inputs(&callee, &token("callee"), &data);
+        let links = sc.unchecked_links(&callee, &data);
+        links.iter().map(|link| link.token.to_string()).collect()
+    }
+
+    #[test]
+    fn callee_needs_links_from_caller() {
+        let script = "power_bloc = { always = yes }";
+        assert_eq!(unchecked("always = yes", script), ["power_bloc"]);
+        assert_eq!(unchecked("exists = power_bloc", script), NO_LINKS);
+        assert_eq!(unchecked("exists = scope:x.power_bloc", script), ["power_bloc"]);
+        assert_eq!(unchecked("always = yes", "power_bloc ?= { always = yes }"), NO_LINKS);
+        let script = "scope:x.power_bloc = { always = yes }";
+        assert_eq!(unchecked("exists = power_bloc", script), ["power_bloc"]);
+        assert_eq!(unchecked("exists = scope:x.power_bloc", script), NO_LINKS);
+    }
+
+    #[test]
+    fn callee_needs_links_of_name_that_it_checked() {
+        let script = "exists = scope:x scope:x.power_bloc = { always = yes }";
+        assert_eq!(unchecked("always = yes", script), ["power_bloc"]);
+        assert_eq!(unchecked("exists = scope:x.power_bloc", script), NO_LINKS);
+        let script = "exists = scope:y scope:y.power_bloc = { always = yes }";
+        assert_eq!(unchecked("always = yes", script), NO_LINKS);
+    }
+
+    #[test]
+    fn callee_only_needs_link_if_name_is_absent() {
+        // The caller has `scope:x` but not `scope:y`
+        let script =
+            "trigger_if = { limit = { NOT = { exists = scope:x } } power_bloc = { always = yes } }";
+        assert_eq!(unchecked("always = yes", script), NO_LINKS);
+        let script =
+            "trigger_if = { limit = { NOT = { exists = scope:y } } power_bloc = { always = yes } }";
+        assert_eq!(unchecked("always = yes", script), ["power_bloc"]);
+    }
+
+    #[test]
+    fn caller_decides_scope_type_for_callee() {
+        // Only political movements can be without a culture
+        let data = no_data();
+        for (scopes, count) in [(Scopes::PoliticalMovement, 1), (Scopes::Character, 0)] {
+            let sc = ScopeContext::new(scopes, token("root"));
+            let mut callee = callee();
+            assume(&mut callee, "culture = { always = yes }", &data);
+            assert_eq!(callee.needed_links.len(), 1);
+            assert_eq!(sc.unchecked_links(&callee, &data).len(), count);
+        }
+    }
+
+    #[test]
+    fn needed_links_are_passed_on_to_outer_caller() {
+        let data = no_data();
+        let mut inner = callee();
+        assume(&mut inner, "scope:x.power_bloc = { always = yes }", &data);
+        let mut outer = callee();
+        outer.expect_compatibility(&inner, &token("inner"), &data);
+        assert_eq!(outer.needed_links.len(), 1);
+        let mut sc = ScopeContext::new(Scopes::Country, token("root"));
+        sc.define_name("x", Scopes::Country, token("x"));
+        assert_eq!(sc.unchecked_links(&outer, &data).len(), 1);
+        assume(&mut sc, "exists = scope:x.power_bloc", &data);
+        assert!(sc.unchecked_links(&outer, &data).is_empty());
+    }
+
+    #[test]
+    fn callee_does_not_pass_on_its_own_objects() {
+        let data = no_data();
+        let mut callee = callee();
+        callee.set_scripted_body(None);
+        assume(&mut callee, "any_country = { power_bloc = { always = yes } }", &data);
+        assert!(callee.needed_links.is_empty());
+        // This depends on whether the caller has `scope:x`
+        let script = "any_country = { trigger_if = { limit = { NOT = { exists = scope:x } } power_bloc = { always = yes } } }";
+        assume(&mut callee, script, &data);
+        assert_eq!(callee.needed_links.len(), 1);
     }
 
     #[test]

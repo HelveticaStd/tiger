@@ -137,18 +137,30 @@ impl Errors<'_> {
                 let mut iterator =
                     occurrences.iter().filter(|pointers| !self.should_ignore(report, pointers));
                 match report.style {
+                    // The other pointers are only an example of how the script is called,
+                    // so report each place in the script once.
+                    LogReportStyle::Full if report.key == ErrorKey::NullScope => {
+                        let mut examples: TigerHashMap<Loc, &LogReportPointers> =
+                            TigerHashMap::default();
+                        for pointers in iterator {
+                            examples
+                                .entry(pointers[0].loc)
+                                .and_modify(|first| *first = min_by(*first, pointers, cmp_locs))
+                                .or_insert(pointers);
+                        }
+                        Box::new(
+                            examples
+                                .into_values()
+                                .map(move |pointers| (report, Cow::Borrowed(pointers), 0)),
+                        )
+                    }
                     LogReportStyle::Full => {
                         if consolidate && LOG_ONCE.contains(&report.key) {
                             if let Some(initial) = iterator.next() {
                                 let (pointers, additional_count) = iterator.fold(
                                     (initial, 0usize),
                                     |(first_occurrence, count), e| {
-                                        (
-                                            min_by(first_occurrence, e, |a, b| {
-                                                a.iter().map(|e| e.loc).cmp(b.iter().map(|e| e.loc))
-                                            }),
-                                            count + 1,
-                                        )
+                                        (min_by(first_occurrence, e, cmp_locs), count + 1)
                                     },
                                 );
                                 Box::new(once((report, Cow::Borrowed(pointers), additional_count)))
@@ -387,6 +399,12 @@ pub fn log((report, pointers): LogReport) {
     record(|| SideEffect::Report((report.clone(), pointers.clone())));
     let pointers = pointed_msg_expansion(pointers);
     Errors::get_mut().push_report(report, pointers);
+}
+
+/// Compare the locations of two reports, for sorting.
+#[allow(clippy::trivially_copy_pass_by_ref)] // the signature is required by `min_by`
+fn cmp_locs(a: &&LogReportPointers, b: &&LogReportPointers) -> Ordering {
+    a.iter().map(|p| p.loc).cmp(b.iter().map(|p| p.loc))
 }
 
 /// Expand `Vec<PointedMessage>`.

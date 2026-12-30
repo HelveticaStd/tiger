@@ -20,6 +20,8 @@ pub enum Place {
     Named(usize),
     /// An object about which nothing else is known, such as the current item of an iterator
     Unique(usize),
+    /// An unknown scope level outside of the scripted effect, scripted trigger or script value
+    Outside(usize),
     /// The object that is reached from a place by following a link, such as `ruler` or `c:GBR`
     Link(Arc<(Place, Text)>),
 }
@@ -37,6 +39,15 @@ impl Place {
             _ => None,
         })
         .filter(|place| matches!(place, Place::Link(_)))
+    }
+
+    /// Return the place where the chain of links to this place starts.
+    pub fn base(&self) -> &Place {
+        let mut place = self;
+        while let Place::Link(link) = place {
+            place = &link.0;
+        }
+        place
     }
 
     /// Return what this place is called in a script that is fired with `this` as its `root`.

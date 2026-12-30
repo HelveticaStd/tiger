@@ -124,6 +124,8 @@ impl ScriptedGui {
                     .push();
             }
             let mut sc = ScopeContext::new(scope, &code.name);
+            // The widget may only be visible where the links that the script uses exist
+            sc.set_unknown_guards();
 
             // Get the additional scopes
             if !add_gui_scopes(&mut sc, &chain.codes[2..], data, context_sc, dc, true) {

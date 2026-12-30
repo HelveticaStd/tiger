@@ -176,6 +176,8 @@ fn scope_context_from_chain(
         } else {
             ScopeContext::new_unrooted(Scopes::all(), &first.name)
         };
+        // The text or widget may only be visible where the links that it uses exist
+        sc.set_unknown_guards();
         return add_gui_scopes(&mut sc, rest, data, context_sc, dc, false).then_some(sc);
     }
 
@@ -184,7 +186,9 @@ fn scope_context_from_chain(
         && last.name.is("MakeScope")
     {
         let root = deduce_scope(codes, data, context_sc, dc);
-        return Some(ScopeContext::new(root, &last.name));
+        let mut sc = ScopeContext::new(root, &last.name);
+        sc.set_unknown_guards();
+        return Some(sc);
     }
 
     None

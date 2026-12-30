@@ -10,12 +10,19 @@ use crate::scopes::Scopes;
 use crate::token::Token;
 use crate::vic3::data::movements::movement_identity_links;
 
+/// Return the scope types on which the link `name` can lead nowhere.
+fn nullable_scopes(name: &str) -> Scopes {
+    NULLABLE_MAP.get(Lowercase::new(name).as_str()).copied().unwrap_or(Scopes::empty())
+}
+
 /// Return true iff the link `name` can lead nowhere on every one of the scope types in `from`.
 pub fn link_can_be_null(from: Scopes, name: &str) -> bool {
-    !from.is_empty()
-        && NULLABLE_MAP
-            .get(Lowercase::new(name).as_str())
-            .is_some_and(|scopes| scopes.contains(from))
+    !from.is_empty() && nullable_scopes(name).contains(from)
+}
+
+/// Return true iff the link `name` can lead nowhere on at least one of the scope types in `from`.
+pub fn link_may_be_null(from: Scopes, name: &str) -> bool {
+    nullable_scopes(name).intersects(from)
 }
 
 /// Return the links that must lead somewhere if the trigger `name` with argument `bv` is true.
@@ -28,10 +35,9 @@ pub fn links_implied_by_trigger(name: &Token, bv: &BV, data: &Everything) -> Vec
     TRIGGERS_MAP.get(name.as_str()).map_or_else(Vec::new, |&link| vec![link])
 }
 
-/// Return the link that leads somewhere for all the items of the iterator `name`, which includes
-/// its `every_` or other prefix.
+/// Return the link that leads somewhere for all the items of the iterator `name`, which is given
+/// without its `every_` or other prefix.
 pub fn link_implied_by_iterator(name: &str) -> Option<&'static str> {
-    let (_, name) = name.split_once('_')?;
     ITERATORS
         .iter()
         .find(|(iterator, _)| name.eq_ignore_ascii_case(iterator))
@@ -43,12 +49,15 @@ pub fn link_implied_by_on_action(name: &str) -> Option<&'static str> {
     ON_ACTIONS.iter().find(|(action, _)| name == *action).map(|&(_, link)| link)
 }
 
+/// Return the link that leads somewhere from the current scope after the effect `name`.
+pub fn link_set_by_effect(name: &str) -> Option<&'static str> {
+    EFFECTS.iter().find(|(effect, _)| name.eq_ignore_ascii_case(effect)).map(|&(_, link)| link)
+}
+
 /// Return true iff all the items of the iterator `name` have the country that it is used on as
-/// their `owner`. The `name` includes its `every_` or other prefix.
+/// their `owner`. The `name` is given without its `every_` or other prefix.
 pub fn iterator_items_are_owned(name: &str) -> bool {
-    name.split_once('_').is_some_and(|(_, name)| {
-        OWNED_ITERATORS.iter().any(|iterator| name.eq_ignore_ascii_case(iterator))
-    })
+    OWNED_ITERATORS.iter().any(|iterator| name.eq_ignore_ascii_case(iterator))
 }
 
 static NULLABLE_MAP: LazyLock<TigerHashMap<&'static str, Scopes>> =
@@ -136,6 +145,10 @@ const ON_ACTIONS: &[(&str, &str)] = &[
     ("on_law_enactment_fail", "currently_enacting_law"),
     ("on_negotiate_with", "currently_enacting_law"),
 ];
+
+/// Effects that make the link lead somewhere.
+const EFFECTS: &[(&str, &str)] =
+    &[("create_power_bloc", "power_bloc"), ("start_enactment", "currently_enacting_law")];
 
 /// Iterators whose items all have the link.
 const ITERATORS: &[(&str, &str)] = &[("power_bloc_member", "power_bloc")];
