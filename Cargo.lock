@@ -1501,7 +1501,7 @@ dependencies = [
 
 [[package]]
 name = "tiger-lib"
-version = "26.12.4"
+version = "26.12.5"
 dependencies = [
  "ahash",
  "ansiterm",
@@ -1533,7 +1533,7 @@ dependencies = [
 
 [[package]]
 name = "tiger-lsp"
-version = "26.12.4"
+version = "26.12.5"
 dependencies = [
  "anyhow",
  "clap",
@@ -1547,7 +1547,7 @@ dependencies = [
 
 [[package]]
 name = "tiger-tables"
-version = "26.12.4"
+version = "26.12.5"
 dependencies = [
  "phf",
  "strum",
@@ -1698,7 +1698,7 @@ checksum = "3a3b425286980a367278453f3b6d28cdcb134b574e5a35824a6ff5eebad50bb6"
 
 [[package]]
 name = "utils"
-version = "26.12.4"
+version = "26.12.5"
 dependencies = [
  "anyhow",
  "clap",
@@ -1716,7 +1716,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
 name = "vic3-tiger"
-version = "26.12.4"
+version = "26.12.5"
 dependencies = [
  "ansiterm",
  "anyhow",
