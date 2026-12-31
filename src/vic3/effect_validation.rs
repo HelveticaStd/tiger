@@ -1,7 +1,7 @@
 use crate::block::{BV, Block, BlockItem, Field};
 use crate::context::{ScopeContext, Temporary};
 use crate::desc::validate_desc;
-use crate::effect::validate_effect_internal;
+use crate::effect::{validate_effect, validate_effect_internal};
 use crate::effect_validation::verify_variable_read;
 use crate::everything::Everything;
 use crate::helpers::TigerHashSet;
@@ -460,7 +460,7 @@ pub fn validate_set_name(
 
 pub fn validate_create_country(
     _key: &Token,
-    _block: &Block,
+    block: &Block,
     _data: &Everything,
     sc: &mut ScopeContext,
     mut vd: Validator,
@@ -470,7 +470,15 @@ pub fn validate_create_country(
     vd.field_target_ok_this("origin", sc, Scopes::Country);
     vd.multi_field_target("state", sc, Scopes::State);
     vd.multi_field_target("province", sc, Scopes::Province);
-    vd.field_effect_rooted("on_created", Tooltipped::No, Scopes::Country);
+    if let Some(tag) = block.get_field_value("tag") {
+        sc.set_country_tag(tag);
+    }
+    vd.field_validated_key_block("on_created", |key, block, data| {
+        let mut created_sc = ScopeContext::new(Scopes::Country, key);
+        created_sc.adopt_country_tags(sc, key);
+        validate_effect(block, data, &mut created_sc, Tooltipped::No);
+        created_sc.record_hint(block, data);
+    });
 }
 
 pub fn validate_create_dynamic_country(

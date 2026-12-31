@@ -108,6 +108,8 @@ impl HistoryEffect {
 
     pub fn validate(&self, data: &Everything) {
         let mut sc = ScopeContext::new(Scopes::None, &self.key);
+        // Which countries exist at the start of the game is decided by the history files themselves
+        sc.ignore_country_tags();
         validate_effect(&self.block, data, &mut sc, Tooltipped::No);
         sc.record_hint(&self.block, data);
     }

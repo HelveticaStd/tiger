@@ -16,7 +16,8 @@ use crate::text::Text;
 use crate::token::{Loc, Token};
 use crate::variables::{VarKind, VarRef};
 use crate::vic3::tables::nullability::{
-    iterator_items_are_owned, link_can_be_null, link_implied_by_iterator, link_may_be_null,
+    is_country_tag, iterator_items_are_owned, link_can_be_null, link_implied_by_iterator,
+    link_may_be_null,
 };
 
 /// When reporting an unknown scope, list alternative scope names if there are not more than this.
@@ -376,6 +377,9 @@ pub struct ScopeContext {
     /// Does this script run in a situation that hides which links were already checked?
     unknown_guards: bool,
 
+    /// Should this script be allowed to use countries such as `c:GBR` without checking them?
+    ignore_country_tags: bool,
+
     /// A token indicating where this context was created and its named scopes were initialized.
     source: Token,
 
@@ -574,6 +578,7 @@ impl ScopeContext {
             null_link: None,
             needed_links: Vec::new(),
             unknown_guards: false,
+            ignore_country_tags: false,
             source: token,
             traceback: Vec::new(),
         }
@@ -615,6 +620,7 @@ impl ScopeContext {
             null_link: None,
             needed_links: Vec::new(),
             unknown_guards: false,
+            ignore_country_tags: false,
             scripted_body: false,
             scripted_body_call: None,
             no_warn: false,
@@ -716,6 +722,7 @@ impl ScopeContext {
         self.check = Check::default();
         self.fired.clear();
         self.needed_links.clear();
+        self.ignore_country_tags = false;
     }
 
     /// Validate event `event_id` with this scope context, if that is useful.
@@ -1476,19 +1483,19 @@ impl ScopeContext {
     /// Declare that the link `name` from `this` leads somewhere from here on, because the script or
     /// the game engine made it so. `token` is the reason.
     pub fn set_link(&mut self, name: &'static str, token: &Token) {
-        self.set_link_of(self.this_place(), name, token);
+        self.set_link_of(self.this_place(), &name.into(), token);
     }
 
     /// Like [`Self::set_link()`], but for the link `name` from the named scope `scope`.
     pub fn set_link_of_scope(&mut self, scope: &'static str, name: &'static str, token: &Token) {
         if let Some((idx, _)) = self.known.find(NameKind::Scope, &scope.into()) {
-            self.set_link_of(self.named_place(idx), name, token);
+            self.set_link_of(self.named_place(idx), &name.into(), token);
         }
     }
 
     #[doc(hidden)]
-    fn set_link_of(&mut self, base: Place, name: &'static str, token: &Token) {
-        let place = Place::link(base, &name.into());
+    fn set_link_of(&mut self, base: Place, name: &Text, token: &Token) {
+        let place = Place::link(base, name);
         let entry = ScopeEntry::Scope(Scopes::all(), Reason::Token(token.clone()));
         let idx = self.add_entry(entry);
         self.known.cleared.remove(&place);
@@ -1515,6 +1522,73 @@ impl ScopeContext {
         }
     }
 
+    /// Declare that the country `tag`, such as `c:GBR`, may not exist from here on.
+    pub fn clear_country_tag(&mut self, tag: &Token) {
+        self.clear_place(Place::link(Place::Global, tag.text()));
+    }
+
+    /// Declare that the country with this `tag`, such as `GBR`, exists from here on.
+    pub fn set_country_tag(&mut self, tag: &Token) {
+        self.set_link_of(Place::Global, &format!("c:{tag}").into(), tag);
+    }
+
+    /// Declare that `this` is now the country with this `tag`, such as `GBR`. If `this` was reached
+    /// through its old tag, then that one does not exist anymore.
+    pub fn change_country_tag(&mut self, tag: &Token) {
+        let place = self.this_place();
+        if matches!(&place, Place::Link(link) if is_country_tag(link.1.as_str())) {
+            self.clear_place(place);
+        }
+        self.set_country_tag(tag);
+    }
+
+    /// Take over from `other` which countries such as `c:GBR` exist. `token` is the reason.
+    pub fn adopt_country_tags(&mut self, other: &ScopeContext, token: &Token) {
+        self.unknown_guards |= other.unknown_guards;
+        self.ignore_country_tags |= other.ignore_country_tags;
+        for place in other.known.links.keys().filter(|place| *place.base() == Place::Global) {
+            let entry = ScopeEntry::Scope(Scopes::all(), Reason::Token(token.clone()));
+            let idx = self.add_entry(entry);
+            self.known.links.insert(place.clone(), idx);
+        }
+    }
+
+    /// Declare that the script being validated next may use countries such as `c:GBR` without
+    /// checking them. This does not apply to the events that it fires.
+    pub fn ignore_country_tags(&mut self) {
+        self.ignore_country_tags = true;
+    }
+
+    /// If the scope chain `target` starts with a country such as `c:GBR`, then return that part.
+    #[doc(hidden)]
+    fn country_tag_in(target: &Token) -> Option<Token> {
+        let first = target.split_once('.').map_or_else(|| target.clone(), |(first, _)| first);
+        is_country_tag(first.as_str()).then_some(first)
+    }
+
+    /// This is called when the game logs an error if `target` starts with a country that does not
+    /// exist. Warn if that can happen.
+    pub fn need_country_tag(&mut self, target: &Token) {
+        if self.no_warn || self.unknown_guards || self.ignore_country_tags {
+            return;
+        }
+        let Some(token) = Self::country_tag_in(target) else { return };
+        let place = Place::link(Place::Global, token.text());
+        if !self.known.links.contains_key(&place) {
+            let absent = self.known.absent.keys().cloned().collect();
+            let link = NullLink { place, from: Scopes::all(), name: None, absent, token };
+            self.need_link(link, None);
+        }
+    }
+
+    /// This is called when the trigger being validated is only true if the country that `target`
+    /// starts with exists.
+    pub fn exists_country_tag(&mut self, target: &Token) {
+        if let Some(token) = Self::country_tag_in(target) {
+            self.exists_place(&Place::link(Place::Global, token.text()), &token);
+        }
+    }
+
     /// Forget that `place` exists, and everything that was reached from there.
     #[doc(hidden)]
     fn clear_place(&mut self, place: Place) {
@@ -1529,6 +1603,15 @@ impl ScopeContext {
     pub fn warn_null_link(&mut self) {
         if let Some(link) = self.null_link.take() {
             self.need_link(link, None);
+        }
+    }
+
+    /// Like [`Self::warn_null_link()`], for the right-hand side of a comparison or a part of a script
+    /// value. There, the game logs an error for a country that does not exist, but not for all other
+    /// links.
+    pub fn warn_null_target(&mut self) {
+        if self.null_link.as_ref().is_some_and(|link| is_country_tag(link.token.as_str())) {
+            self.warn_null_link();
         }
     }
 
@@ -1551,7 +1634,11 @@ impl ScopeContext {
                 self.needed_links.push(link);
             }
         } else if link_can_be_null(from, token.as_str()) {
-            let info = "the game logs an error if it doesn't. Check it with `exists = ` first, or use `?=` instead of `=`";
+            let info = if is_country_tag(token.as_str()) {
+                "the game logs an error if it doesn't. Check it with `exists = ` first. On the left-hand side you can also use `?=`"
+            } else {
+                "the game logs an error if it doesn't. Check it with `exists = ` first, or use `?=` instead of `=`"
+            };
             let msg = format!("`{token}` might not exist here");
             let builder = warn(ErrorKey::NullScope).msg(msg).info(info).loc(token);
             if let Some(key) = call {
@@ -1572,6 +1659,9 @@ impl ScopeContext {
         }
         let mut unchecked = Vec::new();
         for needed in &other.needed_links {
+            if self.ignore_country_tags && is_country_tag(needed.token.as_str()) {
+                continue;
+            }
             let is_present = |(kind, name): &(NameKind, Text)| {
                 self.known.find(*kind, name).is_some_and(|(_, temp)| temp != Temporary::Wiped)
             };
@@ -2031,8 +2121,10 @@ impl ScopeContext {
             self.link_place(inscopes == Scopes::None, name)
         };
         let from = self.scopes(data);
-        if !self.no_warn
-            && !self.unknown_guards
+        let is_ignored = self.no_warn
+            || self.unknown_guards
+            || (self.ignore_country_tags && is_country_tag(name.as_str()));
+        if !is_ignored
             && self.null_link.is_none()
             && link_may_be_null(from, name.as_str())
             && (!self.strict_scopes || link_can_be_null(from, name.as_str()))
@@ -3665,6 +3757,49 @@ mod tests {
         assume(&mut sc, "exists = currently_enacting_law", &data);
         sc.expect_compatibility(&callee, &token("callee"), &data);
         assert!(!may_be_null(&mut sc, "currently_enacting_law", &data));
+    }
+
+    /// Return the links that a scripted effect consisting of `script` needs from its caller.
+    fn needed_by(script: &'static str) -> Vec<String> {
+        let mut sc = effect_body();
+        run(&mut sc, script, &no_data());
+        sc.needed_links.iter().map(|link| link.token.to_string()).collect()
+    }
+
+    #[test]
+    fn country_tag_must_be_checked() {
+        assert_eq!(needed_by("c:GER = { save_scope_as = x }"), ["c:GER"]);
+        assert_eq!(needed_by("c:GER ?= { save_scope_as = x }"), NO_LINKS);
+        assert_eq!(needed_by("if = { limit = { this = c:GER } }"), ["c:GER"]);
+        assert_eq!(needed_by("if = { limit = { this ?= c:GER } }"), ["c:GER"]);
+        assert_eq!(needed_by("if = { limit = { exists = c:GER this = c:GER } }"), NO_LINKS);
+    }
+
+    #[test]
+    fn country_tag_in_argument_depends_on_effect() {
+        assert_eq!(needed_by("end_truce = c:GER"), ["c:GER"]);
+        assert_eq!(needed_by("annex = c:GER"), NO_LINKS);
+        assert_eq!(needed_by("if = { limit = { is_subject_of = c:GER } }"), ["c:GER"]);
+        assert_eq!(needed_by("if = { limit = { has_war_with = c:GER } }"), NO_LINKS);
+        let script = "if = { limit = { has_war_with = c:GER } end_truce = c:GER }";
+        assert_eq!(needed_by(script), NO_LINKS);
+    }
+
+    #[test]
+    fn effects_change_which_countries_exist() {
+        let data = no_data();
+        let mut sc = ScopeContext::new(Scopes::Country, token("root"));
+        assert!(may_be_null(&mut sc, "c:GER", &data));
+        run(&mut sc, "create_country = { tag = GER }", &data);
+        assert!(!may_be_null(&mut sc, "c:GER", &data));
+        run(&mut sc, "annex = c:GER", &data);
+        assert!(may_be_null(&mut sc, "c:GER", &data));
+        sc.ignore_country_tags();
+        assert!(!may_be_null(&mut sc, "c:GER", &data));
+        let mut sc = ScopeContext::new(Scopes::Country, token("root"));
+        run(&mut sc, "c:LUX ?= { change_tag = GER }", &data);
+        assert!(!may_be_null(&mut sc, "c:GER", &data));
+        assert!(may_be_null(&mut sc, "c:LUX", &data));
     }
 
     #[test]

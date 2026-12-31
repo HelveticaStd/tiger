@@ -25,7 +25,8 @@ use crate::validate::{
 use crate::validator::{Validator, ValueValidator};
 use crate::variables::VarKind;
 use crate::vic3::tables::nullability::{
-    link_cleared_by_effect, link_set_by_effect, links_to_target_cleared_by_effect,
+    country_needed_by, country_tag_cleared_by_effect, link_cleared_by_effect, link_set_by_effect,
+    links_to_target_cleared_by_effect,
 };
 use crate::vic3::tables::renames::{RENAMED_EFFECTS, rename};
 
@@ -365,6 +366,9 @@ pub fn validate_effect_field(
             }
             Effect::Unchecked | Effect::UncheckedTodo => (),
         }
+        if let Some(country) = country_needed_by(key.as_str(), bv) {
+            sc.need_country_tag(country);
+        }
         if let Some(link) = link_set_by_effect(key.as_str()) {
             sc.set_link(link, key);
         }
@@ -373,6 +377,14 @@ pub fn validate_effect_field(
         }
         for link in links_to_target_cleared_by_effect(key.as_str(), bv) {
             sc.clear_link_to_this(link);
+        }
+        if let Some(tag) = country_tag_cleared_by_effect(key.as_str(), bv) {
+            sc.clear_country_tag(tag);
+        }
+        if key.lowercase_is("change_tag")
+            && let Some(tag) = bv.get_value()
+        {
+            sc.change_country_tag(tag);
         }
         return has_tooltip && tooltipped.is_tooltipped();
     }

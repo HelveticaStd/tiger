@@ -33,7 +33,9 @@ use crate::validate::{
 };
 use crate::validator::Validator;
 use crate::variables::{VarKind, VarRef};
-use crate::vic3::tables::nullability::links_implied_by_trigger;
+use crate::vic3::tables::nullability::{
+    country_implied_by_trigger, country_needed_by, links_implied_by_trigger,
+};
 use crate::vic3::tables::renames::{RENAMED_TRIGGERS, rename};
 
 /// Look up a trigger token that evaluates to a trigger value.
@@ -566,6 +568,12 @@ pub fn validate_trigger_key_bv(
                         negated,
                         max_sev,
                     );
+                    if let Some(country) = country_needed_by(part.as_str(), bv) {
+                        sc.need_country_tag(country);
+                    }
+                    if let Some(country) = country_implied_by_trigger(part.as_str(), bv) {
+                        sc.exists_country_tag(country);
+                    }
                     let implied = links_implied_by_trigger(part, bv, data);
                     if !implied.is_empty() {
                         let is_no = bv.get_value().is_some_and(|token| token.lowercase_is("no"));
@@ -632,7 +640,7 @@ pub fn validate_trigger_rhs(
             let narrow = !sc.is_this_from_variable();
             sc.close();
             if let Some(token) = bv.expect_value() {
-                validate_target_internal(token, data, sc, scopes, narrow);
+                validate_used_target(token, data, sc, scopes, narrow);
             }
         } else if sc.can_be(Scopes::Value, data) {
             sc.close();
@@ -654,7 +662,7 @@ pub fn validate_trigger_rhs(
             let scopes = sc.scopes(data);
             let narrow = !sc.is_this_from_variable();
             sc.close();
-            let target = validate_target_internal(t, data, sc, scopes, narrow);
+            let target = validate_used_target(t, data, sc, scopes, narrow);
             // It's also true if both sides don't exist, but that is never intended
             sc.exists_place(&place, key);
             if let Some(place) = target.place {
@@ -1361,6 +1369,25 @@ impl Target {
     }
 }
 
+/// Like [`validate_target_ok_this`], for a value that is used in a calculation.
+pub fn validate_value_target(token: &Token, data: &Everything, sc: &mut ScopeContext) -> Scopes {
+    validate_used_target(token, data, sc, Scopes::Value | Scopes::Bool, true).scopes
+}
+/// Like [`validate_target_internal`], for a target that the game logs an error about if it does not
+/// exist.
+fn validate_used_target(
+    token: &Token,
+    data: &Everything,
+    sc: &mut ScopeContext,
+    outscopes: Scopes,
+    narrow: bool,
+) -> Target {
+    let target = validate_target_internal(token, data, sc, outscopes, narrow);
+    if !token.is_number() {
+        sc.warn_null_target();
+    }
+    target
+}
 /// Like [`validate_target_ok_this`], but `narrow` says whether the target's source (a named
 /// scope, `root`, etc.) may be narrowed to `outscopes`. Pass false when `outscopes` is itself a
 /// weak deduction, such as the scope types of a variable on the other side of a comparison.

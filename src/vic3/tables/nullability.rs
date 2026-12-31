@@ -10,8 +10,70 @@ use crate::scopes::Scopes;
 use crate::token::Token;
 use crate::vic3::data::movements::movement_identity_links;
 
+/// Return true iff `name` is a link to a country by its tag, such as `c:GBR`.
+pub fn is_country_tag(name: &str) -> bool {
+    name.get(..2).is_some_and(|prefix| prefix.eq_ignore_ascii_case("c:"))
+}
+
+/// Return the country tag, such as `c:GBR`, that leads nowhere after the effect `name` with argument
+/// `bv`. Only `annex` was tested in the game.
+pub fn country_tag_cleared_by_effect<'a>(name: &str, bv: &'a BV) -> Option<&'a Token> {
+    let effects = ["annex", "annex_as_civil_war", "annex_with_incorporation"];
+    let is_annex = effects.iter().any(|effect| name.eq_ignore_ascii_case(effect));
+    let token = bv.get_value().filter(|_| is_annex)?;
+    (is_country_tag(token.as_str()) && !token.as_str().contains('.')).then_some(token)
+}
+
+/// If the game logs an error when the trigger or effect `name` with argument `bv` gets a country that
+/// does not exist, then return that argument.
+pub fn country_needed_by<'a>(name: &str, bv: &'a BV) -> Option<&'a Token> {
+    country_argument(COUNTRY_NEEDED, name, bv)
+}
+
+/// If the trigger `name` with argument `bv` is only true if a country exists, then return the
+/// argument with that country.
+pub fn country_implied_by_trigger<'a>(name: &str, bv: &'a BV) -> Option<&'a Token> {
+    country_argument(COUNTRY_TRIGGERS, name, bv)
+}
+
+fn country_argument<'a>(table: &[(&str, &str)], name: &str, bv: &'a BV) -> Option<&'a Token> {
+    let &(_, field) = table.iter().find(|(key, _)| name.eq_ignore_ascii_case(key))?;
+    if field.is_empty() { bv.get_value() } else { bv.get_block()?.get_field_value(field) }
+}
+
+/// Triggers and effects that log an error if their argument is a country that does not exist, with
+/// the field that the country is in, if any. Only the ones that did so in a game test are listed.
+///
+/// These were silent: `add_to_list`, `add_to_variable_list`, `annex`, `copy_laws`, `has_truce_with`,
+/// `has_war_with`, `is_in_same_power_bloc`, `is_target_in_variable_list` and `set_variable`.
+const COUNTRY_NEEDED: &[(&str, &str)] = &[
+    ("change_relations", "country"),
+    ("end_truce", ""),
+    ("has_diplomatic_pact", "who"),
+    ("is_adjacent_to_country", ""),
+    ("is_subject_of", ""),
+    ("play_as", ""),
+    ("set_relations", "country"),
+    ("set_state_owner", ""),
+    ("transfer_character", ""),
+];
+
+/// Triggers that were false in a game test if the country did not exist.
+const COUNTRY_TRIGGERS: &[(&str, &str)] = &[
+    ("has_diplomatic_pact", "who"),
+    ("has_truce_with", ""),
+    ("has_war_with", ""),
+    ("is_adjacent_to_country", ""),
+    ("is_in_same_power_bloc", ""),
+    ("is_subject_of", ""),
+];
+
 /// Return the scope types on which the link `name` can lead nowhere.
 fn nullable_scopes(name: &str) -> Scopes {
+    if is_country_tag(name) {
+        // It doesn't depend on the current scope. Any country can be missing from the map.
+        return Scopes::all();
+    }
     NULLABLE_MAP.get(Lowercase::new(name).as_str()).copied().unwrap_or(Scopes::empty())
 }
 

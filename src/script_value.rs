@@ -14,7 +14,7 @@ use crate::report::{ErrorKey, Severity, err, tips, untidy, warn};
 use crate::scopes::{Scopes, scope_iterator};
 use crate::token::Token;
 use crate::tooltipped::Tooltipped;
-use crate::trigger::{validate_target_ok_this, validate_trigger, validate_trigger_key_bv};
+use crate::trigger::{validate_trigger, validate_trigger_key_bv, validate_value_target};
 use crate::validate::{
     ListType, precheck_iterator_fields, validate_ifelse_sequence, validate_inside_iterator,
     validate_iterator_fields, validate_scope_chain, validate_type_scope_block,
@@ -426,10 +426,10 @@ fn validate_bv_ctx(
     check_desc: bool,
     ctx: Context,
 ) {
-    // Using validate_target_ok_this here because when chaining script values to each other, you often do `value = this`
+    // `this` is ok here because when chaining script values to each other, you often do `value = this`
     match bv {
         BV::Value(t) => {
-            validate_target_ok_this(t, data, sc, Scopes::Value | Scopes::Bool);
+            validate_value_target(t, data, sc);
         }
         BV::Block(b) => {
             let mut vd = Validator::new(b, data);
@@ -438,7 +438,7 @@ fn validate_bv_ctx(
                 let vec = vd.values();
                 if vec.len() == 2 {
                     for v in vec {
-                        validate_target_ok_this(v, data, sc, Scopes::Value | Scopes::Bool);
+                        validate_value_target(v, data, sc);
                     }
                 } else {
                     warn(ErrorKey::Validation).msg("invalid script value range").loc(b).push();
