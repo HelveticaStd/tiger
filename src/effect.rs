@@ -25,8 +25,8 @@ use crate::validate::{
 use crate::validator::{Validator, ValueValidator};
 use crate::variables::VarKind;
 use crate::vic3::tables::nullability::{
-    country_needed_by, country_tag_cleared_by_effect, is_annexing_effect, link_cleared_by_effect,
-    link_set_by_effect, links_to_target_cleared_by_effect,
+    country_needed_by, country_tag_cleared_by_effect, is_annexing_effect, is_cleanup_effect,
+    link_cleared_by_effect, link_set_by_effect, links_to_target_cleared_by_effect,
 };
 use crate::vic3::tables::renames::{RENAMED_EFFECTS, rename};
 
@@ -221,6 +221,7 @@ pub fn validate_effect_field(
         // Effects such as `save_scope_as` work on anything, and don't need it to be alive
         if inscopes.intersects(Scopes::Country | Scopes::Character)
             && !inscopes.contains(Scopes::all_but_none())
+            && !is_cleanup_effect(key.as_str(), bv)
         {
             sc.warn_dead_this(key);
         }

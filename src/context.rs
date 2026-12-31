@@ -314,6 +314,10 @@ pub struct ScopeContext {
     /// If this is the body of a scripted effect, the events and `on_actions` that it fires.
     fired: Vec<Fired>,
 
+    /// If this is the body of a scripted effect, the objects that it uses or stores without checking
+    /// that they are alive.
+    needed_alive: Vec<AliveNeed>,
+
     /// Where the script saved a named scope, set a local variable, or added to a local variable list,
     /// by index into `named`. Entries that were supplied by the game engine or by the caller, or that
     /// are only known because the script checked them, are not here.
@@ -478,6 +482,20 @@ struct NullLink {
     is_stored: bool,
 }
 
+/// A place where a scripted effect uses an object that its caller may have annexed or killed.
+#[derive(Clone, Debug)]
+struct AliveNeed {
+    place: Place,
+    /// If the place starts at a name that came from the caller, this is that name.
+    name: Option<(NameKind, Text)>,
+    /// Names that the script found not to exist before it used the object. If the caller does have
+    /// one of them, then the object is not used.
+    absent: Vec<(NameKind, Text)>,
+    /// The effect that is used on the object, or the target that is stored
+    token: Token,
+    is_stored: bool,
+}
+
 /// Information about a temporarily suspended scope-building operation.
 /// This is used in constructs like `squared_distance(prev.capital_province)`,
 /// where the builder scope opened by `squared_distance` needs to be preserved
@@ -504,6 +522,8 @@ pub struct Signature {
     local_list_names: Vec<(Text, Scopes)>,
     /// The links that the caller checked, and whether there may be others
     links: Vec<String>,
+    /// The objects that were annexed or killed
+    dead: Vec<String>,
     unknown_guards: bool,
 }
 
@@ -582,6 +602,7 @@ impl ScopeContext {
             no_warn: false,
             null_link: None,
             needed_links: Vec::new(),
+            needed_alive: Vec::new(),
             unknown_guards: false,
             ignore_country_tags: false,
             source: token,
@@ -603,6 +624,7 @@ impl ScopeContext {
             named_places: BTreeMap::default(),
             owners: BTreeMap::default(),
             root: ScopeEntry::Scope(Scopes::all(), Reason::Token(token.clone())),
+            needed_alive: Vec::new(),
             known: KnownNames::default(),
             scope_list_names: TigerHashMap::default(),
             local_list_names: TigerHashMap::default(),
@@ -713,6 +735,9 @@ impl ScopeContext {
         let cleared = std::mem::take(&mut self.known.cleared);
         self.known.cleared =
             cleared.into_iter().map(|place| place.rebase(this, &old_root)).collect();
+        let dead = std::mem::take(&mut self.known.dead);
+        self.known.dead =
+            dead.into_iter().map(|(place, token)| (place.rebase(this, &old_root), token)).collect();
     }
 
     /// Go back to a single scope level that is the same as `root`, outside of any script.
@@ -727,7 +752,7 @@ impl ScopeContext {
         self.check = Check::default();
         self.fired.clear();
         self.needed_links.clear();
-        self.known.dead.clear();
+        self.needed_alive.clear();
         self.ignore_country_tags = false;
     }
 
@@ -820,8 +845,15 @@ impl ScopeContext {
         for (place, &oidx) in &callee.known.links {
             let place = self.translate_place(place, &mut translation, data);
             let (_, reason) = callee.resolve_named(oidx, data);
+            if !callee.checked.contains(&oidx) {
+                self.forget_dead(&place);
+            }
             let idx = self.link_index(&place, reason.token());
             self.known.links.insert(place, idx);
+        }
+        for (place, token) in &callee.known.dead {
+            let place = self.translate_place(place, &mut translation, data);
+            self.known.dead.insert(place, token.clone());
         }
         self.translate_place(root, &mut translation, data)
     }
@@ -1606,7 +1638,7 @@ impl ScopeContext {
         // It may refer to another object now, so forget what was known about the old one
         self.known.links.retain(|known, _| known.links().all(|link| *link != place));
         self.known.cleared.remove(&place);
-        self.known.dead.retain(|dead, _| dead.links().all(|link| *link != place));
+        self.forget_dead(&place);
         let entry = ScopeEntry::Scope(Scopes::all(), Reason::Token(name.clone()));
         let idx = self.add_entry(entry);
         self.known.links.insert(place, idx);
@@ -1643,10 +1675,17 @@ impl ScopeContext {
     fn clear_place(&mut self, place: Place) {
         if matches!(place, Place::Link(_)) {
             self.known.links.retain(|known, _| known.links().all(|link| *link != place));
+            self.forget_dead(&place);
             self.known.cleared.insert(place);
         }
     }
 
+    /// Forget that the object at `place` is dead, and the ones that were reached from there, because
+    /// `place` may refer to another object now.
+    #[doc(hidden)]
+    fn forget_dead(&mut self, place: &Place) {
+        self.known.dead.retain(|dead, _| dead.links().all(|link| link != place));
+    }
     /// This is called when the effect `token` annexes or kills the object at `place`.
     pub fn mark_dead(&mut self, place: Place, token: &Token) {
         let is_kept = place.last_link().is_none_or(|link| is_variable_link(link.as_str()));
@@ -1698,28 +1737,93 @@ impl ScopeContext {
     }
 
     /// Warn if the effect `key` is used on a dead `this`.
-    pub fn warn_dead_this(&self, key: &Token) {
-        if let Some(killer) = self.killer(&self.this_place()) {
-            let msg = format!("`{key}` is used on something that is already dead");
-            self.report_dead(&msg, key, killer);
-        }
+    pub fn warn_dead_this(&mut self, key: &Token) {
+        self.need_alive(self.this_place(), key, false);
     }
 
     /// Warn if the target `token`, which leads to `place`, is stored while it's dead.
-    pub fn warn_dead_store(&self, place: &Place, token: &Token) {
-        if let Some(killer) = self.killer(place) {
-            let msg = format!("`{token}` is already dead when it is stored here");
-            self.report_dead(&msg, token, killer);
+    pub fn warn_dead_store(&mut self, place: &Place, token: &Token) {
+        self.need_alive(place.clone(), token, true);
+    }
+
+    /// Warn if the object at `place` is dead. In a scripted effect, also remember that its callers
+    /// should not have annexed or killed it.
+    #[doc(hidden)]
+    fn need_alive(&mut self, place: Place, token: &Token, is_stored: bool) {
+        let name = self.name_from_caller(&place);
+        let absent = self.known.absent.keys().cloned().collect();
+        let need = AliveNeed { place, name, absent, token: token.clone(), is_stored };
+        self.resolve_alive_need(need, None);
+    }
+
+    /// Deal with an object that is used or stored. `call` is the key of the scripted effect that does
+    /// it, if it's not done directly.
+    #[doc(hidden)]
+    fn resolve_alive_need(&mut self, need: AliveNeed, call: Option<&Token>) {
+        if self.no_warn {
+            return;
+        }
+        if let Some(killer) = self.killer(&need.place) {
+            let token = &need.token;
+            let msg = if need.is_stored {
+                format!("`{token}` is already dead when it is stored here")
+            } else {
+                format!("`{token}` is used on something that is already dead")
+            };
+            let info = "the game removes it some days later, and until then `exists` is true for it. Check it with `is_country_alive` or `is_character_alive`";
+            let mut builder = warn(ErrorKey::DeadObject).msg(msg).info(info).loc(token);
+            if let Some(key) = call {
+                builder = builder.loc_msg(key, "when called from here");
+            }
+            builder.loc_msg(killer, "annexed or killed here").push();
+        } else if self.scripted_body && self.may_be_dead_in_caller(&need.place) {
+            let is_covered = |other: &AliveNeed| {
+                other.place == need.place
+                    && other.is_stored == need.is_stored
+                    && other.absent.iter().all(|name| need.absent.contains(name))
+            };
+            if !self.needed_alive.iter().any(is_covered) {
+                self.needed_alive.push(need);
+            }
         }
     }
 
+    /// Can the object at `place` be one that the caller of this scripted effect annexed or killed?
     #[doc(hidden)]
-    fn report_dead(&self, msg: &str, token: &Token, killer: &Token) {
-        if !self.no_warn {
-            let info = "the game removes it some days later, and until then `exists` is true for it. Check it with `is_country_alive` or `is_character_alive`";
-            let builder = warn(ErrorKey::DeadObject).msg(msg).info(info).loc(token);
-            builder.loc_msg(killer, "annexed or killed here").push();
+    fn may_be_dead_in_caller(&self, place: &Place) -> bool {
+        // The script set this link itself, so it does not lead to the caller's object
+        let is_set = |link: &Place| {
+            self.known.links.get(link).is_some_and(|idx| !self.checked.contains(idx))
+        };
+        let alive = Place::link(place.clone(), &ALIVE.into());
+        !matches!(place.base(), Place::Unique(_) | Place::Outside(_))
+            && !self.known.links.contains_key(&alive)
+            && !place.links().any(is_set)
+    }
+
+    /// Return the objects that the callee with scope context `other` needs to be alive, as they are
+    /// known here.
+    #[doc(hidden)]
+    fn adopt_alive_needs(&self, other: &ScopeContext, data: &Everything) -> Vec<AliveNeed> {
+        let is_present = |(kind, name): &(NameKind, Text)| {
+            self.known.find(*kind, name).is_some_and(|(_, temp)| temp != Temporary::Wiped)
+        };
+        let mut needs = Vec::new();
+        for need in &other.needed_alive {
+            if need.absent.iter().any(is_present) {
+                continue;
+            }
+            let adopt_name = |_: usize| {
+                let (kind, name) = need.name.as_ref()?;
+                let (idx, temp) = self.known.find(*kind, name)?;
+                (temp != Temporary::Wiped).then(|| self.named_place(idx))
+            };
+            if let Some(place) = self.adopt_place(&need.place, &adopt_name, data) {
+                let name = self.name_from_caller(&place);
+                needs.push(AliveNeed { place, name, ..need.clone() });
+            }
         }
+        needs
     }
 
     /// This is called when the game logs an error if the scope chain being evaluated leads nowhere.
@@ -2213,6 +2317,7 @@ impl ScopeContext {
             local_names: process_scope_names(self, &self.known.present(NameKind::Local), data),
             local_list_names: process_local_names(self, &self.local_list_names, data),
             links: self.describe_links(),
+            dead: self.describe_places(self.known.dead.keys()),
             unknown_guards: self.unknown_guards,
         }
     }
@@ -2220,6 +2325,12 @@ impl ScopeContext {
     /// Return the links that are known to exist, in a form that can be compared to those of other
     /// scope contexts. Links that can't be reached from `root` or from a name are left out.
     fn describe_links(&self) -> Vec<String> {
+        self.describe_places(self.known.links.keys())
+    }
+
+    /// Helper function for [`Self::describe_links()`], for any `places`.
+    #[doc(hidden)]
+    fn describe_places<'a>(&self, places: impl ExactSizeIterator<Item = &'a Place>) -> Vec<String> {
         fn describe(place: &Place, names: &BTreeMap<Place, String>) -> Option<String> {
             match place {
                 Place::Root => Some("root".to_owned()),
@@ -2231,7 +2342,7 @@ impl ScopeContext {
             }
         }
 
-        if self.known.links.is_empty() {
+        if places.len() == 0 {
             return Vec::new();
         }
         let mut names: BTreeMap<Place, String> = BTreeMap::new();
@@ -2247,10 +2358,9 @@ impl ScopeContext {
         if let Some(owner) = self.owners.get(&Place::Root) {
             names.entry(owner.clone()).or_insert_with(|| "root.owner".to_owned());
         }
-        let mut links: Vec<_> =
-            self.known.links.keys().filter_map(|place| describe(place, &names)).collect();
-        links.sort_unstable();
-        links
+        let mut described: Vec<_> = places.filter_map(|place| describe(place, &names)).collect();
+        described.sort_unstable();
+        described
     }
 
     /// Replace the `this` in a temporary scope level with the given `scopes` type and record
@@ -3018,17 +3128,14 @@ impl ScopeContext {
         for link in self.unchecked_links(other, data) {
             self.need_link(link, Some(key));
         }
+        for need in self.adopt_alive_needs(other, data) {
+            self.resolve_alive_need(need, Some(key));
+        }
         self.adopt_fired(other, data);
         for place in &other.known.cleared {
             let adopt_name = |oidx: usize| self.place_of_input(other, oidx);
             if let Some(place) = self.adopt_place(place, &adopt_name, data) {
                 self.clear_place(place);
-            }
-        }
-        for place in other.known.dead.keys() {
-            let adopt_name = |oidx: usize| self.place_of_input(other, oidx);
-            if let Some(place) = self.adopt_place(place, &adopt_name, data) {
-                self.mark_dead(place, key);
             }
         }
         // Take over the links that they set. The ones that they only checked are not included.
@@ -3043,7 +3150,15 @@ impl ScopeContext {
                 let entry = ScopeEntry::Scope(Scopes::all(), Reason::Token(key.clone()));
                 let idx = self.add_entry(entry);
                 self.known.cleared.remove(&place);
+                self.forget_dead(&place);
                 self.known.links.insert(place, idx);
+            }
+        }
+        // This must be done after forgetting the deaths of objects that they replaced
+        for place in other.known.dead.keys() {
+            let adopt_name = |oidx: usize| self.place_of_input(other, oidx);
+            if let Some(place) = self.adopt_place(place, &adopt_name, data) {
+                self.mark_dead(place, key);
             }
         }
         for kind in [NameKind::Scope, NameKind::Local] {
@@ -4078,6 +4193,74 @@ mod tests {
         assert!(sc.killer(&Place::Root).is_none());
         sc.forget_checks(checkpoint);
         assert!(sc.killer(&Place::Root).is_some());
+    }
+
+    #[test]
+    fn dead_object_is_dead_in_fired_script() {
+        let data = no_data();
+        let mut sc = ScopeContext::new(Scopes::Country, token("root"));
+        run(&mut sc, "ruler = { save_scope_as = x kill_character = yes }", &data);
+        let fired = sc.root_for(ActionOrEvent::new_event(token("ev.1")), &data);
+        let fired = fired.into_scope_context();
+        assert_eq!(fired.signature(&data).dead, ["scope:x"]);
+
+        let mut callee = effect_body();
+        run(&mut callee, "scope:x = { kill_character = yes }", &data);
+        callee.fire_event(&token("ev.1"), &data);
+        let mut sc = ScopeContext::new(Scopes::Country, token("root"));
+        run(&mut sc, "ruler = { save_scope_as = x }", &data);
+        let fired = fired_by_callee(&mut sc, &callee, &data);
+        assert_eq!(fired.signature(&data).dead, ["scope:x"]);
+    }
+
+    /// How many uses of dead objects are there in a scripted effect consisting of `script`, if it's
+    /// called after `before`?
+    fn dead_uses(before: &'static str, script: &'static str) -> usize {
+        let data = no_data();
+        let mut callee = effect_body();
+        run(&mut callee, script, &data);
+        let mut outer = effect_body();
+        outer.expect_compatibility(&callee, &token("callee"), &data);
+        let mut sc = ScopeContext::new(Scopes::Country, token("root"));
+        run(&mut sc, before, &data);
+        let count = |callee: &ScopeContext| {
+            let needs = sc.adopt_alive_needs(callee, &data);
+            needs.iter().filter(|need| sc.killer(&need.place).is_some()).count()
+        };
+        assert_eq!(count(&callee), count(&outer));
+        count(&callee)
+    }
+
+    #[test]
+    fn callee_can_use_dead_object_of_caller() {
+        let kill = "c:GER ?= { save_scope_as = x } annex = scope:x";
+        assert_eq!(dead_uses(kill, "scope:x = { add_treasury = 1 }"), 1);
+        assert_eq!(dead_uses(kill, "set_variable = { name = a value = scope:x }"), 1);
+        assert_eq!(dead_uses(kill, "add_treasury = 1"), 0);
+        assert_eq!(
+            dead_uses("c:GER ?= { save_scope_as = x }", "scope:x = { add_treasury = 1 }"),
+            0
+        );
+        let script = "if = { limit = { scope:x = { is_country_alive = yes } } scope:x = { add_treasury = 1 } }";
+        assert_eq!(dead_uses(kill, script), 0);
+        let script = "c:FRA ?= { save_scope_as = x } scope:x = { add_treasury = 1 }";
+        assert_eq!(dead_uses(kill, script), 0);
+    }
+
+    #[test]
+    fn callee_can_replace_dead_object() {
+        let kill = "set_variable = { name = v value = c:GER } annex = var:v";
+        assert_eq!(dead_uses(kill, "var:v = { add_treasury = 1 }"), 1);
+        let script = "set_variable = { name = v value = c:FRA } var:v = { add_treasury = 1 }";
+        assert_eq!(dead_uses(kill, script), 0);
+        let data = no_data();
+        let mut callee = effect_body();
+        run(&mut callee, script, &data);
+        let mut sc = ScopeContext::new(Scopes::Country, token("root"));
+        run(&mut sc, kill, &data);
+        assert_eq!(sc.known.dead.len(), 1);
+        sc.expect_compatibility(&callee, &token("callee"), &data);
+        assert!(sc.known.dead.is_empty());
     }
 
     #[test]

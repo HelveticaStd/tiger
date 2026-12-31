@@ -34,6 +34,12 @@ pub fn is_annexing_effect(name: &str) -> bool {
     effects.iter().any(|effect| name.eq_ignore_ascii_case(effect))
 }
 
+/// Return true iff the effect `name` with argument `bv` only cleans up, so that it does no harm on a
+/// dead object. Vanilla events do this in `after`, when an option may have killed the character.
+pub fn is_cleanup_effect(name: &str, bv: &BV) -> bool {
+    name.eq_ignore_ascii_case("set_character_immortal")
+        && bv.get_value().is_some_and(|token| token.lowercase_is("no"))
+}
 /// Return the country tag, such as `c:GBR`, that leads nowhere after the effect `name` with argument
 /// `bv`. Only `annex` was tested in the game.
 pub fn country_tag_cleared_by_effect<'a>(name: &str, bv: &'a BV) -> Option<&'a Token> {
