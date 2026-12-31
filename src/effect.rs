@@ -1,7 +1,7 @@
 //! Validate effects, which are parts of the script that change the game state.
 
 use crate::block::{BV, Block, Comparator, Eq::*};
-use crate::context::{IfElseBranches, Reason, ScopeContext};
+use crate::context::{IfElseBranches, NullRemedy, Reason, ScopeContext};
 use crate::data::effect_localization::validate_effect_localization;
 use crate::desc::validate_desc;
 use crate::everything::Everything;
@@ -381,7 +381,8 @@ pub fn validate_effect_field(
             Effect::Unchecked | Effect::UncheckedTodo => (),
         }
         if let Some(country) = country_needed_by(key.as_str(), bv) {
-            sc.need_country_tag(country);
+            let remedy = NullRemedy::Check { key, target: country, is_trigger: false };
+            sc.need_country_tag(country, remedy);
         }
         if let Some(link) = link_set_by_effect(key.as_str()) {
             sc.set_link(link, key);
@@ -465,7 +466,7 @@ pub fn validate_effect_field(
     let deaths = sc.deaths();
     if validate_scope_chain(key, data, sc, is_question) {
         if !is_question {
-            sc.warn_null_link();
+            sc.warn_null_link(Some(NullRemedy::QuestionMark));
             // Don't report it again inside the block
             sc.exists_place(&sc.this_place(), key);
         }

@@ -25,7 +25,7 @@ use crate::block::{BV, Block, Comparator, Eq::Single, Field};
 use crate::cancel::is_canceled;
 use crate::helpers::{TigerHashMap, TigerHashSet, stringify_list};
 use crate::parse::pdxfile::PdxfileMemory;
-use crate::report::{ErrorKey, untidy, warn};
+use crate::report::{ErrorKey, Fix, untidy, warn};
 use crate::scopes::Scopes;
 use crate::text::Text;
 use crate::token::{Loc, Token};
@@ -94,7 +94,7 @@ impl VarKind {
     }
 
     /// Example effect that creates this kind of variable, for use in messages.
-    fn creator(self) -> &'static str {
+    pub fn creator(self) -> &'static str {
         match self {
             VarKind::Variable => "set_variable",
             VarKind::GlobalVariable => "set_global_variable",
@@ -494,15 +494,14 @@ impl Variables {
 
     /// Return the global variables that are only used between the place where they are set and the
     /// place where they are removed, both in the same block of script. These are the tokens that name
-    /// the variable in those places.
-    fn temporary_globals(&self) -> Vec<&(Token, Token)> {
+    /// the variable in those places, and the number of places that use it.
+    fn temporary_globals(&self) -> Vec<(&Token, &Token, usize)> {
         let kind = VarKind::GlobalVariable;
         let read = self.read.lock().unwrap();
         let mentioned = self.mentioned.lock().unwrap();
         let references = self.global_references.lock().unwrap();
-        let mut found: Vec<&(Token, Token)> = Vec::new();
-        for pair in &self.removed_globals {
-            let (set, removed) = pair;
+        let mut found: Vec<(&Token, &Token, usize)> = Vec::new();
+        for (set, removed) in &self.removed_globals {
             let name = set.text();
             if mentioned.contains(name) || !read.contains(&(kind, name.clone())) {
                 continue;
@@ -511,20 +510,21 @@ impl Variables {
             let range = position(&set.loc)..=position(&removed.loc);
             let is_inside = |loc: &Loc| loc.idx == set.loc.idx && range.contains(&position(loc));
             let sets = self.namespaces[kind.index()].get(name).into_iter().flatten();
-            let is_temporary =
-                sets.chain(references.get(name).into_iter().flatten()).all(is_inside);
-            if is_temporary && !found.iter().any(|(other, _)| other.text() == name) {
-                found.push(pair);
+            let places: TigerHashSet<&Loc> =
+                sets.chain(references.get(name).into_iter().flatten()).collect();
+            let is_temporary = places.iter().all(|loc| is_inside(loc));
+            if is_temporary && !found.iter().any(|(other, _, _)| other.text() == name) {
+                found.push((set, removed, places.len()));
             }
         }
-        found.sort_by_key(|(set, _)| set.loc);
+        found.sort_by_key(|(set, _, _)| set.loc);
         found
     }
 
     /// Suggest local variables instead of global ones that are only used as temporary storage. This
     /// must be done after everything else has been validated.
     pub fn report_temporary_globals(&self) {
-        for (set, removed) in self.temporary_globals() {
+        for (set, removed, places) in self.temporary_globals() {
             let msg = format!("global variable `{set}` is only used as temporary storage");
             let info = "a local variable would do, and other script can't interfere with it";
             untidy(ErrorKey::TemporaryGlobal)
@@ -532,6 +532,7 @@ impl Variables {
                 .info(info)
                 .loc(set)
                 .loc_msg(removed, "removed here")
+                .fix(Fix::UseLocalVariable { name: set.to_string(), places })
                 .push();
         }
     }
@@ -886,6 +887,7 @@ impl Variables {
                 let similar = similar_flag(&flag, &flags)?;
                 Some((similar, similar.eq_ignore_ascii_case(&flag)))
             });
+            let fix = similar.map(|(flag, _)| Fix::replace(&target, format!("flag:{flag}")));
             let info = if let Some((similar, is_same)) = similar {
                 let reason = if is_same { "flags are case-sensitive, " } else { "" };
                 format!("{reason}did you mean `flag:{similar}`?")
@@ -898,7 +900,7 @@ impl Variables {
                 }
                 format!("its flags are {}", stringify_list(&names))
             };
-            warn(ErrorKey::UnknownFlag).msg(msg).info(info).loc(target).push();
+            warn(ErrorKey::UnknownFlag).msg(msg).info(info).loc(target).opt_fix(fix).push();
         }
     }
 

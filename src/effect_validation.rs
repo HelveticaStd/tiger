@@ -43,7 +43,7 @@ pub fn validate_add_to_list(
             {
                 validate_identifier(name, "list name", Severity::Error);
                 let target_scopes = sc.local_list_scopes(name.as_str(), data);
-                let (outscopes, _) = validate_stored_target(&target, data, sc, target_scopes);
+                let (outscopes, _) = validate_stored_target(key, &target, data, sc, target_scopes);
                 sc.define_or_expect_list(name, outscopes, data, temp);
             }
         }
@@ -71,7 +71,8 @@ pub fn validate_add_to_variable_list(
             let var = sc.variable_ref(kind, name, data);
             let target_scopes = data.variables.scopes(&var);
             if is_add {
-                let (outscopes, source) = validate_stored_target(&target, data, sc, target_scopes);
+                let (outscopes, source) =
+                    validate_stored_target(key, &target, data, sc, target_scopes);
                 let value = VarValue::new(&target, outscopes, source);
                 data.variables.record_set(&var, name, value);
             } else {
@@ -83,7 +84,7 @@ pub fn validate_add_to_variable_list(
         } else {
             let target_scopes = sc.local_list_scopes(name.as_str(), data);
             if is_add {
-                let (outscopes, _) = validate_stored_target(&target, data, sc, target_scopes);
+                let (outscopes, _) = validate_stored_target(key, &target, data, sc, target_scopes);
                 sc.add_to_local_list(name, outscopes, data);
             } else {
                 let outscopes = validate_target_ok_this_weak(&target, data, sc, target_scopes);
@@ -120,7 +121,7 @@ pub fn validate_variable_map(
         vd.req_field("value");
         for field in ["key", "value"] {
             if let Some(target) = vd.field_value(field).cloned() {
-                validate_stored_target(&target, data, sc, Scopes::all_but_none());
+                validate_stored_target(key, &target, data, sc, Scopes::all_but_none());
             }
         }
         validate_optional_duration(&mut vd, sc);
@@ -343,12 +344,12 @@ pub fn validate_set_variable(
                     if let Some(var) = &var {
                         let target_scopes = data.variables.scopes(var);
                         let (outscopes, source) =
-                            validate_stored_target(token, data, sc, target_scopes);
+                            validate_stored_target(key, token, data, sc, target_scopes);
                         value = VarValue::new(token, outscopes, source);
                     } else if let Some(name) = &name {
                         // The old value is replaced, so its type doesn't matter.
                         let (outscopes, _) =
-                            validate_stored_target(token, data, sc, Scopes::all_but_none());
+                            validate_stored_target(key, token, data, sc, Scopes::all_but_none());
                         sc.set_local_variable(name, outscopes);
                     }
                 }
@@ -461,7 +462,7 @@ fn expect_numeric_variable(key: &Token, name: &Token, data: &Everything, sc: &mu
         let var = sc.variable_ref(kind, name, data);
         data.verify_variable_update(kind, name, var.owner);
         data.variables.expect(&var, name, Scopes::Value);
-        sc.need_variable(kind, name);
+        sc.need_variable(kind, name, key);
     } else {
         sc.expect_local(name, Scopes::Value, data);
     }

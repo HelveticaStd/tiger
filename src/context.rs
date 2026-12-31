@@ -10,7 +10,7 @@ use crate::helpers::{ActionOrEvent, TigerHashMap, TigerHashSet, stringify_choice
 use crate::index::BlockKind;
 use crate::macros::{MACRO_MAP, MacroMapIndex};
 use crate::place::Place;
-use crate::report::{ErrorKey, ReportBuilderFull, err, untidy, warn};
+use crate::report::{ErrorKey, Fix, Guard, ReportBuilderFull, err, untidy, warn};
 use crate::scopes::Scopes;
 use crate::text::Text;
 use crate::token::{Loc, Token};
@@ -483,6 +483,35 @@ pub enum Reason {
     VariableReference(Token, &'static str),
 }
 
+/// How the script can deal with a link that may lead nowhere.
+#[derive(Clone, Copy, Debug)]
+pub enum NullRemedy<'a> {
+    /// Use `?=` after the scope chain.
+    QuestionMark,
+    /// Check that the link exists before using `target`, which is an argument of the effect or trigger
+    /// `key`. It can also be `key` itself.
+    Check { key: &'a Token, target: &'a Token, is_trigger: bool },
+}
+
+impl NullRemedy<'_> {
+    /// Return the fix for `link`, which is a part of the scope chain.
+    fn fix(self, link: &Token) -> Option<Fix> {
+        match self {
+            NullRemedy::QuestionMark => Some(Fix::UseQuestionMark { link: link.to_string() }),
+            NullRemedy::Check { key, target, is_trigger } => {
+                let start = link.loc.column.checked_sub(target.loc.column)?;
+                let start = usize::try_from(start).ok()?;
+                let rest = target.as_str().get(start..)?.strip_prefix(link.as_str())?;
+                // Check the whole chain if it ends at a variable, because that may not exist either
+                let is_whole = rest.rsplit('.').next().is_some_and(is_variable_link);
+                let checked = target.as_str().strip_suffix(rest).filter(|_| !is_whole);
+                let checked = checked.unwrap_or(target.as_str());
+                Some(Fix::Guard(Guard::new(key, target, checked, is_trigger)))
+            }
+        }
+    }
+}
+
 /// A use of a link that may lead nowhere, without checking it first.
 #[derive(Clone, Debug)]
 struct NullLink {
@@ -497,6 +526,7 @@ struct NullLink {
     absent: Vec<(NameKind, Text)>,
     /// The link in the script
     token: Token,
+    fix: Option<Fix>,
     /// Is the result only stored, for example in a variable? The game does not log an error for that.
     is_stored: bool,
 }
@@ -1670,7 +1700,7 @@ impl ScopeContext {
 
     /// This is called when the game logs an error if `target` starts with a country that does not
     /// exist. Warn if that can happen.
-    pub fn need_country_tag(&mut self, target: &Token) {
+    pub fn need_country_tag(&mut self, target: &Token, remedy: NullRemedy) {
         if self.no_warn || self.unknown_guards || self.ignore_country_tags {
             return;
         }
@@ -1679,7 +1709,8 @@ impl ScopeContext {
         if !self.known.links.contains_key(&place) {
             let absent = self.known.absent.keys().cloned().collect();
             let from = Scopes::all();
-            let link = NullLink { place, from, name: None, absent, token, is_stored: false };
+            let fix = remedy.fix(&token);
+            let link = NullLink { place, from, name: None, absent, token, fix, is_stored: false };
             self.need_link(link, None);
         }
     }
@@ -1721,14 +1752,21 @@ impl ScopeContext {
         }
     }
 
-    /// This is called when the game logs an error if the variable `name` is not set. Warn if that
-    /// can happen.
-    pub fn need_variable(&mut self, kind: VarKind, name: &Token) {
+    /// This is called when the game logs an error if the variable `name` is not set, because the effect
+    /// `key` changes it. Warn if that can happen.
+    pub fn need_variable(&mut self, kind: VarKind, name: &Token, key: &Token) {
         let place = self.variable_place(kind, name.as_str());
         let token = Token::new(&format!("{}{name}", kind.prefix()), name.loc);
         self.null_link = None;
         self.note_null_link(Scopes::all(), &place, &token);
-        self.warn_null_link();
+        if let Some(link) = &mut self.null_link {
+            let default = format!("{} = {{ name = {name} value = 0 }}", kind.creator());
+            let guard = Guard::new(key, name, token.as_str(), false);
+            link.fix = Some(Fix::Guard(Guard { default: Some(default), ..guard }));
+        }
+        if let Some(link) = self.null_link.take() {
+            self.need_link(link, None);
+        }
     }
 
     /// Forget that `place` exists, and everything that was reached from there.
@@ -1747,6 +1785,7 @@ impl ScopeContext {
     fn forget_dead(&mut self, place: &Place) {
         self.known.dead.retain(|dead, _| dead.links().all(|link| link != place));
     }
+
     /// This is called when the effect `token` annexes or kills the object at `place`.
     pub fn mark_dead(&mut self, place: Place, token: &Token) {
         let is_kept = place.last_link().is_none_or(|link| is_variable_link(link.as_str()));
@@ -1888,28 +1927,30 @@ impl ScopeContext {
     }
 
     /// This is called when the game logs an error if the scope chain being evaluated leads nowhere.
-    /// Warn if that can happen.
-    pub fn warn_null_link(&mut self) {
+    /// Warn if that can happen. `remedy` is what the script can do about it, if that's known.
+    pub fn warn_null_link(&mut self, remedy: Option<NullRemedy>) {
         if let Some(link) = self.null_link.take() {
-            self.need_link(link, None);
+            let fix = remedy.and_then(|remedy| remedy.fix(&link.token));
+            self.need_link(NullLink { fix, ..link }, None);
         }
     }
 
     /// Like [`Self::warn_null_link()`], for the right-hand side of a comparison or a part of a script
     /// value. There, the game logs an error for a country that does not exist or a variable that is
     /// not set, but not for other links.
-    pub fn warn_null_target(&mut self) {
+    pub fn warn_null_target(&mut self, remedy: Option<NullRemedy>) {
         if self.null_link.as_ref().is_some_and(|link| is_needed_on_right(link.token.as_str())) {
-            self.warn_null_link();
+            self.warn_null_link(remedy);
         }
     }
 
     /// Like [`Self::warn_null_link()`], for a scope chain whose result is stored in a variable, list
     /// or map. The game stores a null value without logging an error, and the problem only shows up
     /// where the value is used.
-    pub fn warn_null_store(&mut self) {
+    pub fn warn_null_store(&mut self, remedy: NullRemedy) {
         if let Some(link) = self.null_link.take() {
-            self.need_link(NullLink { is_stored: true, ..link }, None);
+            let fix = remedy.fix(&link.token);
+            self.need_link(NullLink { fix, is_stored: true, ..link }, None);
         }
     }
 
@@ -1917,7 +1958,7 @@ impl ScopeContext {
     /// scripted trigger or script value that uses it, if it's not used directly.
     #[doc(hidden)]
     fn need_link(&mut self, link: NullLink, call: Option<&Token>) {
-        let NullLink { from, ref place, ref token, ref absent, is_stored, .. } = link;
+        let NullLink { from, ref place, ref token, ref absent, ref fix, is_stored, .. } = link;
         // The caller of a scripted effect can't check the objects that the effect finds by itself.
         // But if the link is only used when a name is absent, then the caller may have that name.
         let is_ours =
@@ -1948,7 +1989,7 @@ impl ScopeContext {
             } else {
                 (ErrorKey::NullScope, format!("`{token}` might not exist here"))
             };
-            let builder = warn(error_key).msg(msg).info(info).loc(token);
+            let builder = warn(error_key).msg(msg).info(info).loc(token).opt_fix(fix.clone());
             if let Some(key) = call {
                 // Only one of the calls is shown for each `token`
                 builder.loc_msg(key, "when called from here").push();
@@ -1995,6 +2036,7 @@ impl ScopeContext {
                     name,
                     absent: needed.absent.clone(),
                     token,
+                    fix: needed.fix.clone(),
                     is_stored: needed.is_stored,
                 });
             }
@@ -2473,7 +2515,8 @@ impl ScopeContext {
             let absent = self.known.absent.keys().cloned().collect();
             let token = token.clone();
             let place = place.clone();
-            self.null_link = Some(NullLink { place, from, name, absent, token, is_stored: false });
+            let (fix, is_stored) = (None, false);
+            self.null_link = Some(NullLink { place, from, name, absent, token, fix, is_stored });
         }
     }
 

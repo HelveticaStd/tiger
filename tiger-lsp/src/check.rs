@@ -254,6 +254,34 @@ pub enum Fix {
         old: String,
         new: Vec<String>,
     },
+    /// Change the `=` after the scope chain at the first location to `?=`.
+    UseQuestionMark {
+        /// The part of the scope chain that should be at the first location now.
+        link: String,
+    },
+    /// Put a check around the effect or trigger that contains the first location of the report.
+    Guard(Guard),
+    /// Change the global variable at the first location to a local one, everywhere in the file.
+    UseLocalVariable {
+        name: String,
+        /// How many uses of the variable there are.
+        places: usize,
+    },
+}
+
+/// An effect or trigger that should only be reached if `condition` is true.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct Guard {
+    /// The key of the effect or trigger.
+    pub key: String,
+    /// The whole word that should be at the first location now.
+    pub word: String,
+    /// A trigger such as `exists = c:GER`, for the scope that `key` is used in.
+    pub condition: String,
+    pub is_trigger: bool,
+    /// An effect that makes `condition` true. The user can choose to use it before `key` if the
+    /// condition is false, instead of skipping `key`.
+    pub default: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize)]

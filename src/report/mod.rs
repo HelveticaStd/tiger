@@ -7,7 +7,7 @@ pub use errors::*;
 pub(crate) use filter::FilterRule;
 pub(crate) use output_style::OutputStyle;
 pub use report_struct::{
-    Confidence, Fix, LogReport, LogReportMetadata, LogReportPointers, LogReportStyle,
+    Confidence, Fix, Guard, LogReport, LogReportMetadata, LogReportPointers, LogReportStyle,
     PointedMessage, Severity,
 };
 pub use suppress::suppress_from_json;

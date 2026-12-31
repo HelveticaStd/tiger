@@ -53,6 +53,9 @@ The `fix` of a report is an object with one field:
 | --- | --- |
 | `annotate_inject` | An array of modifier names and totals, for example `[["country_prestige_add","15"]]`. Add those that are missing to the `#tiger-inject` annotation of the modifier block that contains the first location. |
 | `replace` | An object with the text `old` and the array of texts `new`, for example `{"old":"is_heir","new":["is_heir_of_own_country"]}`. Replace `old` at the first location with one of the `new` texts. If there is more than one, let the user choose. Don't change anything if the text there is not `old`. |
+| `use_question_mark` | An object with the text `link`, for example `{"link":"c:GER"}`. Change the `=` after the scope chain at the first location to `?=`. `link` is the part of the chain that starts there. |
+| `guard` | An object, for example `{"key":"set_variable","word":"c:GER.ruler","condition":"exists = c:GER.ruler","is_trigger":false,"default":null}`. Check the `condition` before the innermost `key = ...` that contains the first location. Put it in an `if` with a `limit` for an effect, and in an `AND` if `is_trigger` is true. `word` is the whole word at that location. If `default` is not `null`, then it's an effect that makes the condition true. Let the user choose between the check and using that effect first if the condition is false. |
+| `use_local_variable` | An object with the `name` of a global variable and the number of `places` that use it, for example `{"name":"total","places":4}`. Change it to a local variable everywhere in the file. Don't change anything if the file does not have that number of uses. |
 
 Each entry in `scopes` has the `line` and `column` of a block's opening brace, and the scope types of `this` in the block as text in `scopes`. Blocks are left out if they could have more than three scope types.
 

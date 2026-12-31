@@ -6,7 +6,7 @@ use std::str::FromStr;
 
 use crate::block::{BV, Block, Comparator, Eq::*, Field};
 use crate::context::{
-    Check, CheckBuilder, CheckLogic, IfElseBranches, Reason, ScopeContext, Temporary,
+    Check, CheckBuilder, CheckLogic, IfElseBranches, NullRemedy, Reason, ScopeContext, Temporary,
 };
 use crate::data::genes::Gene;
 use crate::data::trigger_localization::validate_trigger_localization;
@@ -554,7 +554,8 @@ pub fn validate_trigger_key_bv(
                     validate_inscopes(part_flags, part, inscopes, sc, data);
                     let place = sc.this_place();
                     if !matches!(cmp, Comparator::Equals(Question)) {
-                        sc.warn_null_link();
+                        let remedy = NullRemedy::Check { key, target: key, is_trigger: true };
+                        sc.warn_null_link(Some(remedy));
                     }
                     sc.close();
                     side_effects |= match_trigger_bv(
@@ -574,7 +575,8 @@ pub fn validate_trigger_key_bv(
                         sc.exists_variable(&place, kind, token);
                     }
                     if let Some(country) = country_needed_by(part.as_str(), bv) {
-                        sc.need_country_tag(country);
+                        let remedy = NullRemedy::Check { key, target: country, is_trigger: true };
+                        sc.need_country_tag(country, remedy);
                     }
                     if let Some(country) = country_implied_by_trigger(part.as_str(), bv) {
                         sc.exists_country_tag(country);
@@ -649,7 +651,12 @@ pub fn validate_trigger_rhs(
     let mut side_effects = false;
     let place = sc.this_place();
     if !matches!(cmp, Comparator::Equals(Question)) {
-        sc.warn_null_link();
+        let remedy = if matches!(cmp, Comparator::Equals(Single)) {
+            NullRemedy::QuestionMark
+        } else {
+            NullRemedy::Check { key, target: key, is_trigger: true }
+        };
+        sc.warn_null_link(Some(remedy));
     }
     if !matches!(cmp, Comparator::Equals(Single | Question)) {
         // At this point we don't know whether to expect a script value or a target at the
@@ -662,7 +669,9 @@ pub fn validate_trigger_rhs(
             let var = sc.this_variable();
             sc.close();
             if let Some(token) = bv.expect_value() {
-                let target = validate_used_target(token, data, sc, scopes, var.is_none());
+                let remedy = NullRemedy::Check { key, target: token, is_trigger: true };
+                let target =
+                    validate_used_target(token, data, sc, scopes, var.is_none(), Some(remedy));
                 record_comparison(key, var.as_ref(), token, &target, data);
             }
         } else if sc.can_be(Scopes::Value, data) {
@@ -685,7 +694,8 @@ pub fn validate_trigger_rhs(
             let scopes = sc.scopes(data);
             let var = sc.this_variable();
             sc.close();
-            let target = validate_used_target(t, data, sc, scopes, var.is_none());
+            let remedy = NullRemedy::Check { key, target: t, is_trigger: true };
+            let target = validate_used_target(t, data, sc, scopes, var.is_none(), Some(remedy));
             record_comparison(key, var.as_ref(), t, &target, data);
             // It's also true if both sides don't exist, but that is never intended
             sc.exists_place(&place, key);
@@ -1381,8 +1391,9 @@ pub fn validate_target_source(
 }
 
 /// Like [`validate_target_source`], for a target that is stored in a variable, list or map. Warn if
-/// it may not exist.
+/// it may not exist. `key` is the effect that stores it.
 pub fn validate_stored_target(
+    key: &Token,
     token: &Token,
     data: &Everything,
     sc: &mut ScopeContext,
@@ -1390,7 +1401,7 @@ pub fn validate_stored_target(
 ) -> (Scopes, Option<VarRef>) {
     let target = validate_target_internal(token, data, sc, outscopes, false);
     if !token.is_number() {
-        sc.warn_null_store();
+        sc.warn_null_store(NullRemedy::Check { key, target: token, is_trigger: false });
     }
     if let Some(place) = &target.place {
         sc.warn_dead_store(place, token);
@@ -1415,7 +1426,7 @@ impl Target {
 
 /// Like [`validate_target_ok_this`], for a value that is used in a calculation.
 pub fn validate_value_target(token: &Token, data: &Everything, sc: &mut ScopeContext) -> Scopes {
-    validate_used_target(token, data, sc, Scopes::Value | Scopes::Bool, true).scopes
+    validate_used_target(token, data, sc, Scopes::Value | Scopes::Bool, true, None).scopes
 }
 /// Like [`validate_target_internal`], for a target that the game logs an error about if it does not
 /// exist.
@@ -1425,10 +1436,11 @@ fn validate_used_target(
     sc: &mut ScopeContext,
     outscopes: Scopes,
     narrow: bool,
+    remedy: Option<NullRemedy>,
 ) -> Target {
     let target = validate_target_internal(token, data, sc, outscopes, narrow);
     if !token.is_number() {
-        sc.warn_null_target();
+        sc.warn_null_target(remedy);
     }
     target
 }
