@@ -15,6 +15,7 @@
 //! Local variables are not handled here. Their lifetime is limited to one script execution, so
 //! they are tracked by the [`ScopeContext`](crate::context::ScopeContext) instead.
 
+use std::collections::BTreeSet;
 use std::fmt::{Display, Formatter};
 use std::sync::{Mutex, RwLock};
 
@@ -22,7 +23,7 @@ use rayon::iter::{IntoParallelRefIterator, ParallelIterator};
 
 use crate::block::{BV, Block, Comparator, Eq::Single, Field};
 use crate::cancel::is_canceled;
-use crate::helpers::{TigerHashMap, TigerHashSet};
+use crate::helpers::{TigerHashMap, TigerHashSet, stringify_list};
 use crate::parse::pdxfile::PdxfileMemory;
 use crate::report::{ErrorKey, untidy, warn};
 use crate::scopes::Scopes;
@@ -157,8 +158,30 @@ fn is_owner_known(kind: VarKind, owner: Scopes) -> bool {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum VarValue {
     Known(Scopes),
+    /// The value is this literal flag, without the `flag:` prefix.
+    Flag(Text),
     /// The value is taken directly from another variable.
     Copy(VarRef),
+}
+
+impl VarValue {
+    /// Return the value for script that stores `target`, which was found to have one of the types in
+    /// `scopes` and to come from the variable `source`, if any.
+    pub fn new(target: &Token, scopes: Scopes, source: Option<VarRef>) -> Self {
+        if let Some(source) = source {
+            Self::Copy(source)
+        } else if let Some(flag) = literal_flag(target) {
+            Self::Flag(flag)
+        } else {
+            Self::Known(scopes)
+        }
+    }
+}
+
+/// If `target` is a literal flag such as `flag:foo`, then return its name.
+fn literal_flag(target: &Token) -> Option<Text> {
+    let (prefix, name) = target.split_once(':')?;
+    prefix.lowercase_is("flag").then(|| name.text().clone())
 }
 
 type VarKey = (VarKind, Text);
@@ -247,6 +270,9 @@ pub struct Variables {
     sets: Mutex<TigerHashMap<VarKey, Vec<Place<SetOrigin>>>>,
     /// The places that use the value of a variable, as found during the current validation pass.
     uses: Mutex<TigerHashMap<VarKey, Vec<Place<Token>>>>,
+    /// The places that compare a variable to a literal flag, or look for one in a variable list, as
+    /// found during the current validation pass. The tokens are the flags.
+    flag_tests: Mutex<Vec<(VarRef, Token)>>,
     /// The scope types that variables were read from, as found during the current validation pass.
     read_from: Mutex<Vec<(VarKind, Token, Scopes)>>,
     /// The variables that are read somewhere, as found during the current validation pass.
@@ -271,6 +297,7 @@ impl Variables {
             known: RwLock::default(),
             sets: Mutex::default(),
             uses: Mutex::default(),
+            flag_tests: Mutex::default(),
             read_from: Mutex::default(),
             read: Mutex::default(),
             mentioned: Mutex::default(),
@@ -375,10 +402,22 @@ impl Variables {
     /// Record that the script sets variable `var` to `value`. `name` is the token that names it.
     pub fn record_set(&self, var: &VarRef, name: &Token, value: VarValue) {
         // The scopes of a copied value are determined in `solve`.
-        let scopes = if let VarValue::Known(scopes) = value { scopes } else { Scopes::empty() };
+        let scopes = match value {
+            VarValue::Known(scopes) => scopes,
+            VarValue::Flag(_) => Scopes::Flag,
+            VarValue::Copy(_) => Scopes::empty(),
+        };
         let origin = SetOrigin { token: name.clone(), value };
         let place = Place { owner: var.owner, scopes, origin };
         self.sets.lock().unwrap().entry(var.key()).or_default().push(place);
+    }
+
+    /// Record that the script compares variable `var` to `target`, or looks for `target` in it if it's
+    /// a variable list. This only matters if `target` is a literal flag.
+    pub fn record_test(&self, var: &VarRef, target: &Token) {
+        if literal_flag(target).is_some() {
+            self.flag_tests.lock().unwrap().push((var.clone(), target.clone()));
+        }
     }
 
     /// Record that the script reads variable `name` from a scope object of one of the types in `owner`.
@@ -662,6 +701,7 @@ impl Variables {
     pub fn start_pass(&self) {
         self.sets.lock().unwrap().clear();
         self.uses.lock().unwrap().clear();
+        self.flag_tests.lock().unwrap().clear();
         self.read_from.lock().unwrap().clear();
         self.read.lock().unwrap().clear();
         self.mentioned.lock().unwrap().clear();
@@ -768,12 +808,107 @@ impl Variables {
         found
     }
 
+    /// Add the flags that `var` can have as its value to `found`. Return false if there may be others.
+    /// `seen` has the variables that were already looked at.
+    fn collect_flags(
+        known: &TigerHashMap<VarKey, VarInfo>,
+        var: &VarRef,
+        seen: &mut Vec<VarRef>,
+        found: &mut BTreeSet<Text>,
+    ) -> bool {
+        if seen.contains(var) {
+            return true;
+        }
+        seen.push(var.clone());
+        let Some(info) = known.get(&var.key()).filter(|info| !info.has_unseen_sets) else {
+            return false;
+        };
+        let mut sets = info.sets.iter().filter(|set| set.owner.intersects(var.owner)).peekable();
+        sets.peek().is_some()
+            && sets.all(|set| match &set.origin.value {
+                VarValue::Known(scopes) => !scopes.intersects(Scopes::Flag),
+                VarValue::Flag(flag) => {
+                    found.insert(flag.clone());
+                    true
+                }
+                VarValue::Copy(source) => Self::collect_flags(known, source, seen, found),
+            })
+    }
+
+    /// Return the recorded tests for flags that the variable never has, each with the flags that it
+    /// can have. Variables that never have any flag are left to the checks of their type.
+    ///
+    /// A scripted effect or trigger that takes the flag as a macro parameter may be called for every
+    /// flag in some list, whether it's in use or not. So if the same test is for an existing flag in
+    /// another call, then only the flags that look misspelled are returned.
+    fn impossible_flags(
+        &self,
+        known: &TigerHashMap<VarKey, VarInfo>,
+    ) -> Vec<(VarRef, Token, BTreeSet<Text>)> {
+        let mut impossible = Vec::new();
+        // Tests in macros that are for an existing flag in at least one of the calls
+        let mut generic = TigerHashSet::default();
+        for (var, target) in self.flag_tests.lock().unwrap().iter() {
+            let Some(flag) = literal_flag(target) else { continue };
+            let mut flags = BTreeSet::new();
+            if !Self::collect_flags(known, var, &mut Vec::new(), &mut flags) || flags.is_empty() {
+                continue;
+            }
+            if !flags.contains(&flag) {
+                impossible.push((var.clone(), target.clone(), flags));
+            } else if target.loc.link_idx.is_some() {
+                generic.insert((var.key(), unlinked(target.loc)));
+            }
+        }
+        impossible.retain(|(var, target, flags)| {
+            !generic.contains(&(var.key(), unlinked(target.loc)))
+                || literal_flag(target).is_some_and(|flag| similar_flag(&flag, flags).is_some())
+        });
+        // The same script may have been validated more than once
+        impossible.sort_by_key(|(var, target, _)| (target.loc, var.owner.bits()));
+        impossible.dedup_by_key(|(_, target, _)| target.loc);
+        impossible
+    }
+
+    /// Warn about tests for flags that the variable never has. They are always false, and the game
+    /// does not log anything about them.
+    fn report_impossible_flags(&self, known: &TigerHashMap<VarKey, VarInfo>) {
+        const MAX_EXAMPLES: usize = 8;
+        for (var, target, flags) in self.impossible_flags(known) {
+            let VarRef { kind, name, .. } = &var;
+            let is_list = matches!(kind, VarKind::List | VarKind::GlobalList);
+            let msg = if is_list {
+                format!("`{target}` is never added to {kind} `{name}`")
+            } else {
+                format!("{kind} `{name}` is never set to `{target}`")
+            };
+            let similar = literal_flag(&target).and_then(|flag| {
+                let similar = similar_flag(&flag, &flags)?;
+                Some((similar, similar.eq_ignore_ascii_case(&flag)))
+            });
+            let info = if let Some((similar, is_same)) = similar {
+                let reason = if is_same { "flags are case-sensitive, " } else { "" };
+                format!("{reason}did you mean `flag:{similar}`?")
+            } else {
+                let mut names: Vec<&str> =
+                    flags.iter().take(MAX_EXAMPLES).map(Text::as_str).collect();
+                let others = format!("{} others", flags.len() - names.len());
+                if flags.len() > MAX_EXAMPLES {
+                    names.push(&others);
+                }
+                format!("its flags are {}", stringify_list(&names))
+            };
+            warn(ErrorKey::UnknownFlag).msg(msg).info(info).loc(target).push();
+        }
+    }
+
     /// Warn about variables that are read from a scope type that they are never set on, and about
     /// variables that have values of different scope types.
     /// This must be done after everything else has been validated.
     pub fn report_problems(&self) {
         let known = self.solve();
         self.report_wrong_uses(&known);
+        self.report_impossible_flags(&known);
         for (kind, name, from, owners, example) in self.misplaced_reads(&known) {
             let msg = format!("{kind} `{name}` is never set on {from}");
             let info = format!("it is only set on {owners}");
@@ -920,6 +1055,43 @@ fn is_unknown(scopes: Scopes) -> bool {
 fn unlinked(mut loc: Loc) -> Loc {
     loc.link_idx = None;
     loc
+}
+
+/// Return the one of `flags` that `flag` is probably a misspelling of, if any.
+fn similar_flag<'a>(flag: &str, flags: &'a BTreeSet<Text>) -> Option<&'a Text> {
+    // Short names are often similar to each other without being misspelled
+    let max_distance = match flag.len() {
+        0..=3 => 0,
+        4..=7 => 1,
+        _ => 2,
+    };
+    let flag = flag.to_ascii_lowercase();
+    flags
+        .iter()
+        .map(|other| (edit_distance(&flag, &other.to_ascii_lowercase()), other))
+        .filter(|(distance, _)| *distance <= max_distance)
+        .min_by_key(|(distance, _)| *distance)
+        .map(|(_, other)| other)
+}
+
+/// Return the number of characters that have to be added, removed or replaced to turn `a` into `b`.
+fn edit_distance(a: &str, b: &str) -> usize {
+    // The distances from the part of `a` that was handled so far to every prefix of `b`
+    let mut row: Vec<usize> = (0..=b.chars().count()).collect();
+    for a_char in a.chars() {
+        let mut diagonal = row.first().copied().unwrap_or_default();
+        let mut left = diagonal + 1;
+        if let Some(first) = row.first_mut() {
+            *first = left;
+        }
+        for (cell, b_char) in row.iter_mut().skip(1).zip(b.chars()) {
+            let replaced = diagonal + usize::from(a_char != b_char);
+            diagonal = *cell;
+            left = replaced.min(diagonal + 1).min(left + 1);
+            *cell = left;
+        }
+    }
+    row.last().copied().unwrap_or_default()
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -1160,6 +1332,85 @@ mod tests {
         v.finish_pass();
         assert_eq!(v.scopes(&on_country), Scopes::Character);
         assert_eq!(v.scopes(&on_state), Scopes::Value);
+    }
+
+    fn flag(name: &'static str) -> VarValue {
+        VarValue::Flag(name.into())
+    }
+
+    /// Is `target` one that `var` can't be equal to?
+    fn is_impossible(v: &Variables, var: &VarRef, target: &str) -> bool {
+        v.flag_tests.lock().unwrap().clear();
+        v.record_test(var, &token(target));
+        !v.impossible_flags(&v.solve()).is_empty()
+    }
+
+    #[test]
+    fn test_for_flag_that_is_never_set() {
+        let mut v = Variables::new();
+        let foo = var("foo", Scopes::Country);
+        set(&mut v, &foo, flag("a"));
+        set(&mut v, &foo, VarValue::Known(Scopes::Value));
+        assert!(!is_impossible(&v, &foo, "flag:a"));
+        assert!(is_impossible(&v, &foo, "flag:b"));
+        assert!(is_impossible(&v, &foo, "flag:A"));
+        assert!(!is_impossible(&v, &foo, "scope:b"));
+        // It's a flag, but it's not known which one
+        set(&mut v, &foo, VarValue::Known(Scopes::Flag));
+        assert!(!is_impossible(&v, &foo, "flag:b"));
+    }
+
+    #[test]
+    fn flags_depend_on_owner() {
+        let mut v = Variables::new();
+        let [on_country, on_state] = [Scopes::Country, Scopes::State].map(|s| var("foo", s));
+        set(&mut v, &on_country, flag("a"));
+        set(&mut v, &on_state, flag("b"));
+        assert!(is_impossible(&v, &on_country, "flag:b"));
+        assert!(!is_impossible(&v, &var("foo", Scopes::all()), "flag:b"));
+        // There is a place that sets it, but validation did not reach that
+        v.register(VarKind::Variable, &foo_token());
+        assert!(!is_impossible(&v, &on_country, "flag:b"));
+    }
+
+    #[test]
+    fn macro_can_be_called_for_unused_flags() {
+        let mut v = Variables::new();
+        let foo = var("foo", Scopes::Country);
+        set(&mut v, &foo, flag("support"));
+        let place = token("flag:$F$").loc;
+        let test = |v: &Variables, target: &str| {
+            let link = crate::macros::MACRO_MAP.get_or_insert_loc(token("call").loc);
+            v.record_test(&foo, &Token::new(target, place).linked(Some(link)));
+            v.impossible_flags(&v.solve()).len()
+        };
+        assert_eq!(test(&v, "flag:unused"), 1);
+        assert_eq!(test(&v, "flag:support"), 0);
+        assert_eq!(test(&v, "flag:suport"), 1);
+    }
+
+    #[test]
+    fn similar_flags() {
+        let flags = BTreeSet::from(["support".into(), "oppose".into(), "a".into()]);
+        let similar = |flag| similar_flag(flag, &flags).map(Text::as_str);
+        assert_eq!(similar("Oppose"), Some("oppose"));
+        assert_eq!(similar("suport"), Some("support"));
+        assert_eq!(similar("neutral"), None);
+        assert_eq!(similar("b"), None);
+        assert_eq!(edit_distance("kitten", "sitting"), 3);
+        assert_eq!(edit_distance("", "abc"), 3);
+    }
+    #[test]
+    fn flags_are_followed_through_copies() {
+        let mut v = Variables::new();
+        let [a, b] = ["a", "b"].map(|name| var(name, Scopes::Country));
+        set(&mut v, &a, VarValue::Copy(b.clone()));
+        set(&mut v, &b, VarValue::Copy(a.clone()));
+        set(&mut v, &b, flag("x"));
+        assert!(!is_impossible(&v, &a, "flag:x"));
+        assert!(is_impossible(&v, &a, "flag:y"));
+        set(&mut v, &b, VarValue::Copy(var("unknown", Scopes::Country)));
+        assert!(!is_impossible(&v, &a, "flag:y"));
     }
 
     #[test]

@@ -72,12 +72,13 @@ pub fn validate_add_to_variable_list(
             let target_scopes = data.variables.scopes(&var);
             if is_add {
                 let (outscopes, source) = validate_stored_target(&target, data, sc, target_scopes);
-                let value = source.map_or(VarValue::Known(outscopes), VarValue::Copy);
+                let value = VarValue::new(&target, outscopes, source);
                 data.variables.record_set(&var, name, value);
             } else {
                 let (outscopes, _) = validate_target_source(&target, data, sc, target_scopes);
                 data.verify_variable_update(kind, name, var.owner);
                 data.variables.expect(&var, name, outscopes);
+                data.variables.record_test(&var, &target);
             }
         } else {
             let target_scopes = sc.local_list_scopes(name.as_str(), data);
@@ -343,7 +344,7 @@ pub fn validate_set_variable(
                         let target_scopes = data.variables.scopes(var);
                         let (outscopes, source) =
                             validate_stored_target(token, data, sc, target_scopes);
-                        value = source.map_or(VarValue::Known(outscopes), VarValue::Copy);
+                        value = VarValue::new(token, outscopes, source);
                     } else if let Some(name) = &name {
                         // The old value is replaced, so its type doesn't matter.
                         let (outscopes, _) =

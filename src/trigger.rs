@@ -618,6 +618,23 @@ pub fn validate_trigger_key_bv(
     side_effects
 }
 
+/// Record a comparison of `key` to `token`, in case one of them is a variable and the other is a
+/// flag. `var` is the variable that `key` leads to, if any, and `target` is what `token` leads to.
+fn record_comparison(
+    key: &Token,
+    var: Option<&VarRef>,
+    token: &Token,
+    target: &Target,
+    data: &Everything,
+) {
+    if let Some(var) = var {
+        data.variables.record_test(var, token);
+    }
+    if let Some(var) = &target.source {
+        data.variables.record_test(var, key);
+    }
+}
+
 #[allow(clippy::too_many_arguments)] // nothing can be cut
 pub fn validate_trigger_rhs(
     key: &Token,
@@ -642,10 +659,11 @@ pub fn validate_trigger_rhs(
             && bv.get_value().is_some()
         {
             let scopes = sc.scopes(data);
-            let narrow = !sc.is_this_from_variable();
+            let var = sc.this_variable();
             sc.close();
             if let Some(token) = bv.expect_value() {
-                validate_used_target(token, data, sc, scopes, narrow);
+                let target = validate_used_target(token, data, sc, scopes, var.is_none());
+                record_comparison(key, var.as_ref(), token, &target, data);
             }
         } else if sc.can_be(Scopes::Value, data) {
             sc.close();
@@ -665,9 +683,10 @@ pub fn validate_trigger_rhs(
     match bv {
         BV::Value(t) => {
             let scopes = sc.scopes(data);
-            let narrow = !sc.is_this_from_variable();
+            let var = sc.this_variable();
             sc.close();
-            let target = validate_used_target(t, data, sc, scopes, narrow);
+            let target = validate_used_target(t, data, sc, scopes, var.is_none());
+            record_comparison(key, var.as_ref(), t, &target, data);
             // It's also true if both sides don't exist, but that is never intended
             sc.exists_place(&place, key);
             if let Some(place) = target.place {
@@ -1061,6 +1080,7 @@ fn match_trigger_bv(
                             validate_target_ok_this_weak(value, data, sc, target_scopes);
                         if let (Some(var), Some(name)) = (&var, &name) {
                             data.variables.expect(var, name, outscopes);
+                            data.variables.record_test(var, value);
                         }
                     }
                 }
@@ -1083,6 +1103,7 @@ fn match_trigger_bv(
                             validate_target_ok_this_weak(value, data, sc, target_scopes);
                         if let (Some(var), Some(name)) = (&var, &name) {
                             data.variables.expect(var, name, outscopes);
+                            data.variables.record_test(var, value);
                         }
                     }
                 }

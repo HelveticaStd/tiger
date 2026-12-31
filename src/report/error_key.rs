@@ -64,6 +64,8 @@ pub enum ErrorKey {
     UnusedItem,
     UnknownList,
     UnknownVariable,
+    /// Comparing a variable to a flag that it is never set to.
+    UnknownFlag,
     Choice,
     UseOfThis,
     CharacterId,
