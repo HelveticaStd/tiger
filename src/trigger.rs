@@ -1359,6 +1359,21 @@ pub fn validate_target_source(
     (target.scopes, target.source)
 }
 
+/// Like [`validate_target_source`], for a target that is stored in a variable, list or map. Warn if
+/// it may not exist.
+pub fn validate_stored_target(
+    token: &Token,
+    data: &Everything,
+    sc: &mut ScopeContext,
+    outscopes: Scopes,
+) -> (Scopes, Option<VarRef>) {
+    let result = validate_target_source(token, data, sc, outscopes);
+    if !token.is_number() {
+        sc.warn_null_store();
+    }
+    result
+}
+
 /// What a target resolves to.
 struct Target {
     scopes: Scopes,

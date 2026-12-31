@@ -82,6 +82,8 @@ pub enum ErrorKey {
     TemporaryScope,
     /// Using a scope link that can lead nowhere, without checking it first.
     NullScope,
+    /// Storing a scope link that can lead nowhere in a variable, list or map, without checking it first.
+    NullStored,
 
     PrincesOfDarkness,
 

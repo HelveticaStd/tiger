@@ -14,7 +14,8 @@ use crate::special_tokens::SpecialTokens;
 use crate::token::Token;
 use crate::tooltipped::Tooltipped;
 use crate::trigger::{
-    validate_target_ok_this_weak, validate_target_source, validate_trigger_key_bv,
+    validate_stored_target, validate_target_ok_this_weak, validate_target_source,
+    validate_trigger_key_bv,
 };
 use crate::validate::{validate_identifier, validate_optional_duration};
 use crate::validator::{Validator, ValueValidator};
@@ -42,7 +43,7 @@ pub fn validate_add_to_list(
             {
                 validate_identifier(name, "list name", Severity::Error);
                 let target_scopes = sc.local_list_scopes(name.as_str(), data);
-                let outscopes = validate_target_ok_this_weak(&target, data, sc, target_scopes);
+                let (outscopes, _) = validate_stored_target(&target, data, sc, target_scopes);
                 sc.define_or_expect_list(name, outscopes, data, temp);
             }
         }
@@ -65,23 +66,26 @@ pub fn validate_add_to_variable_list(
         && let Some(name) = vd.field_value("name")
     {
         validate_identifier(name, "list name", Severity::Error);
+        let is_add = key.starts_with("add_");
         if let Some(kind) = VarKind::from_key(key.as_str()) {
             let var = sc.variable_ref(kind, name, data);
             let target_scopes = data.variables.scopes(&var);
-            let (outscopes, source) = validate_target_source(&target, data, sc, target_scopes);
-            if key.starts_with("remove_") {
-                data.verify_variable_read(kind, name, var.owner);
-                data.variables.expect(&var, name, outscopes);
-            } else {
+            if is_add {
+                let (outscopes, source) = validate_stored_target(&target, data, sc, target_scopes);
                 let value = source.map_or(VarValue::Known(outscopes), VarValue::Copy);
                 data.variables.record_set(&var, name, value);
+            } else {
+                let (outscopes, _) = validate_target_source(&target, data, sc, target_scopes);
+                data.verify_variable_read(kind, name, var.owner);
+                data.variables.expect(&var, name, outscopes);
             }
         } else {
             let target_scopes = sc.local_list_scopes(name.as_str(), data);
-            let outscopes = validate_target_ok_this_weak(&target, data, sc, target_scopes);
-            if key.starts_with("add_") {
+            if is_add {
+                let (outscopes, _) = validate_stored_target(&target, data, sc, target_scopes);
                 sc.add_to_local_list(name, outscopes, data);
             } else {
+                let outscopes = validate_target_ok_this_weak(&target, data, sc, target_scopes);
                 sc.define_or_expect_local_list(name, outscopes, data);
             }
         }
@@ -111,11 +115,16 @@ pub fn validate_variable_map(
             data.variables.record_set(&var, name, VarValue::Known(Scopes::all()));
         }
     }
-    vd.field_target_ok_this("key", sc, Scopes::all_but_none());
     if key.starts_with("add_") {
         vd.req_field("value");
-        vd.field_target_ok_this("value", sc, Scopes::all_but_none());
+        for field in ["key", "value"] {
+            if let Some(target) = vd.field_value(field).cloned() {
+                validate_stored_target(&target, data, sc, Scopes::all_but_none());
+            }
+        }
         validate_optional_duration(&mut vd, sc);
+    } else {
+        vd.field_target_ok_this("key", sc, Scopes::all_but_none());
     }
 }
 
@@ -333,12 +342,12 @@ pub fn validate_set_variable(
                     if let Some(var) = &var {
                         let target_scopes = data.variables.scopes(var);
                         let (outscopes, source) =
-                            validate_target_source(token, data, sc, target_scopes);
+                            validate_stored_target(token, data, sc, target_scopes);
                         value = source.map_or(VarValue::Known(outscopes), VarValue::Copy);
                     } else if let Some(name) = &name {
                         // The old value is replaced, so its type doesn't matter.
-                        let outscopes =
-                            validate_target_ok_this_weak(token, data, sc, Scopes::all_but_none());
+                        let (outscopes, _) =
+                            validate_stored_target(token, data, sc, Scopes::all_but_none());
                         sc.set_local_variable(name, outscopes);
                     }
                 }

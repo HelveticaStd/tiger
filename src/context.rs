@@ -471,6 +471,8 @@ struct NullLink {
     absent: Vec<(NameKind, Text)>,
     /// The link in the script
     token: Token,
+    /// Is the result only stored, for example in a variable? The game does not log an error for that.
+    is_stored: bool,
 }
 
 /// Information about a temporarily suspended scope-building operation.
@@ -1576,7 +1578,8 @@ impl ScopeContext {
         let place = Place::link(Place::Global, token.text());
         if !self.known.links.contains_key(&place) {
             let absent = self.known.absent.keys().cloned().collect();
-            let link = NullLink { place, from: Scopes::all(), name: None, absent, token };
+            let from = Scopes::all();
+            let link = NullLink { place, from, name: None, absent, token, is_stored: false };
             self.need_link(link, None);
         }
     }
@@ -1653,11 +1656,20 @@ impl ScopeContext {
         }
     }
 
+    /// Like [`Self::warn_null_link()`], for a scope chain whose result is stored in a variable, list
+    /// or map. The game stores a null value without logging an error, and the problem only shows up
+    /// where the value is used.
+    pub fn warn_null_store(&mut self) {
+        if let Some(link) = self.null_link.take() {
+            self.need_link(NullLink { is_stored: true, ..link }, None);
+        }
+    }
+
     /// Deal with a link that was used without checking it. `call` is the key of the scripted effect,
     /// scripted trigger or script value that uses it, if it's not used directly.
     #[doc(hidden)]
     fn need_link(&mut self, link: NullLink, call: Option<&Token>) {
-        let NullLink { from, ref place, ref token, ref absent, .. } = link;
+        let NullLink { from, ref place, ref token, ref absent, is_stored, .. } = link;
         // The caller of a scripted effect can't check the objects that the effect finds by itself.
         // But if the link is only used when a name is absent, then the caller may have that name.
         let is_ours =
@@ -1666,21 +1678,29 @@ impl ScopeContext {
         let is_cleared = self.known.cleared.contains(place);
         if !self.strict_scopes && !is_ours && !is_cleared {
             let is_covered = |needed: &NullLink| {
-                needed.place == *place && needed.absent.iter().all(|name| absent.contains(name))
+                needed.place == *place
+                    && needed.is_stored == is_stored
+                    && needed.absent.iter().all(|name| absent.contains(name))
             };
             if !self.needed_links.iter().any(is_covered) {
                 self.needed_links.push(link);
             }
         } else if link_can_be_null(from, token.as_str()) {
-            let info = if is_variable_link(token.as_str()) {
+            let info = if is_stored {
+                "the game stores an empty value without logging an error. `has_variable` is true for a variable with an empty value. Check the link with `exists = ` first"
+            } else if is_variable_link(token.as_str()) {
                 "the game logs an error if it isn't set. Check it with `has_variable` or `exists = ` first. On the left-hand side you can also use `?=`"
             } else if is_country_tag(token.as_str()) {
                 "the game logs an error if it doesn't. Check it with `exists = ` first. On the left-hand side you can also use `?=`"
             } else {
                 "the game logs an error if it doesn't. Check it with `exists = ` first, or use `?=` instead of `=`"
             };
-            let msg = format!("`{token}` might not exist here");
-            let builder = warn(ErrorKey::NullScope).msg(msg).info(info).loc(token);
+            let (error_key, msg) = if is_stored {
+                (ErrorKey::NullStored, format!("`{token}` might not exist when it is stored here"))
+            } else {
+                (ErrorKey::NullScope, format!("`{token}` might not exist here"))
+            };
+            let builder = warn(error_key).msg(msg).info(info).loc(token);
             if let Some(key) = call {
                 // Only one of the calls is shown for each `token`
                 builder.loc_msg(key, "when called from here").push();
@@ -1727,6 +1747,7 @@ impl ScopeContext {
                     name,
                     absent: needed.absent.clone(),
                     token,
+                    is_stored: needed.is_stored,
                 });
             }
         }
@@ -2181,7 +2202,8 @@ impl ScopeContext {
             let name = self.name_from_caller(place);
             let absent = self.known.absent.keys().cloned().collect();
             let token = token.clone();
-            self.null_link = Some(NullLink { place: place.clone(), from, name, absent, token });
+            let place = place.clone();
+            self.null_link = Some(NullLink { place, from, name, absent, token, is_stored: false });
         }
     }
 
@@ -3848,6 +3870,29 @@ mod tests {
     }
 
     #[test]
+    fn stored_link_must_be_checked() {
+        for script in [
+            "set_variable = { name = a value = heir }",
+            "set_global_variable = { name = a value = heir }",
+            "set_local_variable = { name = a value = heir }",
+            "add_to_variable_list = { name = a target = heir }",
+            "add_to_local_variable_list = { name = a target = heir }",
+            "add_to_list = { name = a value = heir }",
+            "add_to_variable_map = { name = a key = heir value = 1 }",
+            "add_to_variable_map = { name = a key = 1 value = heir }",
+        ] {
+            let mut sc = effect_body();
+            run(&mut sc, script, &no_data());
+            assert_eq!(sc.needed_links.len(), 1, "{script}");
+            assert!(sc.needed_links[0].is_stored, "{script}");
+        }
+        let script = "if = { limit = { exists = heir } set_variable = { name = a value = heir } }";
+        assert_eq!(needed_by(script), NO_LINKS);
+        assert_eq!(needed_by("set_variable = { name = a value = capital }"), NO_LINKS);
+        assert_eq!(needed_by("remove_list_variable = { name = a target = heir }"), NO_LINKS);
+    }
+
+    #[test]
     fn effects_change_which_countries_exist() {
         let data = no_data();
         let mut sc = ScopeContext::new(Scopes::Country, token("root"));
@@ -3873,7 +3918,7 @@ mod tests {
         assert_eq!(needed_by("if = { limit = { exists = var:x var:x = 1 } }"), NO_LINKS);
         assert_eq!(needed_by("if = { limit = { has_global_variable = x var:x = 1 } }"), ["var:x"]);
         assert_eq!(needed_by("change_variable = { name = x add = 1 }"), ["var:x"]);
-        assert_eq!(needed_by("set_variable = { name = y value = var:x }"), NO_LINKS);
+        assert_eq!(needed_by("set_variable = { name = y value = var:x }"), ["var:x"]);
     }
 
     #[test]
