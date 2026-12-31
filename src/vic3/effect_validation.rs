@@ -2,7 +2,7 @@ use crate::block::{BV, Block, BlockItem, Field};
 use crate::context::{ScopeContext, Temporary};
 use crate::desc::validate_desc;
 use crate::effect::{validate_effect, validate_effect_internal};
-use crate::effect_validation::verify_variable_read;
+use crate::effect_validation::verify_variable_update;
 use crate::everything::Everything;
 use crate::helpers::TigerHashSet;
 use crate::item::Item;
@@ -1097,7 +1097,7 @@ pub fn validate_sort(
     vd.req_field("name");
     vd.req_field("order");
     if let Some(name) = vd.field_identifier("name", "list name") {
-        verify_variable_read(key, name, data, sc);
+        verify_variable_update(key, name, data, sc);
         // The "order" is evaluated in the scope of the variable list item, which is not known.
         sc.open_scope(Scopes::all(), name.clone());
         vd.field_script_value("order", sc);

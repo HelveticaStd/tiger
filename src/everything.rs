@@ -715,6 +715,7 @@ impl Everything {
         self.localization.check_unused(self);
         self.fileset.check_unused_dds(self);
         self.check_dead_code();
+        self.variables.report_unused();
     }
 
     /// Return the graph of all script, but without the localization.
@@ -830,8 +831,15 @@ impl Everything {
         }
     }
 
-    /// Warn if the variable, list or map `name` is never set anywhere in the mod or vanilla.
+    /// This is called when something reads the variable, list or map `name`. Warn if it is never set
+    /// anywhere in the mod or vanilla.
     pub(crate) fn verify_variable_exists(&self, kind: VarKind, name: &Token) {
+        self.variables.mark_read(kind, name);
+        self.verify_variable_is_set(kind, name);
+    }
+
+    /// Helper function for [`Self::verify_variable_exists`] and [`Self::verify_variable_update`].
+    fn verify_variable_is_set(&self, kind: VarKind, name: &Token) {
         self.references.add(Symbol::Variable(kind), name.as_str(), name);
         let script_value = kind == VarKind::Variable
             && self.item_exists(Item::ScriptValue, name.as_str())
@@ -843,10 +851,17 @@ impl Everything {
         self.variables.verify_exists(kind, name, info);
     }
 
-    /// Like [`Self::verify_variable_exists`], but also warn if the variable, list or map is never set
-    /// on the scope types in `owner`, which are those of the scope object it's read from.
+    /// Warn if the variable, list or map `name` is never set anywhere in the mod or vanilla, or never
+    /// set on the scope types in `owner`, which are those of the scope object it's read from.
     pub(crate) fn verify_variable_read(&self, kind: VarKind, name: &Token, owner: Scopes) {
         self.verify_variable_exists(kind, name);
+        self.variables.record_read(kind, name, owner);
+    }
+
+    /// Like [`Self::verify_variable_read`], for an effect that changes or removes the variable, list
+    /// or map. That does not count as a use of its value.
+    pub(crate) fn verify_variable_update(&self, kind: VarKind, name: &Token, owner: Scopes) {
+        self.verify_variable_is_set(kind, name);
         self.variables.record_read(kind, name, owner);
     }
 

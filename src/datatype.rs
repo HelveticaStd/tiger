@@ -570,6 +570,11 @@ pub fn validate_datatypes(
             }
         }
 
+        for arg in &code.arguments {
+            if let CodeArg::Literal(token) = arg {
+                data.variables.mark_mentioned(token);
+            }
+        }
         if code.arguments.len() == 1
             && let CodeArg::Literal(ref token) = code.arguments[0]
         {

@@ -76,7 +76,7 @@ pub fn validate_add_to_variable_list(
                 data.variables.record_set(&var, name, value);
             } else {
                 let (outscopes, _) = validate_target_source(&target, data, sc, target_scopes);
-                data.verify_variable_read(kind, name, var.owner);
+                data.verify_variable_update(kind, name, var.owner);
                 data.variables.expect(&var, name, outscopes);
             }
         } else {
@@ -108,7 +108,7 @@ pub fn validate_variable_map(
     if let Some(name) = vd.field_value("name") {
         validate_identifier(name, "variable map name", Severity::Error);
         if !key.starts_with("add_") {
-            verify_variable_read(key, name, data, sc);
+            verify_variable_update(key, name, data, sc);
         } else if let Some(kind) = VarKind::from_key(key.as_str()) {
             // The types of the keys and values of maps are not tracked.
             let var = sc.variable_ref(kind, name, data);
@@ -444,21 +444,21 @@ pub fn validate_trigger_event(
     }
 }
 
-/// Warn if the variable, list or map read by effect `key` is never set anywhere, or never set on
+/// Warn if the variable, list or map changed by effect `key` is never set anywhere, or never set on
 /// the current scope type.
 /// The namespace is deduced from the effect name. Local variables are skipped.
-pub fn verify_variable_read(key: &Token, name: &Token, data: &Everything, sc: &ScopeContext) {
+pub fn verify_variable_update(key: &Token, name: &Token, data: &Everything, sc: &ScopeContext) {
     if let Some(kind) = VarKind::from_key(key.as_str()) {
-        data.verify_variable_read(kind, name, sc.variable_owner(data));
+        data.verify_variable_update(kind, name, sc.variable_owner(data));
     }
 }
 
-/// Check that the variable `name` that is read by effect `key` exists and is a number.
+/// Check that the variable `name` that is changed by effect `key` exists and is a number.
 /// The namespace is deduced from the effect name.
 fn expect_numeric_variable(key: &Token, name: &Token, data: &Everything, sc: &mut ScopeContext) {
     if let Some(kind) = VarKind::from_key(key.as_str()) {
         let var = sc.variable_ref(kind, name, data);
-        data.verify_variable_read(kind, name, var.owner);
+        data.verify_variable_update(kind, name, var.owner);
         data.variables.expect(&var, name, Scopes::Value);
         sc.need_variable(kind, name);
     } else {

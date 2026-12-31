@@ -24,7 +24,7 @@ use crate::block::{BV, Block, Comparator, Eq::Single, Field};
 use crate::cancel::is_canceled;
 use crate::helpers::{TigerHashMap, TigerHashSet};
 use crate::parse::pdxfile::PdxfileMemory;
-use crate::report::{ErrorKey, warn};
+use crate::report::{ErrorKey, untidy, warn};
 use crate::scopes::Scopes;
 use crate::text::Text;
 use crate::token::{Loc, Token};
@@ -249,6 +249,11 @@ pub struct Variables {
     uses: Mutex<TigerHashMap<VarKey, Vec<Place<Token>>>>,
     /// The scope types that variables were read from, as found during the current validation pass.
     read_from: Mutex<Vec<(VarKind, Token, Scopes)>>,
+    /// The variables that are read somewhere, as found during the current validation pass.
+    read: Mutex<TigerHashSet<VarKey>>,
+    /// The names of variables that are mentioned in gui or localization code. It's not always known
+    /// what kind of variable that code reads.
+    mentioned: Mutex<TigerHashSet<Text>>,
 }
 
 impl Variables {
@@ -260,6 +265,8 @@ impl Variables {
             sets: Mutex::default(),
             uses: Mutex::default(),
             read_from: Mutex::default(),
+            read: Mutex::default(),
+            mentioned: Mutex::default(),
         }
     }
 
@@ -301,7 +308,18 @@ impl Variables {
         let scanner = Scanner::new(macro_effects);
         // Calls that were already expanded, by effect name and argument values.
         let mut seen_calls = TigerHashSet::default();
-        let mut found = Scanner::scan_all(blocks, |block, found| scanner.scan(block, found));
+        let mut found = Scanner::scan_all(blocks, |block, found| {
+            let start = found.names.len();
+            scanner.scan(block, found);
+            // If the whole name is a macro parameter, then this found the name of the parameter
+            let parms = block.macro_parms();
+            if !parms.is_empty() {
+                let names = found.names.split_off(start);
+                found
+                    .names
+                    .extend(names.into_iter().filter(|(_, name)| !parms.contains(name.text())));
+            }
+        });
         loop {
             for (kind, name) in &found.names {
                 self.register(*kind, name);
@@ -356,6 +374,63 @@ impl Variables {
     pub fn record_read(&self, kind: VarKind, name: &Token, owner: Scopes) {
         if !kind.is_global() && owner != Scopes::all() {
             self.read_from.lock().unwrap().push((kind, name.clone(), owner));
+        }
+    }
+
+    /// Record that something reads the variable `name`.
+    pub fn mark_read(&self, kind: VarKind, name: &Token) {
+        self.read.lock().unwrap().insert((kind, name.text().clone()));
+    }
+
+    /// Record that `name` is an argument in gui or localization code, so it may be a variable name.
+    pub fn mark_mentioned(&self, name: &Token) {
+        if VarKind::ALL.iter().any(|&kind| self.exists(kind, name.as_str())) {
+            self.mentioned.lock().unwrap().insert(name.text().clone());
+        }
+    }
+
+    /// Return the variables that are set but never read, each with the first place that sets it.
+    ///
+    /// One line in a scripted effect can set many variables, if their names are built from macro
+    /// parameters. Those are only returned if none of them are read, and then only one of them.
+    fn unused(&self) -> Vec<(VarKind, &Text, Loc)> {
+        let read = self.read.lock().unwrap();
+        let mentioned = self.mentioned.lock().unwrap();
+        let mut unused = Vec::new();
+        for kind in VarKind::ALL {
+            let names = &self.namespaces[kind.index()];
+            let is_read =
+                |name: &Text| mentioned.contains(name) || read.contains(&(kind, name.clone()));
+            let read_locs: TigerHashSet<Loc> = names
+                .iter()
+                .filter(|(name, _)| is_read(name))
+                .flat_map(|(_, locs)| locs.iter().copied())
+                .collect();
+            let mut by_loc: TigerHashMap<Loc, &Text> = TigerHashMap::default();
+            for (name, locs) in names {
+                if name.contains('$') || is_read(name) || !locs.is_disjoint(&read_locs) {
+                    continue;
+                }
+                if let Some(&loc) = locs.iter().min() {
+                    let example = by_loc.entry(loc).or_insert(name);
+                    // The unexpanded name is cut off at the macro parameter, so prefer longer ones
+                    if (name.len(), name.as_str()) > (example.len(), example.as_str()) {
+                        *example = name;
+                    }
+                }
+            }
+            unused.extend(by_loc.into_iter().map(|(loc, name)| (kind, name, loc)));
+        }
+        unused.sort_by_key(|&(_, _, loc)| loc);
+        unused
+    }
+
+    /// Warn about variables that are set but never read. This must be done after everything else has
+    /// been validated.
+    pub fn report_unused(&self) {
+        for (kind, name, loc) in self.unused() {
+            let msg = format!("{kind} `{name}` is set but never read");
+            untidy(ErrorKey::UnusedItem).msg(msg).loc(loc).push();
         }
     }
 
@@ -525,6 +600,8 @@ impl Variables {
         self.sets.lock().unwrap().clear();
         self.uses.lock().unwrap().clear();
         self.read_from.lock().unwrap().clear();
+        self.read.lock().unwrap().clear();
+        self.mentioned.lock().unwrap().clear();
     }
 
     /// Finish a validation pass, and make what was learned available to the next one.
@@ -831,6 +908,26 @@ mod tests {
     fn change_variable_does_not_create() {
         let v = scanned("event = { change_variable = { name = foo add = 1 } }");
         assert!(!v.exists(VarKind::Variable, "foo"));
+    }
+
+    #[test]
+    fn variable_that_is_never_read_is_unused() {
+        let v = scanned("event = { set_variable = a set_variable = b set_variable = c }");
+        v.mark_read(VarKind::Variable, &token("a"));
+        v.mark_read(VarKind::GlobalVariable, &token("b"));
+        v.mark_mentioned(&token("c"));
+        let unused: Vec<_> = v.unused().iter().map(|(_, name, _)| name.to_string()).collect();
+        assert_eq!(unused, ["b"]);
+    }
+
+    #[test]
+    fn names_from_one_macro_line_are_unused_together() {
+        let src = "m = { set_variable = { name = foo_$X$ value = 1 } }\n\
+                   event = { m = { X = a } m = { X = b } }";
+        let v = scanned(src);
+        assert_eq!(v.unused().len(), 1);
+        v.mark_read(VarKind::Variable, &token("foo_b"));
+        assert_eq!(v.unused().len(), 0);
     }
 
     #[test]

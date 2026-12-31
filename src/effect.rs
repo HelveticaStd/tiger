@@ -366,7 +366,7 @@ pub fn validate_effect_field(
             Effect::Variable(kind) => {
                 if let Some(token) = bv.expect_value() {
                     validate_identifier(token, &kind.to_string(), Severity::Error);
-                    data.verify_variable_read(kind, token, sc.variable_owner(data));
+                    data.verify_variable_update(kind, token, sc.variable_owner(data));
                     if matches!(kind, VarKind::Variable | VarKind::GlobalVariable) {
                         // The effects for these are `remove_variable` and `remove_global_variable`
                         sc.unset_variable(kind, token);
