@@ -82,45 +82,6 @@ impl DbKind for JournalEntry {
         vd.field_effect("immediate", Tooltipped::No, &mut sc);
         vd.field_effect("immediate_all_involved", Tooltipped::No, &mut country_sc);
 
-        let mut timeout_outcome = None;
-        let mut invalid_outcome = None;
-        let mut has_outcomes = false;
-        vd.multi_field_validated_block("outcome", |block, data| {
-            // A journal entry ends with only one of its outcomes
-            for sc in [&mut sc, &mut country_sc] {
-                if has_outcomes {
-                    sc.next_branch();
-                } else {
-                    sc.start_branches();
-                }
-            }
-            has_outcomes = true;
-            let flags = validate_outcome(block, data, &mut sc, &mut country_sc, sc_context);
-            for (flag, slot) in
-                [("timeout", &mut timeout_outcome), ("invalid_outcome", &mut invalid_outcome)]
-            {
-                if let Some(token) = flags.iter().find(|t| t.is(flag))
-                    && let Some(prev) = slot.replace(token.clone())
-                {
-                    let msg = format!("at most one outcome can have the `{flag}` flag");
-                    err(ErrorKey::Validation).msg(msg).loc(token).loc_msg(prev, "previous").push();
-                }
-            }
-        });
-        if has_outcomes {
-            sc.finish_branches(false, data);
-            country_sc.finish_branches(false, data);
-        }
-        if let Some(token) = block.get_key("timeout") {
-            if timeout_outcome.is_none() && !block.field_value_is("timeout", "0") {
-                let msg = "journal entry has a `timeout` but no outcome with `flags = { timeout }`";
-                err(ErrorKey::FieldMissing).msg(msg).loc(token).push();
-            }
-        } else if let Some(token) = timeout_outcome {
-            let msg = "timeout outcome will never be used without a `timeout`";
-            warn(ErrorKey::Logic).msg(msg).loc(token).push();
-        }
-
         for field in &[
             "complete",
             "on_complete",
@@ -158,7 +119,6 @@ impl DbKind for JournalEntry {
         vd.field_effect("map_tooltip", Tooltipped::Yes, &mut state_sc);
 
         vd.field_effect("on_become_involved_after_activation", Tooltipped::No, &mut country_sc);
-        vd.field_effect("on_no_longer_involved", Tooltipped::No, &mut country_sc);
 
         vd.multi_field_validated_block("widget", |block, data| {
             let mut vd = Validator::new(block, data);
@@ -240,6 +200,49 @@ impl DbKind for JournalEntry {
         vd.field_bool("should_update_on_player_command");
         vd.field_bool("display_progressbar_as_months");
         vd.field_trigger("is_shown_in_lobby", Tooltipped::No, &mut sc);
+
+        // An outcome ends the journal entry, so its effects must not influence the script that runs
+        // while the entry is active. That is why the outcomes come last.
+        let mut timeout_outcome = None;
+        let mut invalid_outcome = None;
+        let mut has_outcomes = false;
+        vd.multi_field_validated_block("outcome", |block, data| {
+            // A journal entry ends with only one of its outcomes
+            for sc in [&mut sc, &mut country_sc] {
+                if has_outcomes {
+                    sc.next_branch();
+                } else {
+                    sc.start_branches();
+                }
+            }
+            has_outcomes = true;
+            let flags = validate_outcome(block, data, &mut sc, &mut country_sc, sc_context);
+            for (flag, slot) in
+                [("timeout", &mut timeout_outcome), ("invalid_outcome", &mut invalid_outcome)]
+            {
+                if let Some(token) = flags.iter().find(|t| t.is(flag))
+                    && let Some(prev) = slot.replace(token.clone())
+                {
+                    let msg = format!("at most one outcome can have the `{flag}` flag");
+                    err(ErrorKey::Validation).msg(msg).loc(token).loc_msg(prev, "previous").push();
+                }
+            }
+        });
+        if has_outcomes {
+            sc.finish_branches(false, data);
+            country_sc.finish_branches(false, data);
+        }
+        if let Some(token) = block.get_key("timeout") {
+            if timeout_outcome.is_none() && !block.field_value_is("timeout", "0") {
+                let msg = "journal entry has a `timeout` but no outcome with `flags = { timeout }`";
+                err(ErrorKey::FieldMissing).msg(msg).loc(token).push();
+            }
+        } else if let Some(token) = timeout_outcome {
+            let msg = "timeout outcome will never be used without a `timeout`";
+            warn(ErrorKey::Logic).msg(msg).loc(token).push();
+        }
+
+        vd.field_effect("on_no_longer_involved", Tooltipped::No, &mut country_sc);
     }
 }
 

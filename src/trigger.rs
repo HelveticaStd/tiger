@@ -395,6 +395,7 @@ fn validate_trigger_field(
             // With `count` or `percent`, it can be true without any of the scopes matching.
             if !block.has_key("count") && !block.has_key("percent") {
                 sc.set_check(check.only_if_true());
+                sc.exists_item(&it_name, block);
             }
         }
         return side_effects;
@@ -573,6 +574,11 @@ pub fn validate_trigger_key_bv(
                         && let Some(token) = bv.get_value()
                     {
                         sc.exists_variable(&place, kind, token);
+                    }
+                    if part.lowercase_is("has_modifier")
+                        && let Some(token) = bv.get_value()
+                    {
+                        sc.exists_modifier(&place, token);
                     }
                     if let Some(country) = country_needed_by(part.as_str(), bv) {
                         let remedy = NullRemedy::Check { key, target: country, is_trigger: true };

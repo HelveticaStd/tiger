@@ -1,4 +1,5 @@
 use crate::block::Block;
+use crate::context::ScopeContext;
 use crate::db::{Db, DbKind};
 use crate::everything::Everything;
 use crate::helpers::{stringify_choices, stringify_list};
@@ -48,7 +49,14 @@ impl DbKind for Ideology {
                 Scopes::Character,
             );
             vd.field_script_value_rooted("interest_group_leader_weight", Scopes::InterestGroup);
-            vd.field_script_value_rooted("non_interest_group_leader_weight", Scopes::Character);
+            vd.field_script_value_builder("non_interest_group_leader_weight", |key| {
+                let mut sc = ScopeContext::new(Scopes::Character, key);
+                // The game only evaluates this when it generates a character. That happens in a
+                // country, and only for characters that have an interest group.
+                sc.exists_links(sc.this_place(), "owner", key);
+                sc.exists_links(sc.this_place(), "interest_group", key);
+                sc
+            });
             vd.ban_field("priority", || "character_ideology = no");
         } else {
             vd.ban_field("country_trigger", || "character_ideology = yes");

@@ -1,6 +1,7 @@
 pub mod datafunctions;
 pub mod defines;
 pub mod effects;
+pub mod footprints;
 pub mod iterators;
 pub mod localization;
 pub mod misc;

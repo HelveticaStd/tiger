@@ -8,6 +8,7 @@ use crate::everything::Everything;
 use crate::index::BlockKind;
 use crate::item::Item;
 use crate::lowercase::Lowercase;
+use crate::place::Place;
 use crate::report::{ErrorKey, Severity, err, fatal, tips, warn};
 use crate::scopes::{Scopes, scope_iterator};
 use crate::script_value::validate_script_value;
@@ -24,10 +25,8 @@ use crate::validate::{
 };
 use crate::validator::{Validator, ValueValidator};
 use crate::variables::VarKind;
-use crate::vic3::tables::nullability::{
-    country_needed_by, country_tag_cleared_by_effect, is_annexing_effect, is_cleanup_effect,
-    link_cleared_by_effect, link_set_by_effect, links_to_target_cleared_by_effect,
-};
+use crate::vic3::tables::footprints::{Change, changes_by_effect};
+use crate::vic3::tables::nullability::{country_needed_by, is_cleanup_effect, is_country_tag};
 use crate::vic3::tables::renames::{RENAMED_EFFECTS, rename};
 
 /// Look up an effect name token in the effects table.
@@ -226,7 +225,7 @@ pub fn validate_effect_field(
         {
             sc.warn_dead_this(key);
         }
-        let mut killed = None;
+        let mut argument_place = None;
         if tooltipped.is_tooltipped() {
             has_tooltip |= data.item_exists(Item::EffectLocalization, key.as_str());
         }
@@ -259,8 +258,7 @@ pub fn validate_effect_field(
             }
             Effect::Scope(outscopes) => {
                 if let Some(token) = bv.expect_value() {
-                    let (_, place) = validate_target_place(token, data, sc, outscopes);
-                    killed = place.filter(|_| is_annexing_effect(key.as_str()));
+                    (_, argument_place) = validate_target_place(token, data, sc, outscopes);
                 }
             }
             Effect::Item(itype) => {
@@ -369,7 +367,7 @@ pub fn validate_effect_field(
                     data.verify_variable_update(kind, token, sc.variable_owner(data));
                     if matches!(kind, VarKind::Variable | VarKind::GlobalVariable) {
                         // The effects for these are `remove_variable` and `remove_global_variable`
-                        sc.unset_variable(kind, token);
+                        sc.unset_variable(kind, token, data);
                     }
                 }
             }
@@ -384,32 +382,14 @@ pub fn validate_effect_field(
             let remedy = NullRemedy::Check { key, target: country, is_trigger: false };
             sc.need_country_tag(country, remedy);
         }
-        if let Some(link) = link_set_by_effect(key.as_str()) {
-            sc.set_link(link, key);
-        }
-        if let Some(link) = link_cleared_by_effect(key.as_str(), bv) {
-            sc.clear_link(link);
-        }
-        for link in links_to_target_cleared_by_effect(key.as_str(), bv) {
-            sc.clear_link_to_this(link);
-        }
-        if let Some(tag) = country_tag_cleared_by_effect(key.as_str(), bv) {
-            sc.clear_country_tag(tag);
-        }
-        if key.lowercase_is("change_tag")
-            && let Some(tag) = bv.get_value()
+        // In game tests, `remove_modifier` only logged an error in a tooltip.
+        if matches!(tooltipped, Tooltipped::Yes)
+            && key.lowercase_is("remove_modifier")
+            && let Some(name) = bv.get_value()
         {
-            sc.change_country_tag(tag);
+            sc.need_modifier(name, key);
         }
-        if key.lowercase_is("kill_character")
-            && !bv.get_value().is_some_and(|token| token.lowercase_is("no"))
-        {
-            killed = Some(sc.this_place());
-        }
-        // This must be done after clearing the links that led to it
-        if let Some(place) = killed {
-            sc.mark_dead(place, key);
-        }
+        apply_changes(key, bv, argument_place.as_ref(), data, sc, tooltipped);
         return has_tooltip && tooltipped.is_tooltipped();
     }
 
@@ -426,6 +406,7 @@ pub fn validate_effect_field(
         if let Some(b) = bv.expect_block() {
             precheck_iterator_fields(ltype, it_name.as_str(), b, data, sc);
             let deaths = sc.deaths();
+            let set_names = sc.may_match_nothing(&it_name, b).then(|| sc.set_names());
             sc.open_iterator(outscope, key, data);
             // `random_` iterators execute their block at most once
             let is_loop = ltype != ListType::Random;
@@ -450,6 +431,9 @@ pub fn validate_effect_field(
             // The iterator may not have found any items
             sc.forget_deaths(&deaths, true);
             sc.close_iterator();
+            if let Some(before) = set_names {
+                sc.unset_since(&before, key);
+            }
         }
         return has_tooltip && tooltipped.is_tooltipped();
     }
@@ -482,6 +466,57 @@ pub fn validate_effect_field(
     }
     sc.close();
     has_tooltip && tooltipped.is_tooltipped()
+}
+
+/// Let `sc` know what the effect `key` with argument `bv` changes in the game state.
+/// `argument_place` is the object that the argument refers to, if that is known.
+fn apply_changes(
+    key: &Token,
+    bv: &BV,
+    argument_place: Option<&Place>,
+    data: &Everything,
+    sc: &mut ScopeContext,
+    tooltipped: Tooltipped,
+) {
+    for change in changes_by_effect(key.as_str(), bv).into_iter().flatten() {
+        match change {
+            Change::SetLink(link) => sc.set_link(link, key),
+            Change::ClearLink(link) => sc.clear_link(link, data),
+            Change::ClearLinkToThis(link) => sc.clear_link_to_this(link, data),
+            Change::ClearArgumentTag => {
+                if let Some(tag) = bv.get_value()
+                    && is_country_tag(tag.as_str())
+                    && !tag.as_str().contains('.')
+                {
+                    sc.clear_country_tag(tag);
+                }
+            }
+            Change::SetTag => {
+                if let Some(tag) = bv.get_value() {
+                    sc.change_country_tag(tag);
+                }
+            }
+            Change::SetModifier => {
+                let name = match bv {
+                    BV::Value(name) => Some(name),
+                    BV::Block(block) => block.get_field_value("name"),
+                };
+                // A tooltip does not execute the effects before the one that it is showing, so the
+                // modifier can't be relied on there.
+                if let Some(name) = name
+                    && !matches!(tooltipped, Tooltipped::Yes)
+                {
+                    sc.set_modifier(name);
+                }
+            }
+            Change::KillThis => sc.mark_dead(sc.this_place(), key),
+            Change::KillArgument => {
+                if let Some(place) = argument_place {
+                    sc.mark_dead(place.clone(), key);
+                }
+            }
+        }
+    }
 }
 
 /// Validate an effect that has other effects inside its block.

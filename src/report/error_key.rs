@@ -88,6 +88,10 @@ pub enum ErrorKey {
     NullStored,
     /// Using or storing a country or character after the script annexed or killed it.
     DeadObject,
+    /// Showing the removal of a modifier in a tooltip, without checking that the object has it.
+    MissingModifier,
+    /// Using a named scope that was saved in an iterator that may not have matched anything.
+    UnsetScope,
     /// Using a named scope or local variable after a scripted effect saved something else in it.
     OverwrittenName,
     /// Using a global variable where a local variable would do.

@@ -21,30 +21,52 @@ pub fn is_variable_link(name: &str) -> bool {
     prefix.eq_ignore_ascii_case("var") || prefix.eq_ignore_ascii_case("global_var")
 }
 
-/// Return true iff the game logs an error when the link `name` leads nowhere on the right-hand side
-/// of a comparison or in a script value. In a game test, other links were silent there.
-pub fn is_needed_on_right(name: &str) -> bool {
-    is_country_tag(name) || is_variable_link(name)
+/// This is not a real link. It stands for the fact that an object has a modifier, so that checks for
+/// that are tracked in the same way as checks that a link leads somewhere.
+const MODIFIER_PREFIX: &str = "<modifier>:";
+
+/// Return the pseudo-link that stands for having the modifier `name`.
+pub fn modifier_link(name: &str) -> String {
+    format!("{MODIFIER_PREFIX}{name}")
 }
 
-/// Return true iff the effect `name` annexes the country in its argument. In a game test, that country
-/// was dead right after each of these.
-pub fn is_annexing_effect(name: &str) -> bool {
-    let effects = ["annex", "annex_as_civil_war", "annex_with_incorporation"];
-    effects.iter().any(|effect| name.eq_ignore_ascii_case(effect))
+/// If `link` was made by [`modifier_link()`], then return the name of the modifier.
+pub fn modifier_in_link(link: &str) -> Option<&str> {
+    link.strip_prefix(MODIFIER_PREFIX)
 }
+
+/// Return true iff the game logs an error when the link `name` leads nowhere on the right-hand side
+/// of a comparison or in a script value. This is also the case if `name` is used on something that
+/// does not exist. Other links pass a missing object on without an error.
+pub fn is_needed_on_right(name: &str) -> bool {
+    is_country_tag(name)
+        || is_variable_link(name)
+        || NEEDED_ON_RIGHT.iter().any(|link| name.eq_ignore_ascii_case(link))
+}
+
+/// Links that logged an error in a game test when they led nowhere on the right-hand side.
+///
+/// These were silent: `capital`, `civil_war_origin_country`, `currently_enacting_law`, `interest_group`,
+/// `market`, `owner`, `power_bloc`, `power_bloc_leader`, `religion` and `ruler`.
+/// These were not tested: `commander`, `current_hq` and `world_market_hub`.
+const NEEDED_ON_RIGHT: &[&str] = &[
+    "civil_war",
+    "heir",
+    "leader",
+    "most_desired_law",
+    "opposing_commander",
+    "owning_company",
+    "party",
+    "political_movement",
+    "type",
+    "workplace",
+];
 
 /// Return true iff the effect `name` with argument `bv` only cleans up, so that it does no harm on a
 /// dead object. Vanilla events do this in `after`, when an option may have killed the character.
 pub fn is_cleanup_effect(name: &str, bv: &BV) -> bool {
     name.eq_ignore_ascii_case("set_character_immortal")
         && bv.get_value().is_some_and(|token| token.lowercase_is("no"))
-}
-/// Return the country tag, such as `c:GBR`, that leads nowhere after the effect `name` with argument
-/// `bv`. Only `annex` was tested in the game.
-pub fn country_tag_cleared_by_effect<'a>(name: &str, bv: &'a BV) -> Option<&'a Token> {
-    let token = bv.get_value().filter(|_| is_annexing_effect(name))?;
-    (is_country_tag(token.as_str()) && !token.as_str().contains('.')).then_some(token)
 }
 
 /// If the game logs an error when the trigger or effect `name` with argument `bv` gets a country that
@@ -93,9 +115,9 @@ const COUNTRY_TRIGGERS: &[(&str, &str)] = &[
 
 /// Return the scope types on which the link `name` can lead nowhere.
 fn nullable_scopes(name: &str) -> Scopes {
-    if is_country_tag(name) || is_variable_link(name) {
+    if is_country_tag(name) || is_variable_link(name) || modifier_in_link(name).is_some() {
         // It doesn't depend on the type of the current scope. Any country can be missing from the
-        // map, and any variable can be unset.
+        // map, any variable can be unset, and any object can lack a modifier.
         return Scopes::all();
     }
     NULLABLE_MAP.get(Lowercase::new(name).as_str()).copied().unwrap_or(Scopes::empty())
@@ -142,42 +164,6 @@ pub fn named_link_implied_by_on_action(name: &str) -> Option<(&'static str, &'st
     links.find(|(action, _, _)| name == *action).map(|&(_, scope, link)| (scope, link))
 }
 
-/// Return the link that leads somewhere from the current scope after the effect `name`.
-pub fn link_set_by_effect(name: &str) -> Option<&'static str> {
-    EFFECTS.iter().find(|(effect, _)| name.eq_ignore_ascii_case(effect)).map(|&(_, link)| link)
-}
-
-/// Return the link that may lead nowhere from the current scope after the effect `name` with
-/// argument `bv`.
-pub fn link_cleared_by_effect(name: &str, bv: &BV) -> Option<&'static str> {
-    let is_yes = !bv.get_value().is_some_and(|token| token.lowercase_is("no"));
-    let is_commander_role = || {
-        let roles = ["general", "admiral", "character_role_general", "character_role_admiral"];
-        bv.get_value().is_some_and(|token| roles.iter().any(|role| token.lowercase_is(role)))
-    };
-    CLEARING_EFFECTS
-        .iter()
-        .find(|(effect, _)| name.eq_ignore_ascii_case(effect))
-        .filter(|(effect, _)| is_yes && (*effect != "remove_character_role" || is_commander_role()))
-        .map(|&(_, link)| link)
-}
-
-/// Return the links that may lead nowhere after the effect `name` with argument `bv`, if they led to
-/// the current scope before.
-pub fn links_to_target_cleared_by_effect(
-    name: &str,
-    bv: &BV,
-) -> impl Iterator<Item = &'static str> {
-    let is_no = bv.get_value().is_some_and(|token| token.lowercase_is("no"));
-    TARGET_CLEARING_EFFECTS
-        .iter()
-        .filter(move |(effect, _)| {
-            // `set_as_flagship = no` is the one that unassigns the ship
-            name.eq_ignore_ascii_case(effect) && is_no == (*effect == "set_as_flagship")
-        })
-        .map(|&(_, link)| link)
-}
-
 /// Return true iff all the items of the iterator `name` have the country that it is used on as
 /// their `owner`. The `name` is given without its `every_` or other prefix.
 pub fn iterator_items_are_owned(name: &str) -> bool {
@@ -191,10 +177,10 @@ static TRIGGERS_MAP: LazyLock<TigerHashMap<&'static str, &'static str>> =
     LazyLock::new(|| TRIGGERS.iter().copied().collect());
 
 /// LAST UPDATED VIC3 VERSION 1.15.3
-/// Links that led nowhere for some objects in `update-scripts/nullability_scan.py`.
+/// Links that led nowhere for some objects in `update-scripts/nullability_scan.py`. The `owner` of a
+/// character is missing for exiles, and the `interest_group` for children.
 ///
 /// Not listed, because it depends on where the object came from:
-/// * `owner` and `interest_group` of characters. They are set except for some special characters.
 /// * the inputs and countries of treaty articles. They depend on the type of article.
 /// * `imposed_law` and `imposer_of_law`. It's not known which script only runs while a law is imposed.
 const NULLABLE: &[(Scopes, &str)] = &[
@@ -211,6 +197,7 @@ const NULLABLE: &[(Scopes, &str)] = &[
     (Scopes::Country, "flagship"),
     (Scopes::Character.union(Scopes::MilitaryFormation), "front"),
     (Scopes::Country, "heir"),
+    (Scopes::Character, "interest_group"),
     (Scopes::Front, "invasion"),
     (Scopes::MarketGoods, "largest_exporting_market"),
     (Scopes::MarketGoods, "largest_importing_market"),
@@ -219,6 +206,7 @@ const NULLABLE: &[(Scopes, &str)] = &[
     (Scopes::PoliticalMovement, "most_desired_law"),
     (Scopes::Culture, "national_awakening_state_region"),
     (Scopes::Character, "opposing_commander"),
+    (Scopes::Character, "owner"),
     (Scopes::Country, "owning_company"),
     (Scopes::InterestGroup, "party"),
     (Scopes::Character, "political_movement"),
@@ -282,30 +270,6 @@ const ON_ACTION_NAMES: &[(&str, &str, &str)] = &[
     ("on_revolution_start", "target", "civil_war_origin_country"),
     // Assumed, because the situation did not come up in the tests
     ("on_secession_start", "target", "civil_war_origin_country"),
-];
-
-/// Effects that make the link lead somewhere.
-const EFFECTS: &[(&str, &str)] =
-    &[("create_power_bloc", "power_bloc"), ("start_enactment", "currently_enacting_law")];
-
-/// Effects after which the link from the current scope may lead nowhere. This was tested in the game.
-const CLEARING_EFFECTS: &[(&str, &str)] = &[
-    ("cancel_enactment", "currently_enacting_law"),
-    ("leave_power_bloc", "power_bloc"),
-    // Only for the roles of commanders
-    ("remove_character_role", "commander_military_formation"),
-    ("unassign_from_formation", "commander_military_formation"),
-];
-
-/// Effects after which the link that led to the current scope may lead nowhere. This was tested in
-/// the game.
-const TARGET_CLEARING_EFFECTS: &[(&str, &str)] = &[
-    ("destroy_power_bloc", "power_bloc"),
-    ("disband_party", "party"),
-    ("kill_character", "commander"),
-    ("kill_character", "heir"),
-    ("kill_ship", "flagship"),
-    ("set_as_flagship", "flagship"),
 ];
 
 /// Iterators whose items all have the link.
