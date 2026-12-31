@@ -88,6 +88,8 @@ pub enum ErrorKey {
     DeadObject,
     /// Using a named scope or local variable after a scripted effect saved something else in it.
     OverwrittenName,
+    /// Using a global variable where a local variable would do.
+    TemporaryGlobal,
 
     PrincesOfDarkness,
 

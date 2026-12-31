@@ -703,6 +703,7 @@ impl Everything {
         scope(|s| self.validate_non_script(s));
         self.localization.validate_pass2(self, Selection::All);
         self.variables.report_problems();
+        self.variables.report_temporary_globals();
     }
 
     pub fn check_rivers(&mut self) {
@@ -840,6 +841,7 @@ impl Everything {
 
     /// Helper function for [`Self::verify_variable_exists`] and [`Self::verify_variable_update`].
     fn verify_variable_is_set(&self, kind: VarKind, name: &Token) {
+        self.variables.record_reference(kind, name);
         self.references.add(Symbol::Variable(kind), name.as_str(), name);
         let script_value = kind == VarKind::Variable
             && self.item_exists(Item::ScriptValue, name.as_str())

@@ -254,6 +254,13 @@ pub struct Variables {
     /// The names of variables that are mentioned in gui or localization code. It's not always known
     /// what kind of variable that code reads.
     mentioned: Mutex<TigerHashSet<Text>>,
+    /// The places that read, change or remove a global variable, as found during the current
+    /// validation pass.
+    global_references: Mutex<TigerHashMap<Text, TigerHashSet<Loc>>>,
+
+    /// Global variables that are removed in the same block of script that set them, or in a block
+    /// inside it. These are the tokens that name the variable where it's set and where it's removed.
+    removed_globals: Vec<(Token, Token)>,
 }
 
 impl Variables {
@@ -267,6 +274,8 @@ impl Variables {
             read_from: Mutex::default(),
             read: Mutex::default(),
             mentioned: Mutex::default(),
+            global_references: Mutex::default(),
+            removed_globals: Vec::new(),
         }
     }
 
@@ -319,7 +328,9 @@ impl Variables {
                     .names
                     .extend(names.into_iter().filter(|(_, name)| !parms.contains(name.text())));
             }
+            find_removed_globals(block, &mut Vec::new(), &mut found.removed_globals);
         });
+        self.removed_globals.append(&mut found.removed_globals);
         loop {
             for (kind, name) in &found.names {
                 self.register(*kind, name);
@@ -431,6 +442,58 @@ impl Variables {
         for (kind, name, loc) in self.unused() {
             let msg = format!("{kind} `{name}` is set but never read");
             untidy(ErrorKey::UnusedItem).msg(msg).loc(loc).push();
+        }
+    }
+
+    /// Record that the script reads, changes or removes the variable `name`.
+    pub fn record_reference(&self, kind: VarKind, name: &Token) {
+        if kind == VarKind::GlobalVariable {
+            let mut references = self.global_references.lock().unwrap();
+            references.entry(name.text().clone()).or_default().insert(unlinked(name.loc));
+        }
+    }
+
+    /// Return the global variables that are only used between the place where they are set and the
+    /// place where they are removed, both in the same block of script. These are the tokens that name
+    /// the variable in those places.
+    fn temporary_globals(&self) -> Vec<&(Token, Token)> {
+        let kind = VarKind::GlobalVariable;
+        let read = self.read.lock().unwrap();
+        let mentioned = self.mentioned.lock().unwrap();
+        let references = self.global_references.lock().unwrap();
+        let mut found: Vec<&(Token, Token)> = Vec::new();
+        for pair in &self.removed_globals {
+            let (set, removed) = pair;
+            let name = set.text();
+            if mentioned.contains(name) || !read.contains(&(kind, name.clone())) {
+                continue;
+            }
+            let position = |loc: &Loc| (loc.line, loc.column);
+            let range = position(&set.loc)..=position(&removed.loc);
+            let is_inside = |loc: &Loc| loc.idx == set.loc.idx && range.contains(&position(loc));
+            let sets = self.namespaces[kind.index()].get(name).into_iter().flatten();
+            let is_temporary =
+                sets.chain(references.get(name).into_iter().flatten()).all(is_inside);
+            if is_temporary && !found.iter().any(|(other, _)| other.text() == name) {
+                found.push(pair);
+            }
+        }
+        found.sort_by_key(|(set, _)| set.loc);
+        found
+    }
+
+    /// Suggest local variables instead of global ones that are only used as temporary storage. This
+    /// must be done after everything else has been validated.
+    pub fn report_temporary_globals(&self) {
+        for (set, removed) in self.temporary_globals() {
+            let msg = format!("global variable `{set}` is only used as temporary storage");
+            let info = "a local variable would do, and other script can't interfere with it";
+            untidy(ErrorKey::TemporaryGlobal)
+                .msg(msg)
+                .info(info)
+                .loc(set)
+                .loc_msg(removed, "removed here")
+                .push();
         }
     }
 
@@ -602,6 +665,7 @@ impl Variables {
         self.read_from.lock().unwrap().clear();
         self.read.lock().unwrap().clear();
         self.mentioned.lock().unwrap().clear();
+        self.global_references.lock().unwrap().clear();
     }
 
     /// Finish a validation pass, and make what was learned available to the next one.
@@ -753,12 +817,15 @@ struct Found {
     names: Vec<(VarKind, Token)>,
     /// Calls to scripted effects that take macro parameters, with the arguments.
     calls: Vec<(Token, Vec<(Text, Token)>)>,
+    /// See [`Variables::removed_globals`]
+    removed_globals: Vec<(Token, Token)>,
 }
 
 impl Found {
     fn merge(mut self, mut other: Self) -> Self {
         self.names.append(&mut other.names);
         self.calls.append(&mut other.calls);
+        self.removed_globals.append(&mut other.removed_globals);
         self
     }
 }
@@ -823,6 +890,26 @@ impl<'a> Scanner<'a> {
             }
         }
     }
+}
+
+/// Look for global variables that are set in `block` or a block around it, and removed later on.
+/// `set` has the names that were set so far in the surrounding blocks.
+fn find_removed_globals(block: &Block, set: &mut Vec<Token>, found: &mut Vec<(Token, Token)>) {
+    let outer = set.len();
+    for Field(key, _, bv) in block.iter_fields() {
+        if key.lowercase_is("set_global_variable") {
+            set.extend(Extract::AssignOrField("name").extract(bv).cloned());
+        } else if key.lowercase_is("remove_global_variable") {
+            if let Some(name) = bv.get_value()
+                && let Some(first) = set.iter().find(|first| *first == name)
+            {
+                found.push((first.clone(), name.clone()));
+            }
+        } else if let Some(block) = bv.get_block() {
+            find_removed_globals(block, set, found);
+        }
+    }
+    set.truncate(outer);
 }
 
 /// Do these scope types say nothing about what a value could be?
@@ -938,6 +1025,37 @@ mod tests {
              event = { outer = { Y = bar } }",
         );
         assert!(v.exists(VarKind::Variable, "foo_bar"));
+    }
+
+    /// Return a scanned script in which the first and the last mention of `a` are recorded as uses.
+    fn with_global(src: &'static str) -> Variables {
+        let v = scanned(src);
+        v.mark_read(VarKind::GlobalVariable, &token("a"));
+        for (_, removed) in &v.removed_globals {
+            v.record_reference(VarKind::GlobalVariable, removed);
+        }
+        v
+    }
+
+    #[test]
+    fn global_can_be_temporary() {
+        let v = with_global(
+            "e = { set_global_variable = { name = a value = 1 } if = { remove_global_variable = a } }",
+        );
+        assert_eq!(v.temporary_globals().len(), 1);
+        // It's also used in another file
+        v.record_reference(VarKind::GlobalVariable, &token("a"));
+        assert_eq!(v.temporary_globals().len(), 0);
+    }
+
+    #[test]
+    fn global_that_outlasts_block_is_not_temporary() {
+        let v = with_global("e = { if = { set_global_variable = a } remove_global_variable = a }");
+        assert_eq!(v.temporary_globals().len(), 0);
+        let v = with_global(
+            "e = { set_global_variable = a remove_global_variable = a } f = { set_global_variable = a }",
+        );
+        assert_eq!(v.temporary_globals().len(), 0);
     }
 
     #[test]
