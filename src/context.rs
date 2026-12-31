@@ -2031,6 +2031,22 @@ impl ScopeContext {
         }
     }
 
+    /// Exit a scope level that was opened with [`Self::open_iterator()`] in an effect.
+    ///
+    /// If the script saved the item under a name, then that name can only refer to an item that
+    /// passed the `limit`. So the links from the item that are known to exist at the end of the
+    /// iterator are not forgotten by [`Self::forget_checks()`]. Without such a name, the item can't be
+    /// reached anymore and remembering them does no harm.
+    pub fn close_iterator(&mut self) {
+        let item = self.this_place();
+        for (place, idx) in &self.known.links {
+            if *place.base() == item {
+                self.checked.remove(idx);
+            }
+        }
+        self.close();
+    }
+
     /// Open a new, temporary scope level. Initially it will have its `this` the same as the
     /// previous level's `this`.
     ///
@@ -2331,7 +2347,8 @@ impl ScopeContext {
                 self.note_null_link(Scopes::all(), &place, token);
                 place
             }
-            _ => self.unique_place(),
+            // The `limit` of the iterator may already have checked this object
+            _ => self.this_place(),
         };
         self.replace_entry(ScopeEntry::Variable(var, reason), place);
     }
@@ -2340,16 +2357,16 @@ impl ScopeContext {
     /// list `name`.
     pub fn replace_list_entry(&mut self, name: &Token) {
         let entry = ScopeEntry::Named(self.named_list_index(name));
-        let place = self.unique_place();
-        self.replace_entry(entry, place);
+        // The `limit` of the iterator may already have checked this object
+        self.replace_entry(entry, self.this_place());
     }
 
     /// Replace the `this` in a temporary scope level with a reference to the scope type of the
     /// local variable list `name`.
     pub fn replace_local_list_entry(&mut self, name: &Token) {
         let entry = ScopeEntry::Named(self.local_list_index(name));
-        let place = self.unique_place();
-        self.replace_entry(entry, place);
+        // The `limit` of the iterator may already have checked this object
+        self.replace_entry(entry, self.this_place());
     }
 
     /// Get the internal index of named scope `name`, either its existing index or a newly created one.
@@ -3890,6 +3907,28 @@ mod tests {
         assert_eq!(needed_by(script), NO_LINKS);
         assert_eq!(needed_by("set_variable = { name = a value = capital }"), NO_LINKS);
         assert_eq!(needed_by("remove_list_variable = { name = a target = heir }"), NO_LINKS);
+    }
+
+    #[test]
+    fn limit_of_iterator_applies_to_saved_item() {
+        let data = no_data();
+        let null_after = |script| {
+            let mut sc = ScopeContext::new(Scopes::Country, token("root"));
+            run(&mut sc, script, &data);
+            may_be_null(&mut sc, "scope:x.var:a", &data)
+        };
+        assert!(!null_after("random_country = { limit = { exists = var:a } save_scope_as = x }"));
+        assert!(!null_after(
+            "random_in_list = { variable = l limit = { exists = var:a } save_scope_as = x }"
+        ));
+        assert!(null_after("random_country = { save_scope_as = x }"));
+        // This was only checked in a part of the iterator
+        assert!(null_after(
+            "random_country = { save_scope_as = x var:a ?= { save_scope_as = y } }"
+        ));
+        assert!(null_after(
+            "random_country = { limit = { exists = var:a } save_scope_as = x remove_variable = a }"
+        ));
     }
 
     #[test]

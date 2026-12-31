@@ -426,7 +426,7 @@ pub fn validate_effect_field(
                 sc.exit_loop();
             }
             sc.record_hint(b, data);
-            sc.close();
+            sc.close_iterator();
         }
         return has_tooltip && tooltipped.is_tooltipped();
     }
