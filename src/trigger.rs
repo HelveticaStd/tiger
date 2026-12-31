@@ -1367,11 +1367,14 @@ pub fn validate_stored_target(
     sc: &mut ScopeContext,
     outscopes: Scopes,
 ) -> (Scopes, Option<VarRef>) {
-    let result = validate_target_source(token, data, sc, outscopes);
+    let target = validate_target_internal(token, data, sc, outscopes, false);
     if !token.is_number() {
         sc.warn_null_store();
     }
-    result
+    if let Some(place) = &target.place {
+        sc.warn_dead_store(place, token);
+    }
+    (target.scopes, target.source)
 }
 
 /// What a target resolves to.
@@ -1532,11 +1535,22 @@ pub fn validate_target(
     sc: &mut ScopeContext,
     outscopes: Scopes,
 ) -> Scopes {
+    validate_target_place(token, data, sc, outscopes).0
+}
+
+/// Like [`validate_target`], but also returns which object the target refers to, if that is known.
+pub fn validate_target_place(
+    token: &Token,
+    data: &Everything,
+    sc: &mut ScopeContext,
+    outscopes: Scopes,
+) -> (Scopes, Option<Place>) {
     if token.is("this") {
         let msg = "target `this` makes no sense here";
         warn(ErrorKey::UseOfThis).msg(msg).loc(token).push();
     }
-    validate_target_ok_this(token, data, sc, outscopes)
+    let target = validate_target_internal(token, data, sc, outscopes, true);
+    (target.scopes, target.place)
 }
 
 /// A part in a token chain

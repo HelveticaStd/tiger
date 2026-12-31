@@ -16,7 +16,7 @@ use crate::text::Text;
 use crate::token::{Loc, Token};
 use crate::variables::{VarKind, VarRef};
 use crate::vic3::tables::nullability::{
-    is_country_tag, is_needed_on_right, is_variable_link, iterator_items_are_owned,
+    ALIVE, is_country_tag, is_needed_on_right, is_variable_link, iterator_items_are_owned,
     link_can_be_null, link_implied_by_iterator, link_may_be_null,
 };
 
@@ -62,6 +62,9 @@ struct KnownNames {
     /// Links that an effect made lead nowhere, at least in some branches. A later check can still
     /// find that they exist, and then they are in `links` too.
     cleared: BTreeSet<Place>,
+    /// Countries and characters that the script annexed or killed, with the effect that did it. The
+    /// game keeps them around for a while, and `exists` is true for them until then.
+    dead: BTreeMap<Place, Token>,
 }
 
 impl KnownNames {
@@ -724,6 +727,7 @@ impl ScopeContext {
         self.check = Check::default();
         self.fired.clear();
         self.needed_links.clear();
+        self.known.dead.clear();
         self.ignore_country_tags = false;
     }
 
@@ -1071,6 +1075,9 @@ impl ScopeContext {
         self.known.links = links;
         self.known.cleared =
             outcomes.iter().flat_map(|names| names.cleared.iter().cloned()).collect();
+        let mut dead = outcomes.first().map(|names| names.dead.clone()).unwrap_or_default();
+        dead.retain(|place, _| outcomes.iter().all(|names| names.dead.contains_key(place)));
+        self.known.dead = dead;
         for kind in [NameKind::Scope, NameKind::Local] {
             let mut bindings: TigerHashMap<Text, Vec<(usize, Temporary)>> = TigerHashMap::default();
             for (name, &binding) in outcomes.iter().flat_map(|names| names.get(kind)) {
@@ -1599,6 +1606,7 @@ impl ScopeContext {
         // It may refer to another object now, so forget what was known about the old one
         self.known.links.retain(|known, _| known.links().all(|link| *link != place));
         self.known.cleared.remove(&place);
+        self.known.dead.retain(|dead, _| dead.links().all(|link| *link != place));
         let entry = ScopeEntry::Scope(Scopes::all(), Reason::Token(name.clone()));
         let idx = self.add_entry(entry);
         self.known.links.insert(place, idx);
@@ -1636,6 +1644,81 @@ impl ScopeContext {
         if matches!(place, Place::Link(_)) {
             self.known.links.retain(|known, _| known.links().all(|link| *link != place));
             self.known.cleared.insert(place);
+        }
+    }
+
+    /// This is called when the effect `token` annexes or kills the object at `place`.
+    pub fn mark_dead(&mut self, place: Place, token: &Token) {
+        let is_kept = place.last_link().is_none_or(|link| is_variable_link(link.as_str()));
+        let place = if is_kept {
+            place
+        } else {
+            // A link such as `ruler` leads to another object now, but names that were saved before
+            // still refer to the dead one.
+            let dead = self.unique_place();
+            for p in self.places.iter_mut().chain(self.named_places.values_mut()) {
+                *p = p.moved(&place, &dead);
+            }
+            let links = std::mem::take(&mut self.known.links);
+            self.known.links = links
+                .into_iter()
+                .map(|(p, idx)| (if p == place { p } else { p.moved(&place, &dead) }, idx))
+                .collect();
+            let deaths = std::mem::take(&mut self.known.dead);
+            self.known.dead =
+                deaths.into_iter().map(|(p, token)| (p.moved(&place, &dead), token)).collect();
+            dead
+        };
+        let alive = Place::link(place.clone(), &ALIVE.into());
+        self.known.links.remove(&alive);
+        self.known.dead.insert(place, token.clone());
+    }
+
+    /// If the object at `place` was annexed or killed, and the script did not check since then that it
+    /// is alive, then return the effect that did it.
+    #[doc(hidden)]
+    fn killer(&self, place: &Place) -> Option<&Token> {
+        let killer = self.known.dead.get(place)?;
+        let alive = Place::link(place.clone(), &ALIVE.into());
+        (!self.known.links.contains_key(&alive)).then_some(killer)
+    }
+
+    /// Return a value to pass to [`Self::forget_deaths()`].
+    pub fn deaths(&self) -> BTreeMap<Place, Token> {
+        self.known.dead.clone()
+    }
+
+    /// Forget which objects died since `before`, because it's not certain that the script that did
+    /// it was executed. If `keep_this` is true, then still remember it about `this`.
+    pub fn forget_deaths(&mut self, before: &BTreeMap<Place, Token>, keep_this: bool) {
+        let this = self.this_place();
+        self.known
+            .dead
+            .retain(|place, _| before.contains_key(place) || (keep_this && *place == this));
+    }
+
+    /// Warn if the effect `key` is used on a dead `this`.
+    pub fn warn_dead_this(&self, key: &Token) {
+        if let Some(killer) = self.killer(&self.this_place()) {
+            let msg = format!("`{key}` is used on something that is already dead");
+            self.report_dead(&msg, key, killer);
+        }
+    }
+
+    /// Warn if the target `token`, which leads to `place`, is stored while it's dead.
+    pub fn warn_dead_store(&self, place: &Place, token: &Token) {
+        if let Some(killer) = self.killer(place) {
+            let msg = format!("`{token}` is already dead when it is stored here");
+            self.report_dead(&msg, token, killer);
+        }
+    }
+
+    #[doc(hidden)]
+    fn report_dead(&self, msg: &str, token: &Token, killer: &Token) {
+        if !self.no_warn {
+            let info = "the game removes it some days later, and until then `exists` is true for it. Check it with `is_country_alive` or `is_character_alive`";
+            let builder = warn(ErrorKey::DeadObject).msg(msg).info(info).loc(token);
+            builder.loc_msg(killer, "annexed or killed here").push();
         }
     }
 
@@ -2942,6 +3025,12 @@ impl ScopeContext {
                 self.clear_place(place);
             }
         }
+        for place in other.known.dead.keys() {
+            let adopt_name = |oidx: usize| self.place_of_input(other, oidx);
+            if let Some(place) = self.adopt_place(place, &adopt_name, data) {
+                self.mark_dead(place, key);
+            }
+        }
         // Take over the links that they set. The ones that they only checked are not included.
         for (place, oidx) in &other.known.links {
             if other.checked.contains(oidx) {
@@ -3929,6 +4018,66 @@ mod tests {
         assert!(null_after(
             "random_country = { limit = { exists = var:a } save_scope_as = x remove_variable = a }"
         ));
+    }
+
+    /// Does `script` leave `scope:x` dead?
+    fn is_dead_after(script: &'static str) -> bool {
+        let data = no_data();
+        let mut sc = ScopeContext::new(Scopes::Country, token("root"));
+        run(&mut sc, script, &data);
+        let (idx, _) = sc.known.find(NameKind::Scope, &"x".into()).unwrap();
+        sc.known.dead.contains_key(&sc.named_place(idx))
+    }
+
+    #[test]
+    fn saved_object_can_be_dead() {
+        assert!(is_dead_after("ruler = { save_scope_as = x kill_character = yes }"));
+        assert!(is_dead_after("ruler = { save_scope_as = x } scope:x = { kill_character = yes }"));
+        assert!(is_dead_after("c:GER ?= { save_scope_as = x } annex = c:GER"));
+        assert!(is_dead_after("c:GER ?= { save_scope_as = x } annex = scope:x"));
+        assert!(!is_dead_after("ruler = { kill_character = yes } ruler = { save_scope_as = x }"));
+        assert!(!is_dead_after("ruler = { save_scope_as = x } heir ?= { kill_character = yes }"));
+    }
+
+    #[test]
+    fn object_is_only_dead_if_effect_is_certain() {
+        assert!(!is_dead_after(
+            "ruler = { save_scope_as = x random = { chance = 5 kill_character = yes } }"
+        ));
+        assert!(!is_dead_after(
+            "ruler = { save_scope_as = x if = { limit = { is_character_alive = yes } kill_character = yes } }"
+        ));
+        assert!(!is_dead_after(
+            "ruler = { save_scope_as = x } show_as_tooltip = { scope:x = { kill_character = yes } }"
+        ));
+        assert!(!is_dead_after(
+            "ruler = { save_scope_as = x } every_country = { scope:x = { kill_character = yes } }"
+        ));
+    }
+
+    #[test]
+    fn callee_can_kill_object_of_caller() {
+        let data = no_data();
+        let mut callee = effect_body();
+        run(&mut callee, "kill_character = yes", &data);
+        let mut sc = ScopeContext::new(Scopes::Character, token("root"));
+        sc.expect_compatibility(&callee, &token("callee"), &data);
+        assert!(sc.known.dead.contains_key(&Place::Root));
+    }
+
+    #[test]
+    fn alive_check_applies_until_forgotten() {
+        let data = no_data();
+        let mut sc = ScopeContext::new(Scopes::Character, token("root"));
+        run(&mut sc, "kill_character = yes", &data);
+        assert!(sc.killer(&Place::Root).is_some());
+        let checkpoint = sc.checkpoint();
+        assume(&mut sc, "is_character_alive = no", &data);
+        assert!(sc.killer(&Place::Root).is_some());
+        assume(&mut sc, "is_character_alive = yes", &data);
+        assert!(sc.killer(&Place::Root).is_none());
+        sc.forget_checks(checkpoint);
+        assert!(sc.killer(&Place::Root).is_some());
     }
 
     #[test]

@@ -84,6 +84,8 @@ pub enum ErrorKey {
     NullScope,
     /// Storing a scope link that can lead nowhere in a variable, list or map, without checking it first.
     NullStored,
+    /// Using or storing a country or character after the script annexed or killed it.
+    DeadObject,
 
     PrincesOfDarkness,
 

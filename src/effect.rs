@@ -15,7 +15,7 @@ use crate::special_tokens::SpecialTokens;
 use crate::token::Token;
 use crate::tooltipped::Tooltipped;
 use crate::trigger::scope_trigger;
-use crate::trigger::{validate_target, validate_trigger};
+use crate::trigger::{validate_target, validate_target_place, validate_trigger};
 use crate::validate::validate_scripted_modifier_call;
 use crate::validate::{
     ListType, precheck_iterator_fields, validate_identifier, validate_ifelse_sequence,
@@ -25,8 +25,8 @@ use crate::validate::{
 use crate::validator::{Validator, ValueValidator};
 use crate::variables::VarKind;
 use crate::vic3::tables::nullability::{
-    country_needed_by, country_tag_cleared_by_effect, link_cleared_by_effect, link_set_by_effect,
-    links_to_target_cleared_by_effect,
+    country_needed_by, country_tag_cleared_by_effect, is_annexing_effect, link_cleared_by_effect,
+    link_set_by_effect, links_to_target_cleared_by_effect,
 };
 use crate::vic3::tables::renames::{RENAMED_EFFECTS, rename};
 
@@ -218,6 +218,13 @@ pub fn validate_effect_field(
 
     if let Some((inscopes, effect)) = scope_effect(key, data) {
         sc.expect(inscopes, &Reason::Token(key.clone()), data);
+        // Effects such as `save_scope_as` work on anything, and don't need it to be alive
+        if inscopes.intersects(Scopes::Country | Scopes::Character)
+            && !inscopes.contains(Scopes::all_but_none())
+        {
+            sc.warn_dead_this(key);
+        }
+        let mut killed = None;
         if tooltipped.is_tooltipped() {
             has_tooltip |= data.item_exists(Item::EffectLocalization, key.as_str());
         }
@@ -250,7 +257,8 @@ pub fn validate_effect_field(
             }
             Effect::Scope(outscopes) => {
                 if let Some(token) = bv.expect_value() {
-                    validate_target(token, data, sc, outscopes);
+                    let (_, place) = validate_target_place(token, data, sc, outscopes);
+                    killed = place.filter(|_| is_annexing_effect(key.as_str()));
                 }
             }
             Effect::Item(itype) => {
@@ -390,6 +398,15 @@ pub fn validate_effect_field(
         {
             sc.change_country_tag(tag);
         }
+        if key.lowercase_is("kill_character")
+            && !bv.get_value().is_some_and(|token| token.lowercase_is("no"))
+        {
+            killed = Some(sc.this_place());
+        }
+        // This must be done after clearing the links that led to it
+        if let Some(place) = killed {
+            sc.mark_dead(place, key);
+        }
         return has_tooltip && tooltipped.is_tooltipped();
     }
 
@@ -405,6 +422,7 @@ pub fn validate_effect_field(
         sc.expect(inscopes, &Reason::Token(key.clone()), data);
         if let Some(b) = bv.expect_block() {
             precheck_iterator_fields(ltype, it_name.as_str(), b, data, sc);
+            let deaths = sc.deaths();
             sc.open_iterator(outscope, key, data);
             // `random_` iterators execute their block at most once
             let is_loop = ltype != ListType::Random;
@@ -426,6 +444,8 @@ pub fn validate_effect_field(
                 sc.exit_loop();
             }
             sc.record_hint(b, data);
+            // The iterator may not have found any items
+            sc.forget_deaths(&deaths, true);
             sc.close_iterator();
         }
         return has_tooltip && tooltipped.is_tooltipped();
@@ -440,6 +460,7 @@ pub fn validate_effect_field(
     // Check if it's a target = { target_scope } block.
     sc.open_builder();
     let is_question = matches!(cmp, Comparator::Equals(Question));
+    let deaths = sc.deaths();
     if validate_scope_chain(key, data, sc, is_question) {
         if !is_question {
             sc.warn_null_link();
@@ -451,6 +472,9 @@ pub fn validate_effect_field(
             validate_type_scope_block(key, block);
             has_tooltip |= validate_effect(block, data, sc, tooltipped);
             sc.record_hint(block, data);
+        }
+        if is_question {
+            sc.forget_deaths(&deaths, true);
         }
     }
     sc.close();
@@ -554,6 +578,7 @@ pub fn validate_effect_control(
     if is_loop {
         sc.enter_loop();
     }
+    let deaths = sc.deaths();
     let has_tooltip = validate_effect_internal(
         caller,
         ListType::None,
@@ -566,6 +591,10 @@ pub fn validate_effect_control(
     );
     if is_loop {
         sc.exit_loop();
+    }
+    if is_loop || caller == "random" || caller == "show_as_tooltip" {
+        // The effects inside may not have been executed
+        sc.forget_deaths(&deaths, false);
     }
     has_tooltip
 }

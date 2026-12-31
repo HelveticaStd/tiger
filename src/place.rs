@@ -50,6 +50,23 @@ impl Place {
         place
     }
 
+    /// Return the last link that was followed to get to this place, if any.
+    pub fn last_link(&self) -> Option<&Text> {
+        if let Place::Link(link) = self { Some(&link.1) } else { None }
+    }
+
+    /// Return what this place is called after the object at `from` is called `to`.
+    #[must_use]
+    pub fn moved(&self, from: &Place, to: &Place) -> Self {
+        if self == from {
+            return to.clone();
+        }
+        match self {
+            Place::Link(link) => Place::link(link.0.moved(from, to), &link.1),
+            _ => self.clone(),
+        }
+    }
+
     /// Return what this place is called in a script that is fired with `this` as its `root`.
     /// `old_root` is what the current `root` is called there, if that is something else.
     #[must_use]

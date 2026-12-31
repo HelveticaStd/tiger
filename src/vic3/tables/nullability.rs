@@ -27,12 +27,17 @@ pub fn is_needed_on_right(name: &str) -> bool {
     is_country_tag(name) || is_variable_link(name)
 }
 
+/// Return true iff the effect `name` annexes the country in its argument. In a game test, that country
+/// was dead right after each of these.
+pub fn is_annexing_effect(name: &str) -> bool {
+    let effects = ["annex", "annex_as_civil_war", "annex_with_incorporation"];
+    effects.iter().any(|effect| name.eq_ignore_ascii_case(effect))
+}
+
 /// Return the country tag, such as `c:GBR`, that leads nowhere after the effect `name` with argument
 /// `bv`. Only `annex` was tested in the game.
 pub fn country_tag_cleared_by_effect<'a>(name: &str, bv: &'a BV) -> Option<&'a Token> {
-    let effects = ["annex", "annex_as_civil_war", "annex_with_incorporation"];
-    let is_annex = effects.iter().any(|effect| name.eq_ignore_ascii_case(effect));
-    let token = bv.get_value().filter(|_| is_annex)?;
+    let token = bv.get_value().filter(|_| is_annexing_effect(name))?;
     (is_country_tag(token.as_str()) && !token.as_str().contains('.')).then_some(token)
 }
 
@@ -220,9 +225,15 @@ const NULLABLE: &[(Scopes, &str)] = &[
     (Scopes::State, "world_market_hub"),
 ];
 
+/// This is not a real link. It stands for the fact that a country or character is alive, so that
+/// checks for that are tracked in the same way as checks that a link leads somewhere.
+pub const ALIVE: &str = "<alive>";
+
 /// Triggers that are only true if the link leads somewhere.
 const TRIGGERS: &[(&str, &str)] = &[
     // Tested in the game, without finding a counterexample
+    ("is_character_alive", ALIVE),
+    ("is_country_alive", ALIVE),
     ("character_supports_political_movement", "political_movement"),
     ("enacting_any_law", "currently_enacting_law"),
     ("has_military_formation", "commander_military_formation"),
