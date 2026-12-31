@@ -15,6 +15,18 @@ pub fn is_country_tag(name: &str) -> bool {
     name.get(..2).is_some_and(|prefix| prefix.eq_ignore_ascii_case("c:"))
 }
 
+/// Return true iff `name` is a link to the value of a variable, such as `var:x` or `global_var:x`.
+pub fn is_variable_link(name: &str) -> bool {
+    let prefix = name.split_once(':').map_or("", |(prefix, _)| prefix);
+    prefix.eq_ignore_ascii_case("var") || prefix.eq_ignore_ascii_case("global_var")
+}
+
+/// Return true iff the game logs an error when the link `name` leads nowhere on the right-hand side
+/// of a comparison or in a script value. In a game test, other links were silent there.
+pub fn is_needed_on_right(name: &str) -> bool {
+    is_country_tag(name) || is_variable_link(name)
+}
+
 /// Return the country tag, such as `c:GBR`, that leads nowhere after the effect `name` with argument
 /// `bv`. Only `annex` was tested in the game.
 pub fn country_tag_cleared_by_effect<'a>(name: &str, bv: &'a BV) -> Option<&'a Token> {
@@ -70,8 +82,9 @@ const COUNTRY_TRIGGERS: &[(&str, &str)] = &[
 
 /// Return the scope types on which the link `name` can lead nowhere.
 fn nullable_scopes(name: &str) -> Scopes {
-    if is_country_tag(name) {
-        // It doesn't depend on the current scope. Any country can be missing from the map.
+    if is_country_tag(name) || is_variable_link(name) {
+        // It doesn't depend on the type of the current scope. Any country can be missing from the
+        // map, and any variable can be unset.
         return Scopes::all();
     }
     NULLABLE_MAP.get(Lowercase::new(name).as_str()).copied().unwrap_or(Scopes::empty())

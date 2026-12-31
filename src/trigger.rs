@@ -568,6 +568,11 @@ pub fn validate_trigger_key_bv(
                         negated,
                         max_sev,
                     );
+                    if let Trigger::Variable(kind) = trigger
+                        && let Some(token) = bv.get_value()
+                    {
+                        sc.exists_variable(&place, kind, token);
+                    }
                     if let Some(country) = country_needed_by(part.as_str(), bv) {
                         sc.need_country_tag(country);
                     }

@@ -16,8 +16,8 @@ use crate::text::Text;
 use crate::token::{Loc, Token};
 use crate::variables::{VarKind, VarRef};
 use crate::vic3::tables::nullability::{
-    is_country_tag, iterator_items_are_owned, link_can_be_null, link_implied_by_iterator,
-    link_may_be_null,
+    is_country_tag, is_needed_on_right, is_variable_link, iterator_items_are_owned,
+    link_can_be_null, link_implied_by_iterator, link_may_be_null,
 };
 
 /// When reporting an unknown scope, list alternative scope names if there are not more than this.
@@ -1589,6 +1589,44 @@ impl ScopeContext {
         }
     }
 
+    /// This is called when the script sets the variable `name` of `this`, or the global variable
+    /// `name`.
+    pub fn set_variable(&mut self, kind: VarKind, name: &Token) {
+        let place = self.variable_place(kind, name.as_str());
+        // It may refer to another object now, so forget what was known about the old one
+        self.known.links.retain(|known, _| known.links().all(|link| *link != place));
+        self.known.cleared.remove(&place);
+        let entry = ScopeEntry::Scope(Scopes::all(), Reason::Token(name.clone()));
+        let idx = self.add_entry(entry);
+        self.known.links.insert(place, idx);
+    }
+
+    /// This is called when the script removes the variable `name` of `this`, or the global variable
+    /// `name`.
+    pub fn unset_variable(&mut self, kind: VarKind, name: &Token) {
+        self.clear_place(self.variable_place(kind, name.as_str()));
+    }
+
+    /// This is called when the trigger being validated is only true if the variable `name` of the
+    /// object at `base`, or the global variable `name`, is set.
+    pub fn exists_variable(&mut self, base: &Place, kind: VarKind, name: &Token) {
+        if matches!(kind, VarKind::Variable | VarKind::GlobalVariable) {
+            let base = if kind.is_global() { Place::Global } else { base.clone() };
+            let place = Place::link(base, &format!("{}{name}", kind.prefix()).into());
+            self.exists_place(&place, name);
+        }
+    }
+
+    /// This is called when the game logs an error if the variable `name` is not set. Warn if that
+    /// can happen.
+    pub fn need_variable(&mut self, kind: VarKind, name: &Token) {
+        let place = self.variable_place(kind, name.as_str());
+        let token = Token::new(&format!("{}{name}", kind.prefix()), name.loc);
+        self.null_link = None;
+        self.note_null_link(Scopes::all(), &place, &token);
+        self.warn_null_link();
+    }
+
     /// Forget that `place` exists, and everything that was reached from there.
     #[doc(hidden)]
     fn clear_place(&mut self, place: Place) {
@@ -1607,10 +1645,10 @@ impl ScopeContext {
     }
 
     /// Like [`Self::warn_null_link()`], for the right-hand side of a comparison or a part of a script
-    /// value. There, the game logs an error for a country that does not exist, but not for all other
-    /// links.
+    /// value. There, the game logs an error for a country that does not exist or a variable that is
+    /// not set, but not for other links.
     pub fn warn_null_target(&mut self) {
-        if self.null_link.as_ref().is_some_and(|link| is_country_tag(link.token.as_str())) {
+        if self.null_link.as_ref().is_some_and(|link| is_needed_on_right(link.token.as_str())) {
             self.warn_null_link();
         }
     }
@@ -1634,7 +1672,9 @@ impl ScopeContext {
                 self.needed_links.push(link);
             }
         } else if link_can_be_null(from, token.as_str()) {
-            let info = if is_country_tag(token.as_str()) {
+            let info = if is_variable_link(token.as_str()) {
+                "the game logs an error if it isn't set. Check it with `has_variable` or `exists = ` first. On the left-hand side you can also use `?=`"
+            } else if is_country_tag(token.as_str()) {
                 "the game logs an error if it doesn't. Check it with `exists = ` first. On the left-hand side you can also use `?=`"
             } else {
                 "the game logs an error if it doesn't. Check it with `exists = ` first, or use `?=` instead of `=`"
@@ -2121,21 +2161,28 @@ impl ScopeContext {
             self.link_place(inscopes == Scopes::None, name)
         };
         let from = self.scopes(data);
+        self.note_null_link(from, &place, token);
+        self.replace_entry(ScopeEntry::Scope(outscopes, Reason::Token(token.clone())), place);
+    }
+
+    /// Remember the link `token` from a scope of type `from` to `place`, if it may lead nowhere and
+    /// the script did not check it. Only the first such link in a scope chain matters.
+    #[doc(hidden)]
+    fn note_null_link(&mut self, from: Scopes, place: &Place, token: &Token) {
         let is_ignored = self.no_warn
             || self.unknown_guards
-            || (self.ignore_country_tags && is_country_tag(name.as_str()));
+            || (self.ignore_country_tags && is_country_tag(token.as_str()));
         if !is_ignored
             && self.null_link.is_none()
-            && link_may_be_null(from, name.as_str())
-            && (!self.strict_scopes || link_can_be_null(from, name.as_str()))
-            && !self.known.links.contains_key(&place)
+            && link_may_be_null(from, token.as_str())
+            && (!self.strict_scopes || link_can_be_null(from, token.as_str()))
+            && !self.known.links.contains_key(place)
         {
-            let name = self.name_from_caller(&place);
+            let name = self.name_from_caller(place);
             let absent = self.known.absent.keys().cloned().collect();
             let token = token.clone();
             self.null_link = Some(NullLink { place: place.clone(), from, name, absent, token });
         }
-        self.replace_entry(ScopeEntry::Scope(outscopes, Reason::Token(token.clone())), place);
     }
 
     /// Replace the `this` in a temporary scope level.
@@ -2169,8 +2216,6 @@ impl ScopeContext {
     }
 
     /// Return which object is in the variable `name` of `this`, or in the global variable `name`.
-    ///
-    /// Setting the variable to something else is not taken into account.
     pub fn variable_place(&self, kind: VarKind, name: &str) -> Place {
         self.link_place(kind.is_global(), &format!("{}{name}", kind.prefix()).into())
     }
@@ -2260,7 +2305,9 @@ impl ScopeContext {
         let reason = Reason::VariableReference(token.clone(), var.kind.prefix());
         let place = match var.kind {
             VarKind::Variable | VarKind::GlobalVariable => {
-                self.variable_place(var.kind, var.name.as_str())
+                let place = self.variable_place(var.kind, var.name.as_str());
+                self.note_null_link(Scopes::all(), &place, token);
+                place
             }
             _ => self.unique_place(),
         };
@@ -2854,6 +2901,21 @@ impl ScopeContext {
             let adopt_name = |oidx: usize| self.place_of_input(other, oidx);
             if let Some(place) = self.adopt_place(place, &adopt_name, data) {
                 self.clear_place(place);
+            }
+        }
+        // Take over the links that they set. The ones that they only checked are not included.
+        for (place, oidx) in &other.known.links {
+            if other.checked.contains(oidx) {
+                continue;
+            }
+            let adopt_name = |oidx: usize| self.place_of_input(other, oidx);
+            if let Some(place) = self.adopt_place(place, &adopt_name, data)
+                && matches!(place, Place::Link(_))
+            {
+                let entry = ScopeEntry::Scope(Scopes::all(), Reason::Token(key.clone()));
+                let idx = self.add_entry(entry);
+                self.known.cleared.remove(&place);
+                self.known.links.insert(place, idx);
             }
         }
         for kind in [NameKind::Scope, NameKind::Local] {
@@ -3800,6 +3862,45 @@ mod tests {
         run(&mut sc, "c:LUX ?= { change_tag = GER }", &data);
         assert!(!may_be_null(&mut sc, "c:GER", &data));
         assert!(may_be_null(&mut sc, "c:LUX", &data));
+    }
+
+    #[test]
+    fn variable_must_be_checked() {
+        assert_eq!(needed_by("var:x = { save_scope_as = y }"), ["var:x"]);
+        assert_eq!(needed_by("var:x ?= { save_scope_as = y }"), NO_LINKS);
+        assert_eq!(needed_by("if = { limit = { this ?= var:x } }"), ["var:x"]);
+        assert_eq!(needed_by("if = { limit = { has_variable = x this = var:x } }"), NO_LINKS);
+        assert_eq!(needed_by("if = { limit = { exists = var:x var:x = 1 } }"), NO_LINKS);
+        assert_eq!(needed_by("if = { limit = { has_global_variable = x var:x = 1 } }"), ["var:x"]);
+        assert_eq!(needed_by("change_variable = { name = x add = 1 }"), ["var:x"]);
+        assert_eq!(needed_by("set_variable = { name = y value = var:x }"), NO_LINKS);
+    }
+
+    #[test]
+    fn effects_set_and_remove_variables() {
+        let data = no_data();
+        let mut sc = ScopeContext::new(Scopes::Country, token("root"));
+        let script = "if = { limit = { NOT = { has_variable = x } } set_variable = x }";
+        run(&mut sc, script, &data);
+        assert!(!may_be_null(&mut sc, "var:x", &data));
+        run(&mut sc, "remove_variable = x", &data);
+        assert!(may_be_null(&mut sc, "var:x", &data));
+        let mut callee = effect_body();
+        run(&mut callee, "set_variable = { name = x value = 1 }", &data);
+        sc.expect_compatibility(&callee, &token("callee"), &data);
+        assert!(!may_be_null(&mut sc, "var:x", &data));
+        assert!(may_be_null(&mut sc, "capital.var:x", &data));
+    }
+
+    #[test]
+    fn setting_variable_forgets_links_of_old_value() {
+        let data = no_data();
+        let mut sc = ScopeContext::new(Scopes::Country, token("root"));
+        assume(&mut sc, "exists = var:x.capital.var:y", &data);
+        assert!(!may_be_null(&mut sc, "var:x.capital.var:y", &data));
+        run(&mut sc, "set_variable = { name = x value = this }", &data);
+        assert!(!may_be_null(&mut sc, "var:x", &data));
+        assert!(may_be_null(&mut sc, "var:x.capital.var:y", &data));
     }
 
     #[test]

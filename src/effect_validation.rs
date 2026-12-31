@@ -313,6 +313,7 @@ pub fn validate_set_variable(
             if let Some(kind) = VarKind::from_key(key.as_str()) {
                 let var = sc.variable_ref(kind, token, data);
                 data.variables.record_set(&var, token, VarValue::Known(Scopes::Bool));
+                sc.set_variable(kind, token);
             } else {
                 sc.set_local_variable(token, Scopes::Bool);
             }
@@ -352,6 +353,7 @@ pub fn validate_set_variable(
                 }
             });
             if let (Some(var), Some(name)) = (var, &name) {
+                sc.set_variable(var.kind, name);
                 data.variables.record_set(&var, name, value);
             }
             validate_optional_duration(&mut vd, sc);
@@ -449,6 +451,7 @@ fn expect_numeric_variable(key: &Token, name: &Token, data: &Everything, sc: &mu
         let var = sc.variable_ref(kind, name, data);
         data.verify_variable_read(kind, name, var.owner);
         data.variables.expect(&var, name, Scopes::Value);
+        sc.need_variable(kind, name);
     } else {
         sc.expect_local(name, Scopes::Value, data);
     }
