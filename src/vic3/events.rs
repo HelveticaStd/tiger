@@ -117,6 +117,7 @@ pub fn validate_event(event: &Event, data: &Everything, sc: &mut ScopeContext) {
         }
         has_options = true;
         sc.wipe_temporaries();
+        sc.start_block();
         validate_event_option(block, data, sc, tooltipped);
     });
     if has_options {

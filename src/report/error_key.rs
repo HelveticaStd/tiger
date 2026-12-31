@@ -86,6 +86,8 @@ pub enum ErrorKey {
     NullStored,
     /// Using or storing a country or character after the script annexed or killed it.
     DeadObject,
+    /// Using a named scope or local variable after a scripted effect saved something else in it.
+    OverwrittenName,
 
     PrincesOfDarkness,
 

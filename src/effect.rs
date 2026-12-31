@@ -47,6 +47,7 @@ pub fn validate_effect(
     sc: &mut ScopeContext,
     tooltipped: Tooltipped,
 ) -> bool {
+    sc.start_block();
     let mut vd = Validator::new(block, data);
     validate_effect_internal(
         Lowercase::empty(),

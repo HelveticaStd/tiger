@@ -323,6 +323,21 @@ pub struct ScopeContext {
     /// are only known because the script checked them, are not here.
     saved_at: TigerHashMap<usize, Token>,
 
+    /// The `named` entries that were saved by a scripted effect or trigger that was called from here,
+    /// with what they replaced if that was something else that was saved here.
+    callee_saves: TigerHashMap<usize, Option<Overwrite>>,
+
+    /// The `named` entries that were only saved because the script found that the name did not exist.
+    /// They never replace anything.
+    saved_if_absent: TigerHashSet<usize>,
+
+    /// The `named` entries that were saved in some branches but not in all of them.
+    saved_in_some_branches: TigerHashSet<usize>,
+
+    /// The `named` entries from this index on were made by the current block of script, and not by an
+    /// earlier one such as the `immediate` of a journal entry.
+    block_start: usize,
+
     /// For the `named` entries that stand for values saved in different branches, what each of those
     /// values can be.
     alternatives: TigerHashMap<usize, Vec<(Scopes, Reason)>>,
@@ -336,6 +351,10 @@ pub struct ScopeContext {
     /// Inputs that are also saved by this scope context, but in a different branch than the one
     /// that needs them. If the script runs in a loop, an earlier iteration may have saved them.
     sibling_inputs: TigerHashSet<(NameKind, Text)>,
+
+    /// The names that the script checked the existence of before saving them itself. If this is the
+    /// body of a scripted effect or trigger, then it knows that its caller may be using them.
+    examined: TigerHashSet<(NameKind, Text)>,
 
     /// Named scopes that were reported as missing from a localization. They are not added to `known`,
     /// so that using them in script is still reported.
@@ -496,6 +515,16 @@ struct AliveNeed {
     is_stored: bool,
 }
 
+/// A named scope or local variable that was replaced by a scripted effect or trigger.
+#[derive(Clone, Debug)]
+struct Overwrite {
+    /// Where the caller saved it
+    saved: Token,
+    /// Where the callee saved something else
+    replaced: Token,
+    call: Token,
+}
+
 /// Information about a temporarily suspended scope-building operation.
 /// This is used in constructs like `squared_distance(prev.capital_province)`,
 /// where the builder scope opened by `squared_distance` needs to be preserved
@@ -592,6 +621,7 @@ impl ScopeContext {
             check: Check::default(),
             fired: Vec::new(),
             sibling_inputs: TigerHashSet::default(),
+            examined: TigerHashSet::default(),
             missing_in_text: TigerHashSet::default(),
             is_builder: false,
             is_unrooted: false,
@@ -603,6 +633,10 @@ impl ScopeContext {
             null_link: None,
             needed_links: Vec::new(),
             needed_alive: Vec::new(),
+            callee_saves: TigerHashMap::default(),
+            saved_if_absent: TigerHashSet::default(),
+            saved_in_some_branches: TigerHashSet::default(),
+            block_start: 0,
             unknown_guards: false,
             ignore_country_tags: false,
             source: token,
@@ -625,6 +659,10 @@ impl ScopeContext {
             owners: BTreeMap::default(),
             root: ScopeEntry::Scope(Scopes::all(), Reason::Token(token.clone())),
             needed_alive: Vec::new(),
+            callee_saves: TigerHashMap::default(),
+            saved_if_absent: TigerHashSet::default(),
+            saved_in_some_branches: TigerHashSet::default(),
+            block_start: 0,
             known: KnownNames::default(),
             scope_list_names: TigerHashMap::default(),
             local_list_names: TigerHashMap::default(),
@@ -639,6 +677,7 @@ impl ScopeContext {
             check: Check::default(),
             fired: Vec::new(),
             sibling_inputs: TigerHashSet::default(),
+            examined: TigerHashSet::default(),
             missing_in_text: TigerHashSet::default(),
             is_builder: false,
             is_unrooted: true,
@@ -753,6 +792,7 @@ impl ScopeContext {
         self.fired.clear();
         self.needed_links.clear();
         self.needed_alive.clear();
+        self.block_start = self.named.len();
         self.ignore_country_tags = false;
     }
 
@@ -969,7 +1009,9 @@ impl ScopeContext {
         saved_at: Option<Token>,
     ) -> usize {
         let idx = self.named.len();
-        self.known.absent.remove(&(kind, name.clone()));
+        if self.known.absent.remove(&(kind, name.clone())).is_some() {
+            self.saved_if_absent.insert(idx);
+        }
         self.known.get_mut(kind).insert(name, (idx, temp));
         self.named.push(entry);
         self.is_input.push(None);
@@ -1148,10 +1190,22 @@ impl ScopeContext {
         } else {
             bindings[0].1
         };
+        let is_partial = bindings.len() < outcomes;
         let mut indices: Vec<usize> = bindings.into_iter().map(|(idx, _)| idx).collect();
         indices.sort_unstable();
         indices.dedup();
-        Some((self.join_named(&indices, data), temp))
+        let joined = self.join_named(&indices, data);
+        if is_partial || indices.iter().any(|idx| self.saved_in_some_branches.contains(idx)) {
+            self.saved_in_some_branches.insert(joined);
+        }
+        // In the branches where the name was only checked, it still has the value from the caller
+        let is_absent = |idx: &usize| self.saved_if_absent.contains(idx);
+        if indices.iter().any(is_absent)
+            && indices.iter().all(|idx| is_absent(idx) || self.checked.contains(idx))
+        {
+            self.saved_if_absent.insert(joined);
+        }
+        Some((joined, temp))
     }
 
     /// Return the index of a `named` entry that can stand for any of the entries in `indices`.
@@ -1190,6 +1244,12 @@ impl ScopeContext {
         }
         if indices.iter().all(|idx| self.checked.contains(idx)) {
             self.checked.insert(joined);
+        }
+        let callee_saves: Vec<_> =
+            indices.iter().filter_map(|idx| self.callee_saves.get(idx)).cloned().collect();
+        if !callee_saves.is_empty() {
+            let overwrite = callee_saves.into_iter().flatten().next();
+            self.callee_saves.insert(joined, overwrite);
         }
         joined
     }
@@ -1486,6 +1546,7 @@ impl ScopeContext {
             let entry = ScopeEntry::Scope(Scopes::all(), Reason::Token(token));
             let idx = self.bind_name(kind, name.clone(), entry, Temporary::No, None);
             self.checked.insert(idx);
+            self.examined.insert((kind, name.clone()));
             idx
         };
         if self.checked.contains(&idx)
@@ -2572,6 +2633,7 @@ impl ScopeContext {
                 let msg = format!("`scope:{name}` was temporary and is no longer available here");
                 self.log_traceback(err(ErrorKey::TemporaryScope).weak().msg(msg).loc(token)).push();
             }
+            self.warn_overwritten(NameKind::Scope, name, idx, token);
             idx
         } else {
             self.unknown_name(NameKind::Scope, name, token)
@@ -2602,10 +2664,80 @@ impl ScopeContext {
     #[doc(hidden)]
     fn local_index(&mut self, name: &Text, token: &Token) -> usize {
         if let Some((idx, _)) = self.known.find(NameKind::Local, name) {
+            self.warn_overwritten(NameKind::Local, name, idx, token);
             idx
         } else {
             self.unknown_name(NameKind::Local, name, token)
         }
+    }
+
+    /// If the script saved something under `name`, and a scripted effect or trigger replaced it since
+    /// then, warn that `token` does not refer to what was saved. `idx` is the current entry.
+    #[doc(hidden)]
+    fn warn_overwritten(&mut self, kind: NameKind, name: &Text, idx: usize, token: &Token) {
+        // Only the first use is reported
+        let Some(overwrite) = self.callee_saves.get_mut(&idx).and_then(Option::take) else {
+            return;
+        };
+        if !self.no_warn {
+            let Overwrite { saved, replaced, call } = overwrite;
+            let msg = format!("`{}` was overwritten by `{call}`", report_name(kind, name));
+            let info = "scripted effects and triggers share these names with their caller. Use a different name in one of them";
+            warn(ErrorKey::OverwrittenName)
+                .msg(msg)
+                .info(info)
+                .loc(token)
+                .loc_msg(saved, "saved here")
+                .loc_msg(replaced, "overwritten here")
+                .loc_msg(call, "when called from here")
+                .push();
+        }
+    }
+
+    /// Declare that a separate block of script starts here, if we are not inside of one. What was
+    /// saved in earlier blocks is meant to be updated by later ones.
+    pub fn start_block(&mut self) {
+        if self.scope_stack.len() == 1 {
+            self.block_start = self.named.len();
+        }
+    }
+
+    /// The callee with scope context `other` saves its entry `oidx` under `name`. Return what that
+    /// replaces, if it is something else that was saved here.
+    #[doc(hidden)]
+    fn overwrite_by_callee(
+        &self,
+        other: &ScopeContext,
+        kind: NameKind,
+        name: &Text,
+        oidx: usize,
+        call: &Token,
+        data: &Everything,
+    ) -> Option<Overwrite> {
+        let (idx, temp) = self.known.find(kind, name)?;
+        // If the callee uses the old value, then it's meant to update it. If it checks whether there is
+        // one, then it replaces it on purpose, or restores it afterwards.
+        let key = (kind, name.clone());
+        let is_update = other.inputs.contains_key(&key) || other.examined.contains(&key);
+        // A local variable that the callee only sets sometimes has a default value from the caller
+        let is_default = kind == NameKind::Local && other.saved_in_some_branches.contains(&oidx);
+        if temp == Temporary::Wiped
+            || idx < self.block_start
+            || is_update
+            || is_default
+            || other.saved_if_absent.contains(&oidx)
+        {
+            return None;
+        }
+        if let Some(earlier) = self.callee_saves.get(&idx) {
+            return earlier.clone();
+        }
+        let saved = self.saved_at.get(&idx)?.clone();
+        let replaced = other.saved_at.get(&oidx)?.clone();
+        let adopt_name = |oidx: usize| self.place_of_input(other, oidx);
+        let place = self.adopt_place(&other.named_place(oidx), &adopt_name, data);
+        let is_same = place.is_some_and(|place| place == self.named_place(idx));
+        (!is_same).then(|| Overwrite { saved, replaced, call: call.clone() })
     }
 
     /// Create an index for a name that is used but not known, and warn about it if it can't come
@@ -3124,6 +3256,11 @@ impl ScopeContext {
 
         // Compare restrictions on named scopes and local variables
         self.expect_inputs(other, key, data);
+        for (kind, name) in &other.examined {
+            if self.known.find(*kind, name).is_none() {
+                self.examined.insert((*kind, name.clone()));
+            }
+        }
         // This must be done before their names become our names
         for link in self.unchecked_links(other, data) {
             self.need_link(link, Some(key));
@@ -3167,7 +3304,15 @@ impl ScopeContext {
                 if other.saved_at.contains_key(&oidx) {
                     // Their names now become our names.
                     let entry = ScopeEntry::Scope(s, reason.clone());
-                    self.bind_name(kind, name.clone(), entry, otemp, Some(key.clone()));
+                    let overwrite = self.overwrite_by_callee(other, kind, name, oidx, key, data);
+                    let idx = self.bind_name(kind, name.clone(), entry, otemp, Some(key.clone()));
+                    self.callee_saves.insert(idx, overwrite);
+                    if other.saved_if_absent.contains(&oidx) {
+                        self.saved_if_absent.insert(idx);
+                    }
+                    if other.saved_in_some_branches.contains(&oidx) {
+                        self.saved_in_some_branches.insert(idx);
+                    }
                 } else if other.is_input[oidx].is_none()
                     && let Some((idx, t)) = self.known.find(kind, name)
                     && t != Temporary::Wiped
@@ -4261,6 +4406,95 @@ mod tests {
         assert_eq!(sc.known.dead.len(), 1);
         sc.expect_compatibility(&callee, &token("callee"), &data);
         assert!(sc.known.dead.is_empty());
+    }
+
+    /// Does a scripted effect consisting of `script` overwrite the `name` that was saved by `before`?
+    fn overwrites(before: &'static str, script: &'static str, kind: NameKind) -> bool {
+        let data = no_data();
+        let mut callee = effect_body();
+        run(&mut callee, script, &data);
+        let mut sc = ScopeContext::new(Scopes::Country, token("root"));
+        run(&mut sc, before, &data);
+        sc.expect_compatibility(&callee, &token("callee"), &data);
+        let (idx, _) = sc.known.find(kind, &"x".into()).unwrap();
+        sc.callee_saves.get(&idx).is_some_and(Option::is_some)
+    }
+
+    #[test]
+    fn callee_can_overwrite_name() {
+        let other = "capital = { save_scope_as = x }";
+        assert!(overwrites("save_scope_as = x", other, NameKind::Scope));
+        let temporary = "capital = { save_temporary_scope_as = x }";
+        assert!(overwrites("save_scope_as = x", temporary, NameKind::Scope));
+        // It's the same object
+        assert!(!overwrites("save_scope_as = x", "save_scope_as = x", NameKind::Scope));
+        // It's a result of the scripted effect
+        assert!(!overwrites("", other, NameKind::Scope));
+        let local = "set_local_variable = { name = x value = 1 }";
+        assert!(overwrites(local, "set_local_variable = { name = x value = 2 }", NameKind::Local));
+        // It's meant to update the value
+        let update = "set_local_variable = { name = x value = { value = local_var:x add = 1 } }";
+        assert!(!overwrites(local, update, NameKind::Local));
+        // The value from the caller is a default
+        let script =
+            "if = { limit = { is_player = yes } set_local_variable = { name = x value = 2 } }";
+        assert!(!overwrites(local, script, NameKind::Local));
+        let script = "if = { limit = { is_player = yes } capital = { save_scope_as = x } }";
+        assert!(overwrites("save_scope_as = x", script, NameKind::Scope));
+        // It's only saved if the caller doesn't have it
+        let script = "if = { limit = { NOT = { exists = scope:x } } random_country = { save_scope_as = x } }";
+        assert!(!overwrites("save_scope_as = x", script, NameKind::Scope));
+    }
+
+    #[test]
+    fn callee_can_replace_name_that_it_checked() {
+        let replace = "if = { limit = { exists = scope:x } capital = { save_scope_as = x } }";
+        assert!(!overwrites("save_scope_as = x", replace, NameKind::Scope));
+        let restore = "if = { limit = { exists = scope:x } scope:x = { save_scope_as = y } } capital = { save_scope_as = x } scope:y ?= { save_scope_as = x }";
+        assert!(!overwrites("save_scope_as = x", restore, NameKind::Scope));
+        // This only checks what it saved itself
+        let script = "capital = { save_scope_as = x } if = { limit = { exists = scope:x } add_treasury = 1 }";
+        assert!(overwrites("save_scope_as = x", script, NameKind::Scope));
+        // This checks another name
+        let script = "if = { limit = { exists = scope:y } capital = { save_scope_as = x } }";
+        assert!(overwrites("save_scope_as = x", script, NameKind::Scope));
+    }
+
+    #[test]
+    fn nested_callee_can_replace_name_that_it_checked() {
+        let data = no_data();
+        let mut inner = effect_body();
+        let script = "if = { limit = { exists = scope:x } capital = { save_scope_as = x } }";
+        run(&mut inner, script, &data);
+        let mut outer = effect_body();
+        outer.expect_compatibility(&inner, &token("inner"), &data);
+        let mut sc = ScopeContext::new(Scopes::Country, token("root"));
+        run(&mut sc, "save_scope_as = x", &data);
+        sc.expect_compatibility(&outer, &token("outer"), &data);
+        assert!(sc.callee_saves.values().all(Option::is_none));
+    }
+
+    #[test]
+    fn callee_can_update_name_from_earlier_block() {
+        let data = no_data();
+        let mut callee = effect_body();
+        run(&mut callee, "capital = { save_scope_as = x }", &data);
+        let mut sc = ScopeContext::new(Scopes::Country, token("root"));
+        run(&mut sc, "save_scope_as = x", &data);
+        run(&mut sc, "add_treasury = 1", &data);
+        sc.expect_compatibility(&callee, &token("callee"), &data);
+        assert!(sc.callee_saves.values().all(Option::is_none));
+    }
+
+    #[test]
+    fn result_of_callee_can_be_replaced_by_another() {
+        let data = no_data();
+        let mut callee = effect_body();
+        run(&mut callee, "capital = { save_scope_as = x }", &data);
+        let mut sc = ScopeContext::new(Scopes::Country, token("root"));
+        sc.expect_compatibility(&callee, &token("callee"), &data);
+        sc.expect_compatibility(&callee, &token("callee"), &data);
+        assert!(sc.callee_saves.values().all(Option::is_none));
     }
 
     #[test]
