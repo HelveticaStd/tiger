@@ -4,6 +4,7 @@ use rayon::iter::{IntoParallelRefIterator, ParallelIterator};
 
 use crate::block::Block;
 use crate::context::ScopeContext;
+use crate::contract::Contract;
 use crate::dead_code::CodeGraph;
 use crate::effect::validate_effect;
 use crate::everything::Everything;
@@ -107,21 +108,25 @@ impl FileHandler<Block> for OnActions {
 /// the same name, rather than each new one replacing the prior one.
 pub struct OnAction {
     actions: Vec<(Token, Block)>,
+    /// Same indices as `actions`
+    contracts: Vec<Contract>,
 }
 
 impl OnAction {
     pub fn new(key: Token, block: Block) -> Self {
-        Self { actions: vec![(key, block)] }
+        let contracts = vec![Contract::take_requires(key.loc)];
+        Self { actions: vec![(key, block)], contracts }
     }
 
     pub fn add(&mut self, key: Token, block: Block) {
+        self.contracts.push(Contract::take_requires(key.loc));
         self.actions.push((key, block));
     }
 
     pub fn validate(&self, data: &Everything) {
         let mut seen_trigger = false;
         let mut seen_effect = false;
-        for (key, block) in self.actions.iter().rev() {
+        for ((key, block), contract) in self.actions.iter().zip(&self.contracts).rev() {
             // Make an sc for each array entry, to make sure it uses the local `key`.
             // This is important to distinguish between vanilla errors and mod errors.
             let mut sc = if let Some(builtin_sc) = on_action_scopecontext(key) {
@@ -131,6 +136,7 @@ impl OnAction {
                 generated_sc.set_strict_scopes(false);
                 generated_sc
             };
+            contract.require(data, &mut sc);
             validate_on_action_internal(block, data, &mut sc, &mut seen_trigger, &mut seen_effect);
         }
     }
@@ -142,7 +148,8 @@ impl OnAction {
     pub fn validate_call(&self, data: &Everything, sc: &mut ScopeContext) {
         let mut seen_trigger = false;
         let mut seen_effect = false;
-        for (_, block) in self.actions.iter().rev() {
+        for ((_, block), contract) in self.actions.iter().zip(&self.contracts).rev() {
+            contract.require(data, sc);
             validate_on_action_internal(block, data, sc, &mut seen_trigger, &mut seen_effect);
         }
     }

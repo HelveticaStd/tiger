@@ -19,6 +19,7 @@ use crate::filecache::{SideEffect, record};
 use crate::fileset::FileEntry;
 use crate::helpers::{TigerHashMap, TigerHashSet};
 use crate::macros::{MACRO_MAP, MacroMap};
+use crate::parse::contract::clear_contract_annotations;
 use crate::parse::ignore::IgnoreFilter;
 use crate::parse::inject::clear_inject_annotations;
 use crate::parse::no_ideology::clear_no_ideology_annotations;
@@ -478,6 +479,7 @@ pub fn reset_for_reload() {
     *errors = Errors { styles, suppress, ..Errors::default() };
     clear_inject_annotations();
     clear_no_ideology_annotations();
+    clear_contract_annotations();
     MACRO_MAP.clear();
 }
 

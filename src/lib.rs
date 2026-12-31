@@ -34,6 +34,7 @@ mod block;
 mod cancel;
 mod config_load;
 mod context;
+mod contract;
 mod data;
 mod datacontext;
 mod datatype;

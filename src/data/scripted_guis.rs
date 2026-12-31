@@ -1,5 +1,6 @@
 use crate::block::Block;
 use crate::context::ScopeContext;
+use crate::contract::Contract;
 use crate::datacontext::DataContext;
 use crate::datatype::{Code, CodeArg, add_gui_scopes, deduce_scope};
 use crate::db::{Db, DbKind};
@@ -17,7 +18,9 @@ use crate::validate::validate_modifiers_with_base;
 use crate::validator::Validator;
 
 #[derive(Clone, Debug)]
-pub struct ScriptedGui {}
+pub struct ScriptedGui {
+    contract: Contract,
+}
 
 inventory::submit! {
     ItemLoader::Normal(Item::ScriptedGui, ScriptedGui::add)
@@ -25,7 +28,8 @@ inventory::submit! {
 
 impl ScriptedGui {
     pub fn add(db: &mut Db, key: Token, block: Block) {
-        db.add(Item::ScriptedGui, key, block, Box::new(Self {}));
+        let contract = Contract::take_requires(key.loc);
+        db.add(Item::ScriptedGui, key, block, Box::new(Self { contract }));
     }
 }
 
@@ -54,6 +58,7 @@ impl DbKind for ScriptedGui {
         });
         // validate_guicall() will evaluate these with strict scopes.
         sc.set_strict_scopes(false);
+        self.contract.require(data, &mut sc);
         vd.field_trigger("is_shown", Tooltipped::No, &mut sc.clone());
         vd.field_trigger("is_valid", Tooltipped::No, &mut sc.clone());
         vd.field_effect("effect", Tooltipped::No, &mut sc.clone());
@@ -71,7 +76,6 @@ const KNOWN_SGUICALLS: &[&str] = &[
 ];
 
 impl ScriptedGui {
-    #[allow(clippy::unused_self)] // self is unused but don't want that in the API
     pub fn validate_guicall(
         &self,
         key: &Token,
@@ -131,6 +135,7 @@ impl ScriptedGui {
             if !add_gui_scopes(&mut sc, &chain.codes[2..], data, context_sc, dc, true) {
                 return;
             }
+            self.contract.require(data, &mut sc);
             match code.name.as_str() {
                 "BuildTooltip" => {
                     if let Some(block) = block.get_field_block("is_valid") {

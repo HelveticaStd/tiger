@@ -3,6 +3,7 @@ use std::path::PathBuf;
 
 use crate::block::{BV, Block};
 use crate::context::ScopeContext;
+use crate::contract::Contract;
 use crate::dead_code::CodeGraph;
 use crate::everything::Everything;
 use crate::fileset::{FileEntry, FileHandler};
@@ -191,11 +192,13 @@ pub struct ScriptValue {
     bv: BV,
     cache: CallCache<Loc, ScopeContext>,
     scope_override: Option<Scopes>,
+    contract: Contract,
 }
 
 impl ScriptValue {
     pub fn new(key: Token, bv: BV, scope_override: Option<Scopes>) -> Self {
-        Self { key, bv, cache: CallCache::default(), scope_override }
+        let contract = Contract::take_requires(key.loc);
+        Self { key, bv, cache: CallCache::default(), scope_override, contract }
     }
 
     pub fn cached_compat(&self, key: &Token, sc: &mut ScopeContext, data: &Everything) -> bool {
@@ -226,6 +229,7 @@ impl ScriptValue {
                 our_sc.set_no_warn(true);
             }
             self.cache.insert_placeholder(key.loc, our_sc.clone());
+            self.contract.require(data, &mut our_sc);
             validate_script_value(&self.bv, data, &mut our_sc);
             if let Some(scopes) = self.scope_override {
                 our_sc = ScopeContext::new_unrooted(scopes, key);

@@ -407,6 +407,7 @@ pub fn validate_effect_field(
             precheck_iterator_fields(ltype, it_name.as_str(), b, data, sc);
             let deaths = sc.deaths();
             let set_names = sc.may_match_nothing(&it_name, b).then(|| sc.set_names());
+            let checkpoint = sc.checkpoint();
             sc.open_iterator(outscope, key, data);
             // `random_` iterators execute their block at most once
             let is_loop = ltype != ListType::Random;
@@ -430,6 +431,7 @@ pub fn validate_effect_field(
             sc.record_hint(b, data);
             // The iterator may not have found any items
             sc.forget_deaths(&deaths, true);
+            sc.forget_certainty(checkpoint);
             sc.close_iterator();
             if let Some(before) = set_names {
                 sc.unset_since(&before, key);
@@ -448,6 +450,7 @@ pub fn validate_effect_field(
     sc.open_builder();
     let is_question = matches!(cmp, Comparator::Equals(Question));
     let deaths = sc.deaths();
+    let checkpoint = sc.checkpoint();
     if validate_scope_chain(key, data, sc, is_question) {
         if !is_question {
             sc.warn_null_link(Some(NullRemedy::QuestionMark));
@@ -462,6 +465,7 @@ pub fn validate_effect_field(
         }
         if is_question {
             sc.forget_deaths(&deaths, true);
+            sc.forget_certainty(checkpoint);
         }
     }
     sc.close();
@@ -617,6 +621,7 @@ pub fn validate_effect_control(
         sc.enter_loop();
     }
     let deaths = sc.deaths();
+    let checkpoint = sc.checkpoint();
     let has_tooltip = validate_effect_internal(
         caller,
         ListType::None,
@@ -633,6 +638,7 @@ pub fn validate_effect_control(
     if is_loop || caller == "random" || caller == "show_as_tooltip" {
         // The effects inside may not have been executed
         sc.forget_deaths(&deaths, false);
+        sc.forget_certainty(checkpoint);
     }
     has_tooltip
 }

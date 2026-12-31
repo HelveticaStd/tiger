@@ -96,6 +96,8 @@ pub enum ErrorKey {
     OverwrittenName,
     /// Using a global variable where a local variable would do.
     TemporaryGlobal,
+    /// Script does not do what a `tiger-requires` or `tiger-ensures` annotation says.
+    Contract,
 
     PrincesOfDarkness,
 

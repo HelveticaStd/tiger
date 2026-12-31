@@ -3,6 +3,7 @@ use std::path::PathBuf;
 
 use crate::block::Block;
 use crate::context::ScopeContext;
+use crate::contract::Contract;
 use crate::dead_code::CodeGraph;
 use crate::everything::Everything;
 use crate::fileset::{FileEntry, FileHandler};
@@ -153,11 +154,13 @@ pub struct Trigger {
     pub block: Block,
     cache: MacroCache<ScopeContext>,
     scope_override: Option<Scopes>,
+    contract: Contract,
 }
 
 impl Trigger {
     pub fn new(key: Token, block: Block, scope_override: Option<Scopes>) -> Self {
-        Self { key, block, cache: MacroCache::default(), scope_override }
+        let contract = Contract::take_requires(key.loc);
+        Self { key, block, cache: MacroCache::default(), scope_override, contract }
     }
 
     pub fn clear_cache(&self) {
@@ -193,6 +196,7 @@ impl Trigger {
                 our_sc.set_no_warn(true);
             }
             self.cache.insert_placeholder(key, &[], tooltipped, negated, our_sc.clone());
+            self.contract.require(data, &mut our_sc);
             let vd = Validator::new(&self.block, data);
             validate_trigger_internal(
                 Lowercase::empty(),
@@ -257,6 +261,7 @@ impl Trigger {
             // Insert the dummy sc before continuing. That way, if we recurse, we'll hit
             // that dummy context instead of macro-expanding again.
             self.cache.insert_placeholder(key, args, tooltipped, negated, our_sc.clone());
+            self.contract.require(data, &mut our_sc);
             let vd = Validator::new(&block, data);
             validate_trigger_internal(
                 Lowercase::empty(),

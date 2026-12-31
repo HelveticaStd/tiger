@@ -4,6 +4,9 @@ use std::str::CharIndices;
 
 use crate::block::Comparator;
 use crate::block::Eq::Single;
+use crate::parse::contract::{
+    ContractAnnotation, parse_contract_comment, register_contract_annotation,
+};
 use crate::parse::ignore::{IgnoreFilter, IgnoreSize, parse_comment};
 use crate::parse::inject::{InjectAnnotation, parse_inject_comment, register_inject_annotation};
 use crate::parse::no_ideology::{is_no_ideology_comment, register_no_ideology_annotation};
@@ -160,6 +163,8 @@ pub struct Lexer<'input> {
     /// The location of a `tiger-no-ideology` annotation targeting the next non-blank non-comment
     /// line.
     pending_no_ideology: Option<Loc>,
+    /// `tiger-requires` and `tiger-ensures` annotations targeting the next non-blank non-comment line.
+    pending_contract_annotations: Vec<ContractAnnotation>,
 }
 
 impl<'input> Lexer<'input> {
@@ -179,6 +184,7 @@ impl<'input> Lexer<'input> {
             active_range_ignores: Vec::new(),
             pending_inject_annotations: Vec::new(),
             pending_no_ideology: None,
+            pending_contract_annotations: Vec::new(),
         }
     }
 
@@ -250,6 +256,9 @@ impl<'input> Lexer<'input> {
         }
         if let Some(comment_loc) = self.pending_no_ideology.take() {
             register_no_ideology_annotation(loc, comment_loc);
+        }
+        for annotation in self.pending_contract_annotations.drain(..) {
+            register_contract_annotation(loc, annotation);
         }
     }
 
@@ -533,6 +542,9 @@ impl Iterator for Lexer<'_> {
                     }
                     if is_no_ideology_comment(&comment) {
                         self.pending_no_ideology = Some(comment.loc);
+                    }
+                    if let Some(annotation) = parse_contract_comment(&comment) {
+                        self.pending_contract_annotations.push(annotation);
                     }
                     if let Some(spec) = parse_comment(s) {
                         match spec.size {

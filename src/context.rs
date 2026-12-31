@@ -14,6 +14,7 @@ use crate::report::{ErrorKey, Fix, Guard, ReportBuilderFull, err, untidy, warn};
 use crate::scopes::Scopes;
 use crate::text::Text;
 use crate::token::{Loc, Token};
+use crate::validate::validate_scope_chain;
 use crate::variables::{VarKind, VarRef};
 use crate::vic3::tables::nullability::{
     ALIVE, is_country_tag, is_needed_on_right, is_variable_link, iterator_items_are_owned,
@@ -23,6 +24,10 @@ use crate::vic3::tables::targets::scope_to_scope;
 
 /// When reporting an unknown scope, list alternative scope names if there are not more than this.
 const MAX_SCOPE_NAME_LIST: usize = 6;
+
+/// This is not a real link. From the place of a `named` entry, it stands for the fact that the script
+/// checked that the name is set, so that those checks are tracked in the same way as other links.
+const IS_SET: &str = "<set>";
 
 /// Maps the names of named scopes or local variables to indices into the `ScopeContext::named` vector.
 type NameMap = TigerHashMap<Text, (usize, Temporary)>;
@@ -354,6 +359,18 @@ pub struct ScopeContext {
     /// The `named` entries from this index on were made by the current block of script, and not by an
     /// earlier one such as the `immediate` of a journal entry.
     block_start: usize,
+
+    /// The `named` entries that were saved by script that may not have been executed, such as the
+    /// contents of a `random_` iterator. Normally they are treated as if they are set, but that is
+    /// not enough for a [`Contract`](crate::contract::Contract).
+    uncertain: TigerHashSet<usize>,
+
+    /// For the `named` entries that replaced another one with the same name, which one that was.
+    previous: TigerHashMap<usize, usize>,
+
+    /// If this is the body of a scripted effect, scripted trigger or script value, the names that its
+    /// contract requires, with the places that say so.
+    required: Vec<((NameKind, Text), Token)>,
 
     /// For the `named` entries that stand for values saved in different branches, what each of those
     /// values can be.
@@ -728,6 +745,9 @@ impl ScopeContext {
             saved_in_some_branches: TigerHashSet::default(),
             maybe_unset: TigerHashMap::default(),
             block_start: 0,
+            uncertain: TigerHashSet::default(),
+            previous: TigerHashMap::default(),
+            required: Vec::new(),
             unknown_guards: false,
             ignore_country_tags: false,
             source: token,
@@ -755,6 +775,9 @@ impl ScopeContext {
             saved_in_some_branches: TigerHashSet::default(),
             maybe_unset: TigerHashMap::default(),
             block_start: 0,
+            uncertain: TigerHashSet::default(),
+            previous: TigerHashMap::default(),
+            required: Vec::new(),
             known: KnownNames::default(),
             scope_list_names: TigerHashMap::default(),
             local_list_names: TigerHashMap::default(),
@@ -884,6 +907,7 @@ impl ScopeContext {
         self.fired.clear();
         self.needed_links.clear();
         self.needed_alive.clear();
+        self.required.clear();
         self.block_start = self.named.len();
         self.ignore_country_tags = false;
     }
@@ -1059,6 +1083,9 @@ impl ScopeContext {
                 if let Some(iterator) = is_unset {
                     self.mark_unset(name, idx, iterator);
                 }
+                if other.uncertain.contains(&oidx) {
+                    self.mark_uncertain(idx, idx);
+                }
                 adopted.push((oidx, idx));
                 if checked {
                     self.checked.insert(idx);
@@ -1113,6 +1140,11 @@ impl ScopeContext {
         let idx = self.named.len();
         if self.known.absent.remove(&(kind, name.clone())).is_some() {
             self.saved_if_absent.insert(idx);
+        }
+        if let Some(&(old, old_temp)) = self.known.get(kind).get(&name)
+            && old_temp != Temporary::Cleared
+        {
+            self.previous.insert(idx, old);
         }
         self.known.get_mut(kind).insert(name, (idx, temp));
         self.named.push(entry);
@@ -1327,6 +1359,20 @@ impl ScopeContext {
         {
             self.saved_if_absent.insert(joined);
         }
+        if joined != indices[0] {
+            self.previous.entry(joined).or_insert(indices[0]);
+        }
+        // If the name was saved where it was found to be absent, then it's set in the other branches
+        let if_absent: Vec<_> =
+            indices.iter().filter(|idx| self.saved_if_absent.contains(idx)).collect();
+        let is_uncertain = if if_absent.is_empty() {
+            is_partial || indices.iter().any(|&idx| self.may_be_unset(idx))
+        } else {
+            if_absent.iter().any(|idx| self.uncertain.contains(idx))
+        };
+        if is_uncertain {
+            self.uncertain.insert(joined);
+        }
         Some((joined, temp))
     }
 
@@ -1337,6 +1383,10 @@ impl ScopeContext {
         self.named_places.insert(copy, self.named_place(idx));
         if let Some(token) = self.saved_at.get(&idx).cloned() {
             self.saved_at.insert(copy, token);
+        }
+        self.previous.insert(copy, idx);
+        if self.may_be_unset(idx) {
+            self.uncertain.insert(copy);
         }
         copy
     }
@@ -1485,11 +1535,14 @@ impl ScopeContext {
         let mut ours = Findings::default();
         for ((kind, name), &oidx) in &findings.exists {
             if let Some((idx, _)) = self.known.find(*kind, name) {
+                let (_, reason) = other.resolve_named(oidx, data);
+                let mut places = vec![Self::is_set_place(idx)];
                 if self.maybe_unset.contains_key(&idx) {
-                    let place = set_place(name);
-                    let (_, reason) = other.resolve_named(oidx, data);
-                    let idx = self.link_index(&place, reason.token());
-                    ours.links.insert(place, idx);
+                    places.push(set_place(name));
+                }
+                for place in places {
+                    let link = self.link_index(&place, reason.token());
+                    ours.links.insert(place, link);
                 }
             } else {
                 let (scopes, reason) = other.resolve_named(oidx, data);
@@ -1668,24 +1721,24 @@ impl ScopeContext {
     /// It records `name` as "known", but with no scope type information. Use
     /// [`Self::forget_checks()`] to end the part of the script that depends on the check.
     pub fn exists_scope<N: Into<Text>, T: Into<Token>>(&mut self, name: N, token: T) {
-        self.exists_name(NameKind::Scope, name.into(), token.into());
+        self.exists_name(NameKind::Scope, name.into(), &token.into());
     }
 
     /// This is called when the script does `exists = local_var:name` or `has_local_variable = name`.
     /// It works like [`Self::exists_scope()`].
     pub fn exists_local<N: Into<Text>, T: Into<Token>>(&mut self, name: N, token: T) {
-        self.exists_name(NameKind::Local, name.into(), token.into());
+        self.exists_name(NameKind::Local, name.into(), &token.into());
     }
 
     #[doc(hidden)]
-    fn exists_name(&mut self, kind: NameKind, name: Text, token: Token) {
+    fn exists_name(&mut self, kind: NameKind, name: Text, token: &Token) {
         let idx = if let Some((idx, _)) = self.known.find(kind, &name) {
             if self.maybe_unset.contains_key(&idx) {
-                self.exists_place(&set_place(&name), &token);
+                self.exists_place(&set_place(&name), token);
             }
             idx
         } else {
-            let entry = ScopeEntry::Scope(Scopes::all(), Reason::Token(token));
+            let entry = ScopeEntry::Scope(Scopes::all(), Reason::Token(token.clone()));
             let idx = self.bind_name(kind, name.clone(), entry, Temporary::No, None);
             self.checked.insert(idx);
             self.examined.insert((kind, name.clone()));
@@ -1695,6 +1748,9 @@ impl ScopeContext {
             && let Some(findings) = &mut self.check.if_true
         {
             findings.exists.insert((kind, name), idx);
+        }
+        if self.uncertain.contains(&idx) {
+            self.exists_place(&Self::is_set_place(idx), token);
         }
     }
 
@@ -1998,7 +2054,179 @@ impl ScopeContext {
     fn forget_dead(&mut self, place: &Place) {
         self.known.dead.retain(|dead, _| dead.links().all(|link| link != place));
     }
+    #[doc(hidden)]
+    fn is_set_place(idx: usize) -> Place {
+        Place::link(Place::Named(idx), &IS_SET.into())
+    }
 
+    /// Is the `named` entry at `idx` one that may not have been saved, and that the script did not
+    /// check?
+    #[doc(hidden)]
+    fn may_be_unset(&self, idx: usize) -> bool {
+        self.uncertain.contains(&idx) && !self.known.links.contains_key(&Self::is_set_place(idx))
+    }
+
+    /// Declare that the script that saved the entry `idx` may not have been executed. That script
+    /// started at `checkpoint`. If the name was already set before that, then it still is.
+    #[doc(hidden)]
+    fn mark_uncertain(&mut self, idx: usize, checkpoint: usize) {
+        let mut earlier = idx;
+        while earlier >= checkpoint {
+            let Some(&previous) = self.previous.get(&earlier) else {
+                self.uncertain.insert(idx);
+                return;
+            };
+            earlier = previous;
+        }
+        if self.may_be_unset(earlier) {
+            self.uncertain.insert(idx);
+        }
+    }
+
+    /// Declare that it's not certain that the script since `checkpoint` was executed, so the names
+    /// that it saved may not be set.
+    pub fn forget_certainty(&mut self, checkpoint: usize) {
+        if self.named.len() == checkpoint {
+            return;
+        }
+        let is_new = |(idx, temp): &(usize, Temporary)| {
+            *idx >= checkpoint && *temp != Temporary::Cleared && self.saved_at.contains_key(idx)
+        };
+        let names = self.known.scopes.values().chain(self.known.locals.values());
+        let new: Vec<usize> = names.copied().filter(is_new).map(|(idx, _)| idx).collect();
+        for idx in new {
+            self.mark_uncertain(idx, checkpoint);
+        }
+    }
+
+    /// If the scope chain `target` starts with a named scope or local variable, then return its name.
+    #[doc(hidden)]
+    fn name_in(target: &Token) -> Option<(NameKind, Text)> {
+        let first = target.split_once('.').map_or_else(|| target.clone(), |(first, _)| first);
+        let (prefix, name) = first.split_once(':')?;
+        if prefix.lowercase_is("scope") {
+            Some((NameKind::Scope, name.text().clone()))
+        } else if prefix.lowercase_is("local_var") {
+            Some((NameKind::Local, name.text().clone()))
+        } else {
+            None
+        }
+    }
+
+    /// The contract of the script being validated says that its callers make sure that `target`
+    /// exists. Check that as far as the callers are known, and rely on it from here on.
+    pub fn require_target(&mut self, target: &Token, data: &Everything) {
+        if self.no_warn {
+            return;
+        }
+        if let Some((kind, name)) = Self::name_in(target) {
+            if self.scripted_body {
+                self.required.push(((kind, name), target.clone()));
+            } else if self.strict_scopes
+                && let Some((idx, _)) = self.known.find(kind, &name)
+                && self.may_be_unset(idx)
+            {
+                let msg = format!(
+                    "`{}` is required here, but it may not be set",
+                    report_name(kind, &name)
+                );
+                let builder = warn(ErrorKey::Contract).msg(msg).loc(target);
+                let builder = self.add_saved_at(builder, idx);
+                self.log_traceback(builder).push();
+                self.exists_place(&Self::is_set_place(idx), target);
+                // It was reported already
+                self.maybe_unset.remove(&idx);
+            }
+        }
+        self.open_builder();
+        if validate_scope_chain(target, data, self, false) {
+            if let Some(link) = self.null_link.take() {
+                if self.strict_scopes {
+                    let msg = format!("`{}` is required here, but it may not exist", link.token);
+                    let builder = warn(ErrorKey::Contract).msg(msg).loc(target);
+                    self.log_traceback(builder).push();
+                } else {
+                    self.need_link(link, None);
+                }
+            }
+            self.exists_place(&self.this_place(), target);
+        }
+        self.close();
+        // The requirement is not something that a trigger found out
+        self.check = Check::default();
+    }
+
+    /// Warn about the names that the contract of the callee with scope context `other` requires, if
+    /// they may not be set here. This must be done after [`Self::expect_inputs()`].
+    #[doc(hidden)]
+    fn check_required(&mut self, other: &ScopeContext, key: &Token) {
+        for ((kind, name), token) in &other.required {
+            let Some((idx, _)) = self.known.find(*kind, name) else { continue };
+            if self.may_be_unset(idx) {
+                let msg = format!(
+                    "`{key}` requires `{}`, but it may not be set here",
+                    report_name(*kind, name)
+                );
+                let builder =
+                    warn(ErrorKey::Contract).msg(msg).loc(key).loc_msg(token, "required here");
+                self.add_saved_at(builder, idx).push();
+                // Don't report its later uses too
+                self.maybe_unset.remove(&idx);
+            } else if self.scripted_body && self.is_input.get(idx).is_some_and(Option::is_some) {
+                // Our own callers must provide it
+                let required = ((*kind, name.clone()), token.clone());
+                if !self.required.contains(&required) {
+                    self.required.push(required);
+                }
+            }
+        }
+    }
+
+    #[doc(hidden)]
+    fn add_saved_at(&self, builder: ReportBuilderFull, idx: usize) -> ReportBuilderFull {
+        let msg = "saved here, but this may not have been executed";
+        builder.opt_loc_msg(self.saved_at.get(&idx), msg)
+    }
+
+    /// The contract of the scripted effect that was just validated says that `target` exists after it.
+    /// Check that, and let the callers rely on it.
+    pub fn ensure_target(&mut self, target: &Token, data: &Everything) {
+        if self.no_warn {
+            return;
+        }
+        if let Some((kind, name)) = Self::name_in(target) {
+            let idx = self.known.find(kind, &name).map(|(idx, _)| idx);
+            if idx.is_none_or(|idx| self.may_be_unset(idx)) {
+                let msg =
+                    format!("`{}` may not be set after this effect", report_name(kind, &name));
+                let mut builder = warn(ErrorKey::Contract).msg(msg).loc(target);
+                if let Some(idx) = idx {
+                    builder = self.add_saved_at(builder, idx);
+                }
+                builder.push();
+            }
+            let Some(idx) = idx else { return };
+            self.uncertain.remove(&idx);
+            self.maybe_unset.remove(&idx);
+            if !target.as_str().contains('.') {
+                return;
+            }
+        }
+        self.open_builder();
+        if validate_scope_chain(target, data, self, false) {
+            if let Some(link) = self.null_link.take() {
+                let msg = format!("`{}` may not exist after this effect", link.token);
+                warn(ErrorKey::Contract).msg(msg).loc(target).push();
+            }
+            for link in self.this_place().links() {
+                let entry = ScopeEntry::Scope(Scopes::all(), Reason::Token(target.clone()));
+                let idx = self.add_entry(entry);
+                self.known.cleared.remove(link);
+                self.known.links.insert(link.clone(), idx);
+            }
+        }
+        self.close();
+    }
     /// This is called when the effect `token` annexes or kills the object at `place`.
     pub fn mark_dead(&mut self, place: Place, token: &Token) {
         let is_kept = place.last_link().is_none_or(|link| is_variable_link(link.as_str()));
@@ -3675,6 +3903,7 @@ impl ScopeContext {
 
         // Compare restrictions on named scopes and local variables
         self.expect_inputs(other, key, data);
+        self.check_required(other, key);
         for (kind, name) in &other.examined {
             if self.known.find(*kind, name).is_none() {
                 self.examined.insert((*kind, name.clone()));
@@ -3730,6 +3959,9 @@ impl ScopeContext {
                         self.mark_unset(name, idx, iterator);
                     }
                     self.callee_saves.insert(idx, overwrite);
+                    if other.uncertain.contains(&oidx) {
+                        self.mark_uncertain(idx, idx);
+                    }
                     if other.saved_if_absent.contains(&oidx) {
                         self.saved_if_absent.insert(idx);
                     }
@@ -3832,7 +4064,10 @@ impl ScopeContext {
                     );
                     err(ErrorKey::TemporaryScope).weak().msg(msg).loc(key).push();
                 }
+                // If the contract requires it, then `check_required()` reports it
+                let is_required = other.required.iter().any(|((k, n), _)| *k == kind && n == name);
                 if kind == NameKind::Scope
+                    && !(is_required && self.may_be_unset(idx))
                     && let Some(token) = &other.is_input[oidx]
                 {
                     self.warn_unset(name, idx, token, Some(key));
@@ -5043,6 +5278,85 @@ mod tests {
         run(&mut sc, "add_treasury = 1", &data);
         sc.expect_compatibility(&callee, &token("callee"), &data);
         assert!(sc.callee_saves.values().all(Option::is_none));
+    }
+
+    /// Run `before` and return whether `scope:x` is good enough for a contract after it.
+    fn is_certain_after(before: &'static str) -> bool {
+        let data = no_data();
+        let mut sc = ScopeContext::new(Scopes::Country, token("root"));
+        run(&mut sc, before, &data);
+        let (idx, _) = sc.known.find(NameKind::Scope, &"x".into()).unwrap();
+        !sc.may_be_unset(idx)
+    }
+
+    #[test]
+    fn saved_name_can_be_uncertain() {
+        assert!(is_certain_after("capital = { save_scope_as = x }"));
+        assert!(!is_certain_after("random_country = { save_scope_as = x }"));
+        assert!(!is_certain_after("heir ?= { save_scope_as = x }"));
+        assert!(!is_certain_after("if = { limit = { is_player = yes } save_scope_as = x }"));
+        assert!(is_certain_after(
+            "if = { limit = { is_player = yes } save_scope_as = x } else = { capital = { save_scope_as = x } }"
+        ));
+        // There was already a value before
+        assert!(is_certain_after("save_scope_as = x random_country = { save_scope_as = x }"));
+        assert!(is_certain_after(
+            "save_scope_as = x every_country = { if = { limit = { is_player = yes } save_scope_as = x } }"
+        ));
+        // This sets it if it was not found
+        assert!(is_certain_after(
+            "random_country = { save_scope_as = x } if = { limit = { NOT = { exists = scope:x } } save_scope_as = x }"
+        ));
+    }
+
+    #[test]
+    fn check_makes_name_certain() {
+        let data = no_data();
+        let mut sc = ScopeContext::new(Scopes::Country, token("root"));
+        run(&mut sc, "random_country = { save_scope_as = x }", &data);
+        let (idx, _) = sc.known.find(NameKind::Scope, &"x".into()).unwrap();
+        let checkpoint = sc.checkpoint();
+        assume(&mut sc, "exists = scope:x", &data);
+        assert!(!sc.may_be_unset(idx));
+        sc.forget_checks(checkpoint);
+        assert!(sc.may_be_unset(idx));
+    }
+
+    #[test]
+    fn required_target_is_provided_by_caller() {
+        let data = no_data();
+        let mut callee = effect_body();
+        callee.require_target(&token("scope:x.var:a"), &data);
+        assert!(!may_be_null(&mut callee, "scope:x.var:a", &data));
+        // The requirement is passed on
+        let mut outer = effect_body();
+        outer.expect_compatibility(&callee, &token("callee"), &data);
+        assert_eq!(outer.required.len(), 1);
+        for callee in [callee, outer] {
+            let mut sc = ScopeContext::new(Scopes::Country, token("root"));
+            sc.define_name("x", Scopes::Country, token("x"));
+            assert_eq!(sc.unchecked_links(&callee, &data).len(), 1);
+            assume(&mut sc, "exists = scope:x.var:a", &data);
+            assert!(sc.unchecked_links(&callee, &data).is_empty());
+        }
+    }
+
+    #[test]
+    fn caller_can_rely_on_ensured_target() {
+        let data = no_data();
+        let mut callee = effect_body();
+        run(&mut callee, "random_country = { save_scope_as = x }", &data);
+        for (is_ensured, target) in [(false, "var:a"), (true, "var:a")] {
+            if is_ensured {
+                callee.ensure_target(&token(target), &data);
+                callee.ensure_target(&token("scope:x"), &data);
+            }
+            let mut sc = ScopeContext::new(Scopes::Country, token("root"));
+            sc.expect_compatibility(&callee, &token("callee"), &data);
+            let (idx, _) = sc.known.find(NameKind::Scope, &"x".into()).unwrap();
+            assert_eq!(sc.may_be_unset(idx), !is_ensured);
+            assert_eq!(may_be_null(&mut sc, target, &data), !is_ensured);
+        }
     }
 
     #[test]

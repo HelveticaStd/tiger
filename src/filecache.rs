@@ -11,6 +11,7 @@ use std::time::{Duration, SystemTime};
 
 use crate::fileset::{FileEntry, FileKind};
 use crate::helpers::TigerHashMap;
+use crate::parse::contract::{ContractAnnotation, register_contract_annotation};
 use crate::parse::inject::{InjectAnnotation, register_inject_annotation};
 use crate::parse::no_ideology::register_no_ideology_annotation;
 use crate::pathtable::PathTableIndex;
@@ -48,6 +49,7 @@ pub(crate) enum SideEffect {
     Ignore(PathTableIndex, IgnoreEntry),
     Inject(Loc, InjectAnnotation),
     NoIdeology(Loc, Loc),
+    Contract(Loc, ContractAnnotation),
     SourceFile(PathBuf, Text),
 }
 
@@ -58,6 +60,9 @@ impl SideEffect {
             SideEffect::Ignore(file, entry) => register_ignore_entry(file, entry),
             SideEffect::Inject(item, annotation) => register_inject_annotation(item, annotation),
             SideEffect::NoIdeology(item, comment) => register_no_ideology_annotation(item, comment),
+            SideEffect::Contract(item, annotation) => {
+                register_contract_annotation(item, annotation);
+            }
             SideEffect::SourceFile(fullpath, source) => store_source_file(fullpath, source),
         }
     }

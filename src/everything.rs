@@ -43,6 +43,7 @@ use crate::index::{References, ScriptBlocks, Symbol};
 use crate::item::{Item, ItemExt, ItemLoader};
 use crate::lowercase::Lowercase;
 use crate::parse::ParserMemory;
+use crate::parse::contract::{clear_contract_annotations, report_unused_contract_annotations};
 use crate::parse::inject::{clear_inject_annotations, report_unused_inject_annotations};
 use crate::parse::json::parse_json_file;
 use crate::parse::no_ideology::{
@@ -405,6 +406,7 @@ impl Everything {
         take_reports();
         clear_inject_annotations();
         clear_no_ideology_annotations();
+        clear_contract_annotations();
         let mut new = Self {
             config: self.config.clone(),
             parser: self.parser.clone(),
@@ -456,6 +458,7 @@ impl Everything {
         scan_variables!(new);
         report_unused_inject_annotations();
         report_unused_no_ideology_annotations();
+        report_unused_contract_annotations();
         (!is_canceled()).then_some(new)
     }
 
@@ -544,6 +547,7 @@ impl Everything {
         localization::remove_unused_files();
         report_unused_inject_annotations();
         report_unused_no_ideology_annotations();
+        report_unused_contract_annotations();
     }
 
     /// Validate everything that can contain script that sets variables.

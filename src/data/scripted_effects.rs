@@ -4,6 +4,7 @@ use std::path::PathBuf;
 
 use crate::block::Block;
 use crate::context::ScopeContext;
+use crate::contract::Contract;
 use crate::dead_code::CodeGraph;
 use crate::effect::validate_effect_internal;
 use crate::everything::Everything;
@@ -157,11 +158,13 @@ pub struct Effect {
     pub block: Block,
     cache: MacroCache<(ScopeContext, SpecialTokens, bool)>,
     scope_override: Option<Scopes>,
+    contract: Contract,
 }
 
 impl Effect {
     pub fn new(key: Token, block: Block, scope_override: Option<Scopes>) -> Self {
-        Self { key, block, cache: MacroCache::default(), scope_override }
+        let contract = Contract::take(key.loc);
+        Self { key, block, cache: MacroCache::default(), scope_override, contract }
     }
 
     pub fn clear_cache(&self) {
@@ -208,6 +211,7 @@ impl Effect {
                 false,
                 (our_sc.clone(), SpecialTokens::none(), false),
             );
+            self.contract.require(data, &mut our_sc);
             let mut our_st = SpecialTokens::empty();
             let mut vd = Validator::new(&self.block, data);
             has_tooltip |= validate_effect_internal(
@@ -220,6 +224,7 @@ impl Effect {
                 tooltipped,
                 &mut our_st,
             );
+            self.contract.ensure(data, &mut our_sc);
             if let Some(scopes) = self.scope_override {
                 our_sc = ScopeContext::new_unrooted(scopes, key);
                 our_sc.set_strict_scopes(false);
@@ -284,6 +289,7 @@ impl Effect {
                 false,
                 (our_sc.clone(), SpecialTokens::none(), false),
             );
+            self.contract.require(data, &mut our_sc);
             let mut our_st = SpecialTokens::empty();
             let mut vd = Validator::new(&block, data);
             has_tooltip |= validate_effect_internal(
@@ -296,6 +302,7 @@ impl Effect {
                 tooltipped,
                 &mut our_st,
             );
+            self.contract.ensure(data, &mut our_sc);
             if let Some(scopes) = self.scope_override {
                 our_sc = ScopeContext::new_unrooted(scopes, key);
                 our_sc.set_strict_scopes(false);

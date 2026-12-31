@@ -6,6 +6,7 @@ use rayon::prelude::*;
 
 use crate::block::{Block, BlockItem, Field};
 use crate::context::{Reason, ScopeContext, Signature};
+use crate::contract::Contract;
 use crate::data::scripted_effects::Effect;
 use crate::data::scripted_triggers::Trigger;
 use crate::dead_code::CodeGraph;
@@ -244,6 +245,7 @@ pub struct Event {
     expects_scope: Scopes,
     expects_from_token: Token,
     visited: Mutex<TigerHashSet<Signature>>,
+    contract: Contract,
 }
 
 impl Event {
@@ -251,7 +253,8 @@ impl Event {
         let (expects_scope, expects_from_token) =
             crate::vic3::events::get_event_scope(&key, &block);
         let visited = Mutex::new(TigerHashSet::default());
-        Self { key, block, expects_scope, expects_from_token, visited }
+        let contract = Contract::take_requires(key.loc);
+        Self { key, block, expects_scope, expects_from_token, visited, contract }
     }
 
     pub fn validate(&self, data: &Everything) {
@@ -266,6 +269,7 @@ impl Event {
         let mut sc = ScopeContext::new(self.expects_scope, &self.expects_from_token);
         sc.set_strict_scopes(false);
         sc.set_source(&self.key);
+        self.contract.require(data, &mut sc);
 
         crate::vic3::events::validate_event(self, data, &mut sc);
     }
@@ -275,6 +279,7 @@ impl Event {
             // The event was already visited with an equivalent sc
             return;
         }
+        self.contract.require(data, sc);
         crate::vic3::events::validate_event(self, data, sc);
     }
 }

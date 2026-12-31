@@ -83,6 +83,25 @@ Tiger reports an error when the summed value of a listed modifier differs from t
 
 When an injection sums a modifier with a value already in the corresponding modifier block and the modifier isn't listed in that block's `tiger-inject` comment, tiger reports it as untidy. Modifiers that the injection adds to the block for the first time aren't reported.
 
+## Contracts
+
+State what must exist when a piece of script runs, and what exists after it:
+
+```
+#tiger-requires(scope:target, var:claimant)
+#tiger-ensures(scope:winner)
+resolve_claim_effect = {
+    ...
+}
+```
+
+Put the comments on the lines before the definition. A target is a scope chain such as `scope:target`, `scope:target.var:claimant` or `power_bloc`. Separate several targets with commas.
+
+`tiger-requires` works before a scripted effect, scripted trigger, script value, event, scripted gui or on_action. Tiger reports callers that may not provide the target, and assumes inside the script that it exists. A named scope or local variable has to be set for certain: saving it in a `random_` iterator, in a `?=` block or in only some branches of an `if` is not enough, unless the caller checks it with `exists`.
+
+`tiger-ensures` works before a scripted effect. Tiger reports the effect if the target may not exist at the end of it, and assumes in the callers that it does.
+
+These reports use the key `contract`. A missing link or variable in a caller of a scripted effect, scripted trigger or script value is reported with the key `null-scope`, and a name that is never set with `strict-scopes`.
 ## Laws without ideology stances
 
 Tiger reports an ideology that lists some laws of a lawgroup but omits others. To exempt a law from this check, put the comment
