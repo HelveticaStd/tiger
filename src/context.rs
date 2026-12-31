@@ -1,7 +1,7 @@
 //! [`ScopeContext`] tracks our knowledge of the scope types used in script and validates its consistency.
 
 use std::borrow::Cow;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::thread::panicking;
 
 use crate::block::{BV, Block};
@@ -58,6 +58,9 @@ struct KnownNames {
     absent: Facts,
     /// Links that the script checked and that do exist here.
     links: LinkFacts,
+    /// Links that an effect made lead nowhere, at least in some branches. A later check can still
+    /// find that they exist, and then they are in `links` too.
+    cleared: BTreeSet<Place>,
 }
 
 impl KnownNames {
@@ -696,6 +699,9 @@ impl ScopeContext {
         let links = std::mem::take(&mut self.known.links);
         self.known.links =
             links.into_iter().map(|(place, idx)| (place.rebase(this, &old_root), idx)).collect();
+        let cleared = std::mem::take(&mut self.known.cleared);
+        self.known.cleared =
+            cleared.into_iter().map(|place| place.rebase(this, &old_root)).collect();
     }
 
     /// Go back to a single scope level that is the same as `root`, outside of any script.
@@ -793,6 +799,10 @@ impl ScopeContext {
                 let place = self.translate_place(place, &mut translation, data);
                 self.named_places.insert(idx, place);
             }
+        }
+        for place in &callee.known.cleared {
+            let place = self.translate_place(place, &mut translation, data);
+            self.clear_place(place);
         }
         for (place, &oidx) in &callee.known.links {
             let place = self.translate_place(place, &mut translation, data);
@@ -1050,6 +1060,8 @@ impl ScopeContext {
         let mut links = outcomes.first().map(|names| names.links.clone()).unwrap_or_default();
         links.retain(|place, _| outcomes.iter().all(|names| names.links.contains_key(place)));
         self.known.links = links;
+        self.known.cleared =
+            outcomes.iter().flat_map(|names| names.cleared.iter().cloned()).collect();
         for kind in [NameKind::Scope, NameKind::Local] {
             let mut bindings: TigerHashMap<Text, Vec<(usize, Temporary)>> = TigerHashMap::default();
             for (name, &binding) in outcomes.iter().flat_map(|names| names.get(kind)) {
@@ -1479,7 +1491,37 @@ impl ScopeContext {
         let place = Place::link(base, &name.into());
         let entry = ScopeEntry::Scope(Scopes::all(), Reason::Token(token.clone()));
         let idx = self.add_entry(entry);
+        self.known.cleared.remove(&place);
         self.known.links.insert(place, idx);
+    }
+
+    /// Declare that the link `name` from `this` may lead nowhere from here on, even if the script
+    /// checked it before.
+    pub fn clear_link(&mut self, name: &'static str) {
+        self.clear_link_of(self.this_place(), name);
+    }
+
+    /// Like [`Self::clear_link()`], but for the link `name` from `base`.
+    pub fn clear_link_of(&mut self, base: Place, name: &'static str) {
+        self.clear_place(self.follow_link(base, &name.into()));
+    }
+
+    /// If `this` was reached through the link `name`, then declare that this link may lead nowhere
+    /// from here on.
+    pub fn clear_link_to_this(&mut self, name: &'static str) {
+        let place = self.this_place();
+        if matches!(&place, Place::Link(link) if link.1.as_str() == name) {
+            self.clear_place(place);
+        }
+    }
+
+    /// Forget that `place` exists, and everything that was reached from there.
+    #[doc(hidden)]
+    fn clear_place(&mut self, place: Place) {
+        if matches!(place, Place::Link(_)) {
+            self.known.links.retain(|known, _| known.links().all(|link| *link != place));
+            self.known.cleared.insert(place);
+        }
     }
 
     /// This is called when the game logs an error if the scope chain being evaluated leads nowhere.
@@ -1499,7 +1541,9 @@ impl ScopeContext {
         // But if the link is only used when a name is absent, then the caller may have that name.
         let is_ours =
             self.scripted_body && matches!(place.base(), Place::Unique(_)) && absent.is_empty();
-        if !self.strict_scopes && !is_ours {
+        // If the link was cleared here, then it doesn't matter what the caller checked.
+        let is_cleared = self.known.cleared.contains(place);
+        if !self.strict_scopes && !is_ours && !is_cleared {
             let is_covered = |needed: &NullLink| {
                 needed.place == *place && needed.absent.iter().all(|name| absent.contains(name))
             };
@@ -2714,6 +2758,12 @@ impl ScopeContext {
             self.need_link(link, Some(key));
         }
         self.adopt_fired(other, data);
+        for place in &other.known.cleared {
+            let adopt_name = |oidx: usize| self.place_of_input(other, oidx);
+            if let Some(place) = self.adopt_place(place, &adopt_name, data) {
+                self.clear_place(place);
+            }
+        }
         for kind in [NameKind::Scope, NameKind::Local] {
             for (name, &(oidx, otemp)) in other.known.get(kind) {
                 let (s, reason) = other.resolve_named(oidx, data);
@@ -2986,6 +3036,7 @@ mod tests {
     use std::path::Path;
 
     use super::*;
+    use crate::effect::validate_effect;
     use crate::fileset::FileKind;
     use crate::on_action::on_action_scopecontext;
     use crate::parse::pdxfile::parse_pdx_internal;
@@ -3545,6 +3596,75 @@ mod tests {
         assert!(may_be_null(&mut fired, "power_bloc", &data));
         assert!(!may_be_null(&mut fired, "scope:x.power_bloc", &data));
         assert!(may_be_null(&mut fired, "scope:x.heir", &data));
+    }
+
+    /// Validate `script` as effects.
+    fn run(sc: &mut ScopeContext, script: &'static str, data: &Everything) {
+        let block = parse_pdx_internal(script, "test");
+        validate_effect(&block, data, sc, Tooltipped::No);
+    }
+
+    /// Can `chain` be null after `script`, if it was checked before?
+    fn null_after(script: &'static str, chain: &str) -> bool {
+        let data = no_data();
+        let mut sc = ScopeContext::new(Scopes::Country, token("root"));
+        sc.exists_links(Place::Root, "currently_enacting_law", &token("check"));
+        sc.exists_links(Place::Root, "power_bloc.power_struggle_contender", &token("check"));
+        run(&mut sc, script, &data);
+        may_be_null(&mut sc, chain, &data)
+    }
+
+    #[test]
+    fn effect_can_clear_link() {
+        assert!(!null_after("", "currently_enacting_law"));
+        assert!(null_after("cancel_enactment = yes", "currently_enacting_law"));
+        assert!(!null_after("cancel_enactment = no", "currently_enacting_law"));
+        assert!(!null_after("cancel_enactment = yes", "power_bloc"));
+        assert!(null_after("leave_power_bloc = yes", "power_bloc.power_struggle_contender"));
+        assert!(null_after("power_bloc = { destroy_power_bloc = yes }", "power_bloc"));
+    }
+
+    #[test]
+    fn link_is_cleared_only_in_and_after_branch() {
+        let script = "if = { limit = { is_player = yes } cancel_enactment = yes }";
+        assert!(null_after(script, "currently_enacting_law"));
+        let data = no_data();
+        let mut sc = effect_body();
+        let script = "if = { limit = { is_player = yes } cancel_enactment = yes } \
+            else = { currently_enacting_law = { save_scope_as = law } }";
+        run(&mut sc, script, &data);
+        // The use in the `else` still depends on the caller
+        assert_eq!(sc.needed_links.len(), 1);
+    }
+
+    #[test]
+    fn callee_can_clear_link() {
+        let data = no_data();
+        let mut callee = effect_body();
+        run(&mut callee, "cancel_enactment = yes", &data);
+        callee.fire_event(&token("ev.1"), &data);
+        run(&mut callee, "currently_enacting_law = { save_scope_as = law }", &data);
+        // No caller can prevent this
+        assert!(callee.needed_links.is_empty());
+        let mut sc = ScopeContext::new(Scopes::Country, token("root"));
+        assume(&mut sc, "exists = currently_enacting_law exists = heir", &data);
+        let mut fired = fired_by_callee(&mut sc, &callee, &data);
+        for sc in [&mut sc, &mut fired] {
+            assert!(may_be_null(sc, "currently_enacting_law", &data));
+            assert!(!may_be_null(sc, "heir", &data));
+        }
+    }
+
+    #[test]
+    fn link_that_callee_set_again_is_not_cleared() {
+        let data = no_data();
+        let mut callee = effect_body();
+        callee.clear_link("currently_enacting_law");
+        callee.set_link("currently_enacting_law", &token("start_enactment"));
+        let mut sc = ScopeContext::new(Scopes::Country, token("root"));
+        assume(&mut sc, "exists = currently_enacting_law", &data);
+        sc.expect_compatibility(&callee, &token("callee"), &data);
+        assert!(!may_be_null(&mut sc, "currently_enacting_law", &data));
     }
 
     #[test]

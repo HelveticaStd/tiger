@@ -24,7 +24,9 @@ use crate::validate::{
 };
 use crate::validator::{Validator, ValueValidator};
 use crate::variables::VarKind;
-use crate::vic3::tables::nullability::link_set_by_effect;
+use crate::vic3::tables::nullability::{
+    link_cleared_by_effect, link_set_by_effect, links_to_target_cleared_by_effect,
+};
 use crate::vic3::tables::renames::{RENAMED_EFFECTS, rename};
 
 /// Look up an effect name token in the effects table.
@@ -365,6 +367,12 @@ pub fn validate_effect_field(
         }
         if let Some(link) = link_set_by_effect(key.as_str()) {
             sc.set_link(link, key);
+        }
+        if let Some(link) = link_cleared_by_effect(key.as_str(), bv) {
+            sc.clear_link(link);
+        }
+        for link in links_to_target_cleared_by_effect(key.as_str(), bv) {
+            sc.clear_link_to_this(link);
         }
         return has_tooltip && tooltipped.is_tooltipped();
     }

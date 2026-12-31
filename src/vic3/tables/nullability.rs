@@ -61,6 +61,37 @@ pub fn link_set_by_effect(name: &str) -> Option<&'static str> {
     EFFECTS.iter().find(|(effect, _)| name.eq_ignore_ascii_case(effect)).map(|&(_, link)| link)
 }
 
+/// Return the link that may lead nowhere from the current scope after the effect `name` with
+/// argument `bv`.
+pub fn link_cleared_by_effect(name: &str, bv: &BV) -> Option<&'static str> {
+    let is_yes = !bv.get_value().is_some_and(|token| token.lowercase_is("no"));
+    let is_commander_role = || {
+        let roles = ["general", "admiral", "character_role_general", "character_role_admiral"];
+        bv.get_value().is_some_and(|token| roles.iter().any(|role| token.lowercase_is(role)))
+    };
+    CLEARING_EFFECTS
+        .iter()
+        .find(|(effect, _)| name.eq_ignore_ascii_case(effect))
+        .filter(|(effect, _)| is_yes && (*effect != "remove_character_role" || is_commander_role()))
+        .map(|&(_, link)| link)
+}
+
+/// Return the links that may lead nowhere after the effect `name` with argument `bv`, if they led to
+/// the current scope before.
+pub fn links_to_target_cleared_by_effect(
+    name: &str,
+    bv: &BV,
+) -> impl Iterator<Item = &'static str> {
+    let is_no = bv.get_value().is_some_and(|token| token.lowercase_is("no"));
+    TARGET_CLEARING_EFFECTS
+        .iter()
+        .filter(move |(effect, _)| {
+            // `set_as_flagship = no` is the one that unassigns the ship
+            name.eq_ignore_ascii_case(effect) && is_no == (*effect == "set_as_flagship")
+        })
+        .map(|&(_, link)| link)
+}
+
 /// Return true iff all the items of the iterator `name` have the country that it is used on as
 /// their `owner`. The `name` is given without its `every_` or other prefix.
 pub fn iterator_items_are_owned(name: &str) -> bool {
@@ -164,6 +195,26 @@ const ON_ACTION_NAMES: &[(&str, &str, &str)] = &[
 /// Effects that make the link lead somewhere.
 const EFFECTS: &[(&str, &str)] =
     &[("create_power_bloc", "power_bloc"), ("start_enactment", "currently_enacting_law")];
+
+/// Effects after which the link from the current scope may lead nowhere. This was tested in the game.
+const CLEARING_EFFECTS: &[(&str, &str)] = &[
+    ("cancel_enactment", "currently_enacting_law"),
+    ("leave_power_bloc", "power_bloc"),
+    // Only for the roles of commanders
+    ("remove_character_role", "commander_military_formation"),
+    ("unassign_from_formation", "commander_military_formation"),
+];
+
+/// Effects after which the link that led to the current scope may lead nowhere. This was tested in
+/// the game.
+const TARGET_CLEARING_EFFECTS: &[(&str, &str)] = &[
+    ("destroy_power_bloc", "power_bloc"),
+    ("disband_party", "party"),
+    ("kill_character", "commander"),
+    ("kill_character", "heir"),
+    ("kill_ship", "flagship"),
+    ("set_as_flagship", "flagship"),
+];
 
 /// Iterators whose items all have the link.
 const ITERATORS: &[(&str, &str)] = &[("power_bloc_member", "power_bloc")];
