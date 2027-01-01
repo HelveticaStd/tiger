@@ -196,7 +196,13 @@ pub fn validate_character_fields(
     vd.field_target("company", sc, Scopes::Company | Scopes::CompanyType);
 
     vd.field_list_items("traits", Item::CharacterTrait);
+    // These are evaluated when the character is created, which always happens in a country
+    let created_sc = |key: &Token| {
+        let mut sc = ScopeContext::new(Scopes::Character, key);
+        sc.exists_links(sc.this_place(), "owner", key);
+        sc
+    };
     // TODO: "should only be used for traits"
-    vd.field_effect_rooted("trait_generation", Tooltipped::No, Scopes::Character);
-    vd.field_effect_rooted("on_created", Tooltipped::No, Scopes::Character);
+    vd.field_effect_builder("trait_generation", Tooltipped::No, created_sc);
+    vd.field_effect_builder("on_created", Tooltipped::No, created_sc);
 }

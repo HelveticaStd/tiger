@@ -180,7 +180,12 @@ impl DbKind for PoliticalMovement {
         // undocumented
 
         vd.field_trigger_rooted("disband_trigger", Tooltipped::No, Scopes::Country);
-        vd.field_effect_rooted("on_disbanded", Tooltipped::No, Scopes::Country);
+        // In a game test, the root was the movement and its `owner` still existed
+        vd.field_effect_builder("on_disbanded", Tooltipped::No, |key| {
+            let mut sc = movement_sc(key);
+            sc.set_link("owner", key);
+            sc
+        });
         vd.field_bool("can_have_slave_supporters");
         vd.field_bool("can_cause_obstinance");
     }

@@ -2836,6 +2836,11 @@ impl ScopeContext {
     ) {
         // The owner of a country is the country itself
         let is_same = name.eq_ignore_ascii_case("owner") && self.scopes(data) == Scopes::Country;
+        if is_same && !self.no_warn {
+            let msg = "`owner` used on a country";
+            let info = "a country is its own owner, so this does nothing. Did you mean to use it on something else?";
+            untidy(ErrorKey::Unneeded).msg(msg).info(info).loc(token).push();
+        }
         let place = if is_same {
             self.this_place()
         } else {
